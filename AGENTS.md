@@ -34,7 +34,7 @@ python3 -m venv .venv && .venv/bin/pip install -e ".[dev]"     # needs 3.12+; el
 | --- | --- | --- |
 | Hosting | Render: one `render.yaml` Blueprint per app. The person applies it; the CLI creates no paid resource. | `--deploy-target railway` (risky; creates paid resources itself) |
 | Sign-in | Google OpenID Connect, server-side, signed HttpOnly session cookie, `AUTH_ALLOWED_EMAILS` allowlist | `--auth-provider logto` (supported; self-hosted Logto; needed for the mobile app) |
-| Agent auth | Per-app agent keys (`agk.<id>.<secret>`, hashes in `AGENT_CREDENTIALS`) | Logto M2M client credentials |
+| Agent auth | Per-app agent keys (`agk.<id>.<secret>`). A person runs `<app> login` and approves in the browser; the key hash goes in the app's `agent_keys` table. `AGENT_CREDENTIALS` holds break-glass and headless keys. | Logto M2M client credentials |
 | Data | One Postgres per app | — |
 | Design | One token file per app: `frontend/src/design/tokens.ts`, explained in the app's `DESIGN.md` | — |
 
@@ -44,6 +44,7 @@ Render became the default on 2026-11-05 after Railway's October 2026 environment
 
 - A Google app shares nothing with other apps: own OAuth client, session secret, allowlist, and agent keys.
 - Never accept a Google token as a machine credential. Agents use agent keys only.
+- The CLI login (`/auth/cli/*`) follows the RFC 8628 device flow. Keep these: the person types the code (the page ignores `?user_code=`), each code works once and expires in 10 minutes, a key acts only for the person who approved it, and every request rechecks the allowlist. Never store or log a key or a `device_code` in plain text. See `docs/agent-auth-contract.md` and `docs/SECURITY.md`.
 - Protected routes return 503 `auth_not_configured` until the operator sets the Google settings. Do not weaken this.
 - Never put a literal secret `value` in `render.yaml`. Keep `ipAllowList: []` on databases. The generated `tests/unit/test_render_blueprint.py` checks both.
 - Logto apps share one Logto tenant for people; tokens, clients, agent credentials, and allowlists stay per-app. See `docs/SECURITY.md`.

@@ -1,0 +1,604 @@
+"""`login` from the CLI: a device login that issues an agent key.
+
+The flow has the shape of RFC 8628 (OAuth device authorization grant):
+
+1. The CLI calls `start` and gets a secret device code and a short user code.
+2. The person signs in on the approval page, types the user code from the
+   terminal, and approves or denies (`find_pending`, `approve`, `deny`).
+   Approval stores only the decision.
+3. The CLI polls `exchange` with the device code. After approval, one poll
+   consumes the request, creates the key, and returns it. So a key is given
+   out once and never waits in the database in plain text.
+
+The database holds only sha256 values of the codes and of the key secret,
+and an HMAC of the requester IP. No code, key, or email goes to a log line.
+Rate limits are in process memory (`WindowLimiter`); the pending-request caps
+are row counts, so they survive a restart. Starts count and insert one at a
+time (`_start_lock`, and a Postgres advisory lock), so requests sent at the
+same time cannot pass the caps.
+"""
+
+import asyncio
+import hashlib
+import hmac
+import re
+import secrets
+import time
+from collections import deque
+from collections.abc import Callable
+from dataclasses import dataclass
+from datetime import UTC, datetime, timedelta
+from typing import Literal
+
+from sqlalchemy import BigInteger, delete, func, literal, select, update
+from sqlalchemy.exc import IntegrityError
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.auth import agent_keys
+from app.auth.key_store import as_utc
+from app.auth.middleware import allowed_emails, log_audit
+from app.config import auth_settings
+from app.db.models import AgentKey, CliLoginRequest
+
+# RFC 8628 section 6.1: 20 consonants, no vowels (no words), no 0/O or 1/I.
+USER_CODE_ALPHABET = "BCDFGHJKLMNPQRSTVWXZ"
+USER_CODE_LENGTH = 8
+REQUEST_LIFETIME = timedelta(seconds=600)
+POLL_INTERVAL_SECONDS = 5
+SLOW_DOWN_STEP_SECONDS = 5
+# A poll this much earlier than the interval still counts, for clock drift.
+POLL_CLOCK_DRIFT = timedelta(seconds=1)
+MAX_PENDING_PER_IP = 5
+# Only bounds table growth. Set high, so it is not a cheap way to block login.
+MAX_PENDING_PER_APP = 500
+DELETE_AFTER_EXPIRY = timedelta(hours=1)
+DEFAULT_KEY_NAME = "cli"
+CREATED_VIA = "cli-login"
+# Draws of a new code or key ID before giving up. A repeat is very unlikely.
+DRAW_ATTEMPTS = 5
+TIME_FORMAT = agent_keys.EXPIRES_FORMAT
+DEVICE_CODE_RE = re.compile(r"^[A-Za-z0-9_-]{43}\Z")
+MAX_TYPED_CODE_LENGTH = 64
+# Key of the Postgres advisory lock that makes starts count and insert one at
+# a time across app instances. Any fixed number: nothing else in this app's
+# database takes an advisory lock.
+START_LOCK_ID = 8628
+
+
+# ---------------------------------------------------------------------------
+# Rate limits (process memory)
+# ---------------------------------------------------------------------------
+
+
+class WindowLimiter:
+    """At most `limit` events per key in any `window_seconds`.
+
+    The counts live in this process only. They reset on restart and are not
+    shared between instances.
+    """
+
+    # Above this many keys, drop every key with no recent event, so a caller
+    # with many addresses cannot grow the table without bound.
+    SWEEP_AT = 10_000
+
+    def __init__(self, limit: int, window_seconds: float,
+                 clock: Callable[[], float] = time.monotonic) -> None:
+        self.limit = limit
+        self.window_seconds = window_seconds
+        self._clock = clock
+        self._events: dict[str, deque[float]] = {}
+        self._next_sweep = 0.0
+
+    def _recent(self, key: str) -> deque[float] | None:
+        events = self._events.get(key)
+        if events is None:
+            return None
+        cutoff = self._clock() - self.window_seconds
+        while events and events[0] <= cutoff:
+            events.popleft()
+        if not events:
+            del self._events[key]
+            return None
+        return events
+
+    def blocked(self, key: str) -> bool:
+        events = self._recent(key)
+        return events is not None and len(events) >= self.limit
+
+    def record(self, key: str) -> float:
+        """Record one event and return its time."""
+        # Sweep at most once per window, so a full table does not make every
+        # call walk every key.
+        now = self._clock()
+        if len(self._events) >= self.SWEEP_AT and now >= self._next_sweep:
+            self._next_sweep = now + self.window_seconds
+            for old in list(self._events):
+                self._recent(old)
+        self._events.setdefault(key, deque()).append(now)
+        return now
+
+    def reserve(self, key: str) -> float | None:
+        """Record one event and return a token for `release`, or None at the limit."""
+        if self.blocked(key):
+            return None
+        return self.record(key)
+
+    def allow(self, key: str) -> bool:
+        """Record one event and return True, or return False when the key is at its limit."""
+        return self.reserve(key) is not None
+
+    def release(self, key: str, token: float) -> None:
+        """Give back the event that `reserve` returned `token` for.
+
+        The token is the event's time. Events at the same time end at the same
+        time, so removing any one of them gives the same count. An event that
+        already left the window is not removed again, and no newer event is
+        removed in its place.
+        """
+        events = self._recent(key)
+        if events is None or token not in events:
+            return
+        events.remove(token)
+        if not events:
+            del self._events[key]
+
+    def reset(self) -> None:
+        self._events.clear()
+        self._next_sweep = 0.0
+
+
+# POST /auth/cli/start, per client IP.
+start_limiter = WindowLimiter(limit=10, window_seconds=60)
+# POST /auth/cli/token, per client IP.
+token_limiter = WindowLimiter(limit=60, window_seconds=60)
+# Wrong user codes typed on the approval page, per signed-in person.
+wrong_code_limiter = WindowLimiter(limit=10, window_seconds=600)
+# Starts in this process count and insert one at a time.
+_start_lock = asyncio.Lock()
+
+
+def reset_limits() -> None:
+    """Clear the rate limits and make a new start lock.
+
+    Tests call this before each test. Each test has its own event loop, and an
+    asyncio lock stays bound to the loop that first waited on it.
+    """
+    global _start_lock
+    for limiter in (start_limiter, token_limiter, wrong_code_limiter):
+        limiter.reset()
+    _start_lock = asyncio.Lock()
+
+
+# ---------------------------------------------------------------------------
+# Results and errors
+# ---------------------------------------------------------------------------
+
+
+class TooManyPendingRequests(Exception):
+    """The app or the client IP has too many pending login requests."""
+
+
+class DeviceFlowError(Exception):
+    """A poll that does not get a key. `code` is the RFC 8628 error code."""
+
+    def __init__(self, code: str) -> None:
+        super().__init__(code)
+        self.code = code
+
+
+@dataclass(frozen=True)
+class StartedLogin:
+    device_code: str
+    user_code: str  # XXXX-XXXX, as the terminal shows it
+    expires_in: int
+    interval: int
+
+
+@dataclass(frozen=True)
+class PendingLogin:
+    """A pending request, as the approval page shows it."""
+
+    id: str
+    user_code: str  # XXXX-XXXX
+    requested_scopes: list[str]
+    # Reported by the device, not verified. Escape before display.
+    client_name: str | None
+    key_name: str | None
+    created_at: datetime
+    expires_at: datetime
+
+
+@dataclass(frozen=True)
+class IssuedKey:
+    key: str
+    key_id: str
+    actor: str
+    email: str
+    scopes: list[str]
+    expires_at: datetime
+
+
+RevokeResult = Literal["revoked", "not_found", "key_managed_by_env"]
+
+
+# ---------------------------------------------------------------------------
+# Helpers
+# ---------------------------------------------------------------------------
+
+
+# Device codes, user codes, and key secrets are all hashed the same way.
+_sha256 = agent_keys.hash_secret
+
+
+def _ip_hmac(client_ip: str) -> str:
+    """The requester IP is kept only as this HMAC, for the per-IP cap."""
+    key = auth_settings.session_secret.encode()
+    return hmac.new(key, client_ip.encode(), hashlib.sha256).hexdigest()
+
+
+def _new_user_code() -> str:
+    return "".join(secrets.choice(USER_CODE_ALPHABET) for _ in range(USER_CODE_LENGTH))
+
+
+def _display(code: str) -> str:
+    return f"{code[:4]}-{code[4:]}"
+
+
+def format_time(value: datetime | None) -> str | None:
+    return as_utc(value).strftime(TIME_FORMAT) if value is not None else None
+
+
+def normalize_user_code(typed: str) -> str | None:
+    """The 8-character code from what the person typed, or None for a bad shape.
+
+    Case, spaces, and dashes do not matter: ` bcdf - ghjk ` is `BCDFGHJK`.
+    """
+    if len(typed) > MAX_TYPED_CODE_LENGTH:
+        return None
+    code = re.sub(r"[\s-]", "", typed).upper()
+    if len(code) != USER_CODE_LENGTH or any(ch not in USER_CODE_ALPHABET for ch in code):
+        return None
+    return code
+
+
+def _env_credentials() -> dict[str, agent_keys.AgentCredential]:
+    """AGENT_CREDENTIALS entries, or none when the setting is malformed.
+
+    A malformed setting makes every agent-key request fail with 503, so no
+    entry in it acts for anybody.
+    """
+    try:
+        return agent_keys.parse_agent_credentials(auth_settings.agent_credentials)
+    except agent_keys.AgentCredentialsInvalid:
+        return {}
+
+
+# ---------------------------------------------------------------------------
+# Login flow
+# ---------------------------------------------------------------------------
+
+
+async def _lock_pending_counts(db: AsyncSession) -> None:
+    """On Postgres, take a lock that the commit or rollback of this transaction frees.
+
+    So app instances that share the database also count and insert one at a
+    time. SQLite (tests and local runs) has no such lock; `_start_lock`
+    covers the one process there.
+    """
+    if db.get_bind().dialect.name == "postgresql":
+        await db.execute(select(func.pg_advisory_xact_lock(literal(START_LOCK_ID, BigInteger))))
+
+
+async def start(db: AsyncSession, *, client_ip: str, client_name: str | None,
+                key_name: str | None, scopes: list[str]) -> StartedLogin:
+    """Create a pending request. `scopes` is ["read"] or ["read", "write"]."""
+    now = datetime.now(UTC)
+    await db.execute(
+        delete(CliLoginRequest).where(CliLoginRequest.expires_at < now - DELETE_AFTER_EXPIRY)
+    )
+    await db.commit()
+
+    ip_hmac = _ip_hmac(client_ip)
+    pending = select(func.count()).select_from(CliLoginRequest).where(
+        CliLoginRequest.status == "pending", CliLoginRequest.expires_at > now
+    )
+    from_ip = pending.where(CliLoginRequest.requester_ip_hmac == ip_hmac)
+    # Count and insert one start at a time, so concurrent starts cannot pass the caps.
+    async with _start_lock:
+        for _ in range(DRAW_ATTEMPTS):
+            await _lock_pending_counts(db)
+            if (await db.scalar(pending) >= MAX_PENDING_PER_APP
+                    or await db.scalar(from_ip) >= MAX_PENDING_PER_IP):
+                await db.rollback()
+                raise TooManyPendingRequests
+            device_code = secrets.token_urlsafe(32)
+            user_code = _new_user_code()
+            db.add(
+                CliLoginRequest(
+                    device_code_sha256=_sha256(device_code),
+                    user_code_sha256=_sha256(user_code),
+                    status="pending",
+                    requested_scopes=" ".join(sorted(scopes)),
+                    client_name=client_name,
+                    key_name=key_name,
+                    requester_ip_hmac=ip_hmac,
+                    interval_seconds=POLL_INTERVAL_SECONDS,
+                    created_at=now,
+                    expires_at=now + REQUEST_LIFETIME,
+                )
+            )
+            try:
+                await db.commit()
+            except IntegrityError:
+                # The code hash is unique and matches a recent request. The
+                # rollback frees the advisory lock, so the next draw counts again.
+                await db.rollback()
+                continue
+            return StartedLogin(
+                device_code=device_code,
+                user_code=_display(user_code),
+                expires_in=int(REQUEST_LIFETIME.total_seconds()),
+                interval=POLL_INTERVAL_SECONDS,
+            )
+    raise RuntimeError("could not draw a unique login code")
+
+
+async def find_pending(db: AsyncSession, typed_code: str) -> PendingLogin | None:
+    """The pending, unexpired request for a typed user code, or None.
+
+    The approval page counts a None result as one wrong code
+    (`wrong_code_limiter`, per signed-in person).
+    """
+    code = normalize_user_code(typed_code)
+    if code is None:
+        return None
+    query = select(CliLoginRequest).where(CliLoginRequest.user_code_sha256 == _sha256(code))
+    row = (await db.execute(query)).scalar_one_or_none()
+    if row is None or row.status != "pending":
+        return None
+    expires_at = as_utc(row.expires_at)
+    if datetime.now(UTC) >= expires_at:
+        return None
+    return PendingLogin(
+        id=row.id,
+        user_code=_display(code),
+        requested_scopes=row.requested_scopes.split(),
+        client_name=row.client_name,
+        key_name=row.key_name,
+        created_at=as_utc(row.created_at),
+        expires_at=expires_at,
+    )
+
+
+async def is_known_code(db: AsyncSession, typed_code: str) -> bool:
+    """True when the typed code belongs to a stored request, in any state.
+
+    The approval page asks this when a lookup, approval, or denial finds no
+    pending request. A known code was already decided or has expired, so it is
+    not a guess and does not count as a wrong code.
+    """
+    code = normalize_user_code(typed_code)
+    if code is None:
+        return False
+    query = select(CliLoginRequest.id).where(CliLoginRequest.user_code_sha256 == _sha256(code))
+    return (await db.execute(query)).scalar_one_or_none() is not None
+
+
+async def _decide(db: AsyncSession, found: PendingLogin, **values) -> bool:
+    """Move a pending request to a decision. Only one decision can win."""
+    result = await db.execute(
+        update(CliLoginRequest)
+        .where(
+            CliLoginRequest.id == found.id,
+            CliLoginRequest.status == "pending",
+            CliLoginRequest.expires_at > datetime.now(UTC),
+        )
+        .values(**values)
+    )
+    await db.commit()
+    return result.rowcount == 1
+
+
+async def approve(db: AsyncSession, typed_code: str, *, approver_sub: str,
+                  approver_email: str, grant_write: bool) -> bool:
+    """Approve the request for a typed code. Return False if no pending request matches.
+
+    The key acts as the approver. Write is granted only when the CLI asked for
+    it and the person ticked it (`grant_write`).
+    """
+    found = await find_pending(db, typed_code)
+    if found is None:
+        return False
+    granted = "read write" if grant_write and "write" in found.requested_scopes else "read"
+    approved = await _decide(
+        db, found, status="approved", granted_scopes=granted,
+        approver_sub=approver_sub, approver_email=approver_email.strip().lower(),
+    )
+    if approved:
+        log_audit(event="cli_login_approved", actor=approver_sub, decision="approved",
+                  login_request_id=found.id)
+    return approved
+
+
+async def deny(db: AsyncSession, typed_code: str, *, approver_sub: str) -> bool:
+    """Deny the request for a typed code. Return False if no pending request matches."""
+    found = await find_pending(db, typed_code)
+    if found is None:
+        return False
+    denied = await _decide(db, found, status="denied", approver_sub=approver_sub)
+    if denied:
+        log_audit(event="cli_login_denied", actor=approver_sub, decision="denied",
+                  login_request_id=found.id)
+    return denied
+
+
+async def exchange(db: AsyncSession, device_code: str) -> IssuedKey:
+    """Return the new key once, or raise DeviceFlowError.
+
+    Raises agent_keys.AgentCredentialsInvalid, before the request is used,
+    when AGENT_CREDENTIALS is malformed (no key ID can be checked against it).
+    An approver whose email left AUTH_ALLOWED_EMAILS after approving gets no
+    key: the request is used up and the poll gets `access_denied`.
+    """
+    if not DEVICE_CODE_RE.match(device_code):
+        raise DeviceFlowError("invalid_grant")
+    now = datetime.now(UTC)
+    query = select(CliLoginRequest).where(
+        CliLoginRequest.device_code_sha256 == _sha256(device_code)
+    )
+    row = (await db.execute(query)).scalar_one_or_none()
+    if row is None or row.status == "consumed":
+        raise DeviceFlowError("invalid_grant")
+    if now >= as_utc(row.expires_at):
+        raise DeviceFlowError("expired_token")
+    if row.status == "denied":
+        raise DeviceFlowError("access_denied")
+    if row.status == "pending":
+        last = as_utc(row.last_polled_at)
+        interval = timedelta(seconds=row.interval_seconds)
+        too_soon = last is not None and now - last < interval - POLL_CLOCK_DRIFT
+        row.last_polled_at = now
+        if too_soon:
+            row.interval_seconds += SLOW_DOWN_STEP_SECONDS
+        await db.commit()
+        raise DeviceFlowError("slow_down" if too_soon else "authorization_pending")
+    if row.approver_email not in allowed_emails():
+        # A key for this person would fail on its first use.
+        request_id = row.id
+        actor = row.approver_sub
+        consumed = await db.execute(
+            update(CliLoginRequest)
+            .where(CliLoginRequest.id == request_id, CliLoginRequest.status == "approved")
+            .values(status="consumed")
+        )
+        await db.commit()
+        if consumed.rowcount != 1:
+            # Another poll used the request first.
+            raise DeviceFlowError("invalid_grant")
+        log_audit(event="cli_login_refused", actor=actor, decision="not_allowed",
+                  login_request_id=request_id)
+        raise DeviceFlowError("access_denied")
+    return await _issue_key(db, row, now)
+
+
+async def _issue_key(db: AsyncSession, row: CliLoginRequest, now: datetime) -> IssuedKey:
+    """Consume an approved request and insert its key, in one transaction."""
+    env = agent_keys.parse_agent_credentials(auth_settings.agent_credentials)
+    request_id = row.id
+    actor = row.approver_sub
+    email = row.approver_email
+    scopes = row.granted_scopes or "read"
+    name = row.key_name or DEFAULT_KEY_NAME
+    client_name = row.client_name
+
+    consumed = await db.execute(
+        update(CliLoginRequest)
+        .where(CliLoginRequest.id == request_id, CliLoginRequest.status == "approved")
+        .values(status="consumed")
+    )
+    if consumed.rowcount != 1:
+        # Another poll took the key first.
+        await db.rollback()
+        raise DeviceFlowError("invalid_grant")
+
+    key_id = await _new_key_id(db, env)
+    key, digest = agent_keys.new_key(key_id)
+    expires_at = now + timedelta(days=auth_settings.cli_key_ttl_days)
+    db.add(
+        AgentKey(
+            key_id=key_id,
+            secret_sha256=digest,
+            actor=actor,
+            email=email,
+            name=name,
+            client_name=client_name,
+            scopes=scopes,
+            created_at=now,
+            expires_at=expires_at,
+            created_via=CREATED_VIA,
+        )
+    )
+    await db.commit()
+    log_audit(event="cli_key_issued", actor=actor, decision="issued", key_id=key_id,
+              login_request_id=request_id)
+    return IssuedKey(key=key, key_id=key_id, actor=actor, email=email,
+                     scopes=scopes.split(), expires_at=expires_at)
+
+
+async def _new_key_id(db: AsyncSession, env: dict[str, agent_keys.AgentCredential]) -> str:
+    """A key ID used by no AGENT_CREDENTIALS entry and no stored key.
+
+    An env entry wins on an ID match, so a key with an env ID would never work.
+    """
+    for _ in range(DRAW_ATTEMPTS):
+        key_id = agent_keys.new_cli_key_id()
+        if key_id not in env and await db.get(AgentKey, key_id) is None:
+            return key_id
+    raise RuntimeError("could not draw a unique key ID")
+
+
+# ---------------------------------------------------------------------------
+# Key management
+# ---------------------------------------------------------------------------
+
+
+async def list_keys(db: AsyncSession, actor: str) -> list[dict]:
+    """Every key that acts as `actor`: stored keys that are not revoked, then
+    AGENT_CREDENTIALS entries (`created_via` "env", which only the operator can
+    remove). Never a key or a hash."""
+    query = (
+        select(AgentKey)
+        .where(AgentKey.actor == actor, AgentKey.revoked_at.is_(None))
+        .order_by(AgentKey.created_at.desc(), AgentKey.key_id)
+    )
+    keys = [
+        {
+            "key_id": row.key_id,
+            "name": row.name,
+            "client_name": row.client_name,
+            "scopes": row.scopes.split(),
+            "created_at": format_time(row.created_at),
+            "expires_at": format_time(row.expires_at),
+            "last_used_at": format_time(row.last_used_at),
+            "created_via": row.created_via,
+        }
+        for row in (await db.execute(query)).scalars()
+    ]
+    for entry in _env_credentials().values():
+        if entry.actor == actor:
+            keys.append(
+                {
+                    "key_id": entry.id,
+                    "name": entry.id,
+                    "client_name": None,
+                    "scopes": sorted(entry.scopes),
+                    "created_at": None,
+                    "expires_at": format_time(entry.expires),
+                    "last_used_at": None,
+                    "created_via": "env",
+                }
+            )
+    return keys
+
+
+async def revoke_key(db: AsyncSession, actor: str, key_id: str) -> RevokeResult:
+    """Revoke one of `actor`'s stored keys. Revoking a revoked key is a no-op.
+
+    Another person's key, and an unknown ID, are both "not_found", so the
+    answer says nothing about other people's keys.
+    """
+    entry = _env_credentials().get(key_id)
+    if entry is not None:
+        return "key_managed_by_env" if entry.actor == actor else "not_found"
+    query = select(AgentKey.key_id).where(AgentKey.key_id == key_id, AgentKey.actor == actor)
+    if (await db.execute(query)).scalar_one_or_none() is None:
+        return "not_found"
+    result = await db.execute(
+        update(AgentKey)
+        .where(AgentKey.key_id == key_id, AgentKey.revoked_at.is_(None))
+        .values(revoked_at=datetime.now(UTC))
+    )
+    await db.commit()
+    if result.rowcount == 1:
+        log_audit(event="cli_key_revoked", actor=actor, decision="revoked", key_id=key_id)
+    return "revoked"

@@ -113,7 +113,10 @@ def test_google_docs_describe_agent_key_not_logto(tmp_path):
     app_dir = render(tmp_path, auth_provider="google")
     readme = (app_dir / "README.md").read_text()
     context = (app_dir / "AGENT_CONTEXT.md").read_text()
-    assert f'"{APP_UPPER}_AGENT_KEY_FILE": "${{{APP_UPPER}_AGENT_KEY_FILE}}"' in readme
+    # The MCP setup snippet passes no key settings: an unset ${VAR} would stay
+    # literal and override the config file that `login` writes.
+    assert f'"{APP_UPPER}_AGENT_KEY_FILE": "${{{APP_UPPER}_AGENT_KEY_FILE}}"' not in readme
+    assert "mcp-app login" in readme
     assert "python -m app.auth.agent_keys new" in readme
     assert f"{APP_UPPER}_M2M_APP_SECRET" not in readme.split("## CLI and MCP Server")[1].split(
         "## Per-App"

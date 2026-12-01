@@ -14,7 +14,8 @@ from __future__ import annotations
 import typer
 
 from app.cli import agent_context, output
-from app.cli.commands import example as example_cmd
+{% if auth_provider == 'google' and include_backend %}from app.cli.commands import auth as auth_cmd
+{% endif %}from app.cli.commands import example as example_cmd
 {% if include_backend %}from app.cli.commands import items as items_cmd
 {% endif %}
 
@@ -31,6 +32,11 @@ app = typer.Typer(
 app.add_typer(example_cmd.app, name="example")
 {% if include_backend %}# Typed commands for the app's own API, backed by app/cli/operations.py.
 app.add_typer(items_cmd.app, name="items")
+{% endif %}{% if auth_provider == 'google' and include_backend %}# Browser sign-in: `login` saves a key and a config file, so data commands
+# and the MCP server need no env vars. `keys` lists and revokes your keys.
+app.command("login")(auth_cmd.login)
+app.command("logout")(auth_cmd.logout)
+app.add_typer(auth_cmd.keys_app, name="keys")
 {% endif %}
 
 @app.callback()

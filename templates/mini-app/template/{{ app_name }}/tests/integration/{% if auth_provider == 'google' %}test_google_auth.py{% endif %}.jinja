@@ -94,6 +94,8 @@ async def test_signed_in_user_reads_and_writes_with_csrf(google, google_client):
         ("session_secret", "too-short"),
         ("session_secret", " " * 40),
         ("session_max_age_seconds", 0),
+        ("cli_key_ttl_days", 0),
+        ("cli_key_ttl_days", 3651),
         ("auth_allowed_emails", ""),
         ("auth_allowed_emails", " , "),
         ("app_base_url", ""),

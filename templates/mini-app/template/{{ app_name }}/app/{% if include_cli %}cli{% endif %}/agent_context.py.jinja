@@ -118,7 +118,37 @@ _LOGTO_AUTH_INFO: dict[str, Any] = {
     ],
 }
 
-_AGENT_KEY_AUTH_INFO: dict[str, Any] = {
+{% if auth_provider == 'google' and include_backend %}_AGENT_KEY_AUTH_INFO: dict[str, Any] = {
+    "provider": "agent_key",
+    "description": (
+        "App agent key (Google-auth apps). Run `{{ app_name }} login` once: the person "
+        "approves in the browser, and the CLI saves a key file and "
+        "$XDG_CONFIG_HOME/{{ app_name }}/config.toml (default "
+        "~/.config/{{ app_name }}/config.toml, mode 0600). After that, every command "
+        "and the MCP server work with no env vars. The CLI sends Authorization: "
+        "Bearer agk.<key_id>.<secret> and {{ HEADER_NAME }}: <user sub>. "
+        "Key source order: {{ APP_UPPER }}_AGENT_KEY_FILE, then "
+        "{{ APP_UPPER }}_AGENT_KEY, then "
+        "the login key in the config file. {{ APP_UPPER }}_API_URL and "
+        "{{ APP_UPPER }}_USER_SUB override the config values. The login key goes only "
+        "to the API that issued it (else exit 5, api_url_mismatch). The server stores "
+        "only a hash of the key, binds it to one actor, and enforces its scope (read "
+        "by default; write needs `login --write` and an explicit tick on the approval "
+        "page). `logout` revokes the login key. `keys list` and `keys revoke` manage "
+        "your keys. Google sign-in tokens are never accepted. Never print or read a "
+        "key file into agent context."
+    ),
+    "audit_log": None,
+    "login_command": "{{ app_name }} login",
+    "config_file": "$XDG_CONFIG_HOME/{{ app_name }}/config.toml",
+    "required_env_vars": ["(none after `{{ app_name }} login`)"],
+    "optional_env_vars": [
+        "{{ APP_UPPER }}_API_URL",
+        "{{ APP_UPPER }}_USER_SUB",
+        "{{ APP_UPPER }}_AGENT_KEY_FILE or {{ APP_UPPER }}_AGENT_KEY",
+    ],
+}
+{% else %}_AGENT_KEY_AUTH_INFO: dict[str, Any] = {
     "provider": "agent_key",
     "description": (
         "App agent key (Google-auth apps). The CLI sends Authorization: Bearer "
@@ -136,7 +166,7 @@ _AGENT_KEY_AUTH_INFO: dict[str, Any] = {
         "{{ APP_UPPER }}_AGENT_KEY_FILE or {{ APP_UPPER }}_AGENT_KEY",
     ],
 }
-
+{% endif %}
 _UNSUPPORTED_AUTH_INFO: dict[str, Any] = {
     "provider": "unsupported",
     "description": (

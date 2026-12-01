@@ -113,6 +113,12 @@ class AuthSettings(BaseSettings):
     session_max_age_seconds: int = 8 * 60 * 60
     # JSON list of agent key entries (hashes only). See app/auth/agent_keys.py.
     agent_credentials: str = ""
+    # Days until a key issued by `login` expires. 1 to 3650.
+    cli_key_ttl_days: int = 365
+    # Header that holds the real client IP, set by the proxy in front of the
+    # app, e.g. cf-connecting-ip on Render. Empty means the socket peer
+    # address. Never name a header that callers can set themselves.
+    client_ip_header: str = ""
 
     model_config = {
         "env_file": ".env",

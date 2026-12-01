@@ -1,0 +1,605 @@
+{%- set AppCls = python_package_name.replace('_', ' ').title().replace(' ', '') -%}
+{%- set APP_UPPER = app_name.replace('-', '_').upper() -%}
+"""`{{ app_name }} login`, `logout`, `keys list`, and `keys revoke`.
+
+`login` gets an agent key through a browser approval:
+
+1. ``POST /auth/cli/start`` (no auth) returns a device code and a user code.
+2. The CLI accepts the answer only when the approval page is
+   ``/auth/cli/approve`` on the API origin it calls. Another server could
+   relay the real app's page and code, and get the key that the person
+   approves. The CLI then prints the code and the page URL on stderr, and
+   opens the page in the browser unless ``--no-browser`` is given.
+   That check cannot stop a server that sends its own approval page, which
+   redirects to the real one. So the CLI also prints the API address, and the
+   person compares it with the address the approval page shows.
+3. The CLI polls ``POST /auth/cli/token`` until the person approves or denies,
+   or the code expires. No poll starts after the code expires.
+4. The CLI saves the key in ``<key_id>.agent-key`` and writes the config file
+   (see app/cli/config.py), then checks the key with ``GET /auth/session``.
+   Only after that check does it revoke the key of the previous login.
+
+`login` and `logout` act on the config key only, never on a key from
+{{ APP_UPPER }}_AGENT_KEY_FILE or {{ APP_UPPER }}_AGENT_KEY. `keys list` and
+`keys revoke` use the normal client, so they act with whichever key the data
+commands use.
+
+Human text goes to stderr. With ``--json``, stdout has one JSON object. The
+key and the device code never appear in output or in error messages.
+"""
+
+from __future__ import annotations
+
+import os
+import re
+import socket
+import time
+import webbrowser
+from typing import Any, NoReturn
+from urllib.parse import urlsplit
+
+import httpx
+import typer
+from rich.markup import escape
+from rich.table import Table
+
+from app.cli import client as api
+from app.cli import config as cli_config
+from app.cli.client import (
+    AGENT_KEY_RE,
+    GOOGLE_ACTOR_RE,
+    {{ AppCls }}ClientError,
+    get_client,
+)
+from app.cli.output import console, emit_failure, render_json
+
+APP_SLUG = "{{ app_name }}"
+API_URL_ENV = "{{ APP_UPPER }}_API_URL"
+KEY_ENVS = ("{{ APP_UPPER }}_AGENT_KEY_FILE", "{{ APP_UPPER }}_AGENT_KEY")
+USER_SUB_ENV = "{{ APP_UPPER }}_USER_SUB"
+MANAGE_PATH = "/auth/cli/keys/manage"
+APPROVE_PATH = "/auth/cli/approve"
+
+# The server's user code: 8 letters from this alphabet, shown as XXXX-XXXX.
+USER_CODE_RE = re.compile(r"[BCDFGHJKLMNPQRSTVWXZ]{4}-[BCDFGHJKLMNPQRSTVWXZ]{4}")
+
+# Plain http is allowed only for a server on this computer.
+LOCAL_HOSTS = {"localhost", "127.0.0.1"}
+
+# Wait 1.2 times the server interval between polls, to absorb clock drift.
+# Each `slow_down` answer adds 5 seconds to the interval (RFC 8628 3.5).
+POLL_FACTOR = 1.2
+SLOW_DOWN_SECONDS = 5
+
+# The server accepts names of 1 to 64 printable characters.
+MAX_NAME_LENGTH = 64
+
+# Test seams: tests replace these so no real HTTP, sleep, or browser happens.
+_transport: httpx.BaseTransport | None = None
+_sleep = time.sleep
+_open_browser = webbrowser.open
+
+JSON_OPTION = typer.Option(False, "--json", help="Emit one JSON object on stdout.")
+
+keys_app = typer.Typer(
+    name="keys",
+    help="List and revoke the agent keys that act as you.",
+    no_args_is_help=True,
+)
+
+
+def _use_json(ctx: typer.Context, json_output: bool) -> bool:
+    return json_output or (ctx.obj or {}).get("json", False)
+
+
+def _fail(
+    use_json: bool, checkpoint: str, exit_code: int, error_code: str, message: str
+) -> NoReturn:
+    if use_json:
+        emit_failure(
+            app_slug=APP_SLUG,
+            checkpoint=checkpoint,
+            exit_code=exit_code,
+            error_code=error_code,
+            error_message=message,
+        )
+    else:
+        console.print(f"[red]error ({error_code}):[/red] {escape(message)}")
+    raise typer.Exit(code=exit_code)
+
+
+def _fail_with(use_json: bool, checkpoint: str, exc: {{ AppCls }}ClientError) -> NoReturn:
+    _fail(use_json, checkpoint, exc.exit_code, exc.error_code, exc.message)
+
+
+def _warn(message: str) -> None:
+    console.print(f"[yellow]warning:[/yellow] {escape(message)}")
+
+
+def _error(exit_code: int, error_code: str, message: str) -> {{ AppCls }}ClientError:
+    return {{ AppCls }}ClientError(
+        exit_code=exit_code, message=message, error_code=error_code
+    )
+
+
+def _warn_if_env_key(command: str) -> None:
+    file_env, key_env = KEY_ENVS
+    names = []
+    if os.environ.get(file_env) is not None:
+        names.append(file_env)
+    if os.environ.get(key_env):
+        names.append(key_env)
+    if names:
+        _warn(
+            f"{' and '.join(names)} is set. Data commands use that key, not the login "
+            f"key. `{command}` acts on the login key in {cli_config.config_path()} only."
+        )
+
+
+# ---------------------------------------------------------------------------
+# login
+# ---------------------------------------------------------------------------
+
+
+def login(
+    ctx: typer.Context,
+    api_url: str | None = typer.Option(
+        None,
+        "--api-url",
+        help=f"The app's URL. Default: {API_URL_ENV}, then the config file.",
+    ),
+    name: str | None = typer.Option(
+        None, "--name", help="A name for the new key (default: '<app> CLI on <host>')."
+    ),
+    write: bool = typer.Option(
+        False,
+        "--write",
+        help="Ask for write scope too. The person must tick it on the approval page.",
+    ),
+    no_browser: bool = typer.Option(
+        False, "--no-browser", help="Print the code and URL only (for SSH sessions)."
+    ),
+    json_output: bool = JSON_OPTION,
+) -> None:
+    """Sign in through the browser and save a key for the CLI and MCP server."""
+    use_json = _use_json(ctx, json_output)
+    saved: list[str] = []  # _login adds the new key file once it is saved.
+    try:
+        result = _login(api_url, name, write, no_browser, saved)
+    except KeyboardInterrupt:
+        if saved:
+            _fail(use_json, "login", 130, "cancelled",
+                  f"login cancelled after the new key was saved in {saved[0]}")
+        _fail(use_json, "login", 130, "cancelled", "login cancelled; no files were written")
+    except {{ AppCls }}ClientError as exc:
+        _fail_with(use_json, "login", exc)
+    if use_json:
+        render_json(result)
+
+
+def _login(
+    option_url: str | None, name: str | None, write: bool, no_browser: bool,
+    saved: list[str],
+) -> dict[str, Any]:
+    _warn_if_env_key("login")
+    old = api.load_config()
+    base_url = _login_url(option_url, old)
+    host = _device_text(socket.gethostname())
+    key_name = _key_name(name, host)
+
+    started = _parse_started(base_url, api.post_without_auth(
+        base_url,
+        "/auth/cli/start",
+        {"client_name": host, "key_name": key_name,
+         "scopes": ["read", "write"] if write else ["read"]},
+        transport=_transport,
+    ))
+    typer.echo(f"Open this page in a browser: {started['verification_uri']}", err=True)
+    typer.echo(f"Enter this code: {started['user_code']}", err=True)
+    typer.echo(
+        f"Waiting for approval. The code expires in {started['expires_in'] // 60} minutes. "
+        "Press Ctrl-C to cancel.",
+        err=True,
+    )
+    typer.echo(
+        f"Approve only on a page at {_address(base_url)}. If your browser shows another "
+        "address, choose Deny.",
+        err=True,
+    )
+    if not no_browser and _browser_safe(started["verification_uri"]):
+        try:
+            _open_browser(started["verification_uri"])
+        except Exception:
+            pass  # The printed URL is the fallback.
+
+    issued = _poll(base_url, started)
+    new = _save(base_url, issued)
+    saved.append(new.key_file or "")
+
+    try:
+        session = api.build_login_client(new, transport=_transport).get("/auth/session")
+    except {{ AppCls }}ClientError as exc:
+        kept = f" The previous key {old.key_id} is not revoked." if old.key_id else ""
+        raise {{ AppCls }}ClientError(
+            exit_code=exc.exit_code,
+            message=f"the key was saved, but GET /auth/session failed: {exc.message}.{kept}",
+            status_code=exc.status_code,
+            error_code=exc.error_code,
+        ) from exc
+    user_sub = session.get("user_id") if isinstance(session, dict) else None
+    scopes = session.get("scopes") if isinstance(session, dict) else None
+    if not (
+        _printable(user_sub) and isinstance(scopes, list) and all(map(_printable, scopes))
+    ):
+        raise _error(3, "invalid_response", "GET /auth/session returned an unexpected body")
+    _replace_old_key(old, new)
+
+    console.print(
+        f"Signed in as {escape(user_sub)} ({escape(issued['email'])}). "
+        f"Scopes: {escape(', '.join(map(str, scopes)))}."
+    )
+    console.print(
+        f"Key {issued['key_id']} is saved in {escape(new.key_file or '')}. "
+        "The CLI and the MCP server now work with no env vars."
+    )
+    _warn_if_env_overrides(base_url, user_sub)
+    return {"user_sub": user_sub, "key_id": issued["key_id"], "scopes": scopes,
+            "api_url": base_url}
+
+
+def _login_url(option_url: str | None, old: cli_config.CliConfig) -> str:
+    if option_url:
+        value, label = option_url, "--api-url"
+    elif os.environ.get(API_URL_ENV):
+        value, label = os.environ[API_URL_ENV], API_URL_ENV
+    elif old.api_url:
+        value, label = old.api_url, f"api_url in {cli_config.config_path()}"
+    else:
+        raise _error(
+            5, "misconfigured",
+            f"no API URL: pass --api-url https://<your app> (or set {API_URL_ENV})",
+        )
+    try:
+        parts = urlsplit(value)
+        _ = parts.port  # raises ValueError for a bad port
+    except ValueError:
+        parts = None
+    if parts is None or parts.scheme not in ("http", "https") or not parts.hostname:
+        raise _error(5, "misconfigured", f"{label} must be an http:// or https:// URL with a host")
+    if parts.scheme == "http" and parts.hostname not in LOCAL_HOSTS:
+        raise _error(
+            5, "insecure_api_url",
+            f"{label} uses plain http; use https (http is allowed only for "
+            "localhost and 127.0.0.1)",
+        )
+    return value.rstrip("/")
+
+
+def _warn_if_env_overrides(base_url: str, user_sub: str) -> None:
+    """Data commands use these env settings over the config file, so say so."""
+    env_url = os.environ.get(API_URL_ENV)
+    if env_url and not cli_config.same_origin(env_url, base_url):
+        _warn(
+            f"{API_URL_ENV} is set to another API. Data commands use it, and they do not "
+            f"send the login key there. Unset {API_URL_ENV} to use this login."
+        )
+    env_sub = os.environ.get(USER_SUB_ENV)
+    if env_sub and env_sub != user_sub:
+        _warn(
+            f"{USER_SUB_ENV} is set to another user. Data commands act as that user, "
+            f"and the server refuses the login key for them. Unset {USER_SUB_ENV} to "
+            "use this login."
+        )
+
+
+def _address(base_url: str) -> str:
+    """The API host as the approval page shows it: lowercase, no user info, no default port.
+
+    The person compares this text with the page, so both sides use one form.
+    """
+    parts = urlsplit(base_url)
+    host = parts.netloc.rpartition("@")[2].lower()
+    default = {"https": ":443", "http": ":80"}.get(parts.scheme)
+    if default and host.endswith(default):
+        host = host[: -len(default)]
+    return host
+
+
+def _browser_safe(url: str) -> bool:
+    """Open only https URLs, or http on this computer. Never javascript: or file:."""
+    try:
+        parts = urlsplit(url)
+    except ValueError:
+        return False
+    if parts.scheme == "https" and parts.hostname:
+        return True
+    return parts.scheme == "http" and parts.hostname in LOCAL_HOSTS
+
+
+def _device_text(value: str) -> str | None:
+    """A host name the server accepts: printable, at most 64 characters."""
+    value = "".join(char for char in value if char.isprintable())[:MAX_NAME_LENGTH]
+    return value or None
+
+
+def _key_name(name: str | None, host: str | None) -> str:
+    if name is not None:
+        if not 1 <= len(name) <= MAX_NAME_LENGTH or not name.isprintable():
+            raise _error(1, "invalid_input", "--name must be 1 to 64 printable characters")
+        return name
+    return f"{APP_SLUG} CLI on {host or 'this computer'}"[:MAX_NAME_LENGTH]
+
+
+def _printable(value: Any) -> bool:
+    """A string with no control characters, so it is safe to show in a terminal."""
+    return isinstance(value, str) and value.isprintable()
+
+
+def _parse_started(base_url: str, data: Any) -> dict[str, Any]:
+    """Check the start answer before any of it is printed, opened, or polled."""
+    ok = (
+        isinstance(data, dict)
+        and isinstance(data.get("device_code"), str) and data["device_code"]
+        and isinstance(data.get("user_code"), str)
+        and USER_CODE_RE.fullmatch(data["user_code"])
+        and isinstance(data.get("verification_uri"), str)
+        and type(data.get("expires_in")) is int and data["expires_in"] > 0
+        and type(data.get("interval")) is int and data["interval"] > 0
+    )
+    if not ok:
+        raise _error(3, "invalid_response", "POST /auth/cli/start returned an unexpected body")
+    if not _is_approve_page(data["verification_uri"], base_url):
+        # The URL came from the server: keep it out of the message.
+        raise _error(
+            3, "untrusted_verification_uri",
+            f"the server named an approval page that is not on {base_url}, so the CLI "
+            "did not show the code or open it. Pass --api-url with the app's public "
+            "URL (its APP_BASE_URL), for example --api-url https://<custom domain>",
+        )
+    return data
+
+
+def _is_approve_page(url: str, base_url: str) -> bool:
+    """True for exactly ``<the API origin>/auth/cli/approve``."""
+    try:
+        parts = urlsplit(url)
+    except ValueError:
+        return False
+    return (
+        url.isprintable()
+        and cli_config.same_origin(url, base_url)
+        and parts.path == APPROVE_PATH
+        and "@" not in parts.netloc
+        and "?" not in url
+        and "#" not in url
+    )
+
+
+def _poll(base_url: str, started: dict[str, Any]) -> dict[str, Any]:
+    deadline = time.monotonic() + started["expires_in"]
+    interval = started["interval"]
+    while True:
+        # Never sleep past the deadline, and never poll at or after it.
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            raise _error(2, "expired_token", "the code expired; run login again")
+        _sleep(min(interval * POLL_FACTOR, remaining))
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            raise _error(2, "expired_token", "the code expired; run login again")
+        try:
+            # A slow answer must not carry the poll past the deadline either.
+            data = api.post_without_auth(
+                base_url, "/auth/cli/token", {"device_code": started["device_code"]},
+                transport=_transport, timeout=min(api.DEFAULT_TIMEOUT_SECONDS, remaining),
+            )
+        except {{ AppCls }}ClientError as exc:
+            if exc.error_code in ("slow_down", "rate_limited"):
+                interval += SLOW_DOWN_SECONDS
+            elif exc.error_code == "network_error":
+                pass  # Wait one interval, then poll again.
+            elif exc.error_code == "access_denied":
+                raise _error(
+                    2, "access_denied",
+                    "the login was denied in the browser, or the approving account no "
+                    "longer has access",
+                ) from exc
+            elif exc.error_code == "expired_token":
+                raise _error(2, "expired_token", "the code expired; run login again") from exc
+            elif exc.error_code == "invalid_grant":
+                raise _error(2, "invalid_grant",
+                             "the server does not know this login; run login again") from exc
+            elif exc.error_code != "authorization_pending":
+                raise
+        else:
+            return _parse_issued(data)
+
+
+def _parse_issued(data: Any) -> dict[str, Any]:
+    # The body holds the key: never put any of it in an error message.
+    ok = (
+        isinstance(data, dict)
+        and isinstance(data.get("key"), str) and AGENT_KEY_RE.fullmatch(data["key"])
+        and isinstance(data.get("key_id"), str)
+        and cli_config.KEY_ID_RE.fullmatch(data["key_id"])
+        and data["key"].split(".")[1] == data["key_id"]
+        and isinstance(data.get("actor"), str) and GOOGLE_ACTOR_RE.fullmatch(data["actor"])
+        and _printable(data.get("email"))
+    )
+    if not ok:
+        raise _error(3, "invalid_response", "POST /auth/cli/token returned an unexpected body")
+    return data
+
+
+def _save(base_url: str, issued: dict[str, Any]) -> cli_config.CliConfig:
+    """Write the key file, then the config file. Remove the key file if that fails."""
+    try:
+        key_path = cli_config.write_key_file(issued["key_id"], issued["key"])
+    except cli_config.ConfigError as exc:
+        raise _error(5, "misconfigured", exc.message) from exc
+    new = cli_config.CliConfig(
+        api_url=base_url, user_sub=issued["actor"], key_id=issued["key_id"],
+        key_file=str(key_path),
+    )
+    try:
+        cli_config.save(new)
+    except BaseException as exc:
+        key_path.unlink(missing_ok=True)
+        if isinstance(exc, cli_config.ConfigError):
+            raise _error(5, "misconfigured", exc.message) from exc
+        raise
+    return new
+
+
+def _replace_old_key(old: cli_config.CliConfig, new: cli_config.CliConfig) -> None:
+    """Revoke the key of the previous login with that key, at its own API only.
+
+    Delete its file only when the server revoked it (or it was already revoked).
+    """
+    if not old.key_file or old.key_file == new.key_file:
+        return
+    try:
+        api.build_login_client(old, transport=_transport).post("/auth/cli/logout")
+    except {{ AppCls }}ClientError as exc:
+        if exc.status_code != 401:  # 401: the old key is already revoked.
+            _warn(
+                f"could not revoke the old key {old.key_id} ({exc.error_code}). It works "
+                f"until you revoke it: `{APP_SLUG} keys revoke {old.key_id}`, or "
+                f"{old.api_url}{MANAGE_PATH}. Its file {old.key_file} is kept; delete "
+                "it after you revoke the key"
+            )
+            return
+    _remove_key_file(old.key_file)
+
+
+def _remove_key_file(setting: str) -> None:
+    if not cli_config.remove_key_file(setting) and os.path.exists(setting):
+        _warn(f"did not delete {setting}: it is not a key file in {cli_config.config_dir()}")
+
+
+# ---------------------------------------------------------------------------
+# logout
+# ---------------------------------------------------------------------------
+
+
+def logout(
+    ctx: typer.Context,
+    force: bool = typer.Option(
+        False,
+        "--force",
+        help="Delete the local key even when the server cannot revoke it.",
+    ),
+    json_output: bool = JSON_OPTION,
+) -> None:
+    """Revoke the login key on the server, then delete it from this computer."""
+    use_json = _use_json(ctx, json_output)
+    _warn_if_env_key("logout")
+    try:
+        config = api.load_config()
+    except {{ AppCls }}ClientError as exc:
+        _fail_with(use_json, "logout", exc)
+    if not config.key_file:
+        console.print("Not signed in. Nothing to do.")
+        if use_json:
+            render_json({"key_id": None, "server": "skipped"})
+        return
+
+    server = "revoked"
+    try:
+        api.build_login_client(config, transport=_transport).post("/auth/cli/logout")
+    except {{ AppCls }}ClientError as exc:
+        if exc.status_code == 401:
+            server = "already_revoked"
+        elif force:
+            server = "failed"
+            _warn(
+                f"the server did not revoke key {config.key_id} ({exc.error_code}). It may "
+                f"still work: revoke it at {config.api_url}{MANAGE_PATH}"
+            )
+        else:
+            _fail(
+                use_json, "logout", exc.exit_code, exc.error_code,
+                f"{exc.message}. The local key is kept; run logout again, or use --force "
+                "to delete it anyway",
+            )
+
+    _remove_key_file(config.key_file)
+    try:
+        cli_config.save(
+            cli_config.CliConfig(api_url=config.api_url, user_sub=config.user_sub)
+        )
+    except cli_config.ConfigError as exc:
+        _fail(use_json, "logout", 5, "misconfigured", exc.message)
+    console.print(f"Logged out. Key {escape(config.key_id or '')} is removed from this computer.")
+    if use_json:
+        render_json({"key_id": config.key_id, "server": server})
+
+
+# ---------------------------------------------------------------------------
+# keys list / keys revoke
+# ---------------------------------------------------------------------------
+
+
+@keys_app.command("list")
+def list_keys(ctx: typer.Context, json_output: bool = JSON_OPTION) -> None:
+    """List your keys, including the ones from AGENT_CREDENTIALS (read-only)."""
+    use_json = _use_json(ctx, json_output)
+    try:
+        client = get_client()
+        data = client.get("/auth/cli/keys")
+    except {{ AppCls }}ClientError as exc:
+        _fail_with(use_json, "keys_list", exc)
+    keys = data.get("keys") if isinstance(data, dict) else None
+    if not isinstance(keys, list) or not all(isinstance(key, dict) for key in keys):
+        _fail(use_json, "keys_list", 3, "invalid_response",
+              "GET /auth/cli/keys returned an unexpected body")
+    if use_json:
+        render_json({"keys": keys})
+        return
+    current = client.token_manager.get_token().split(".")[1]
+    table = Table("", "key ID", "name", "scopes", "via", "last used", "expires")
+    for key in keys:
+        table.add_row(
+            "*" if key.get("key_id") == current else "",
+            *(escape(str(key.get(field) or "")) for field in ("key_id", "name")),
+            escape(", ".join(map(str, key.get("scopes") or []))),
+            *(escape(str(key.get(field) or "")) for field in
+              ("created_via", "last_used_at", "expires_at")),
+        )
+    console.print(table)
+    console.print("* the key this CLI uses")
+
+
+@keys_app.command("revoke")
+def revoke_key(
+    ctx: typer.Context,
+    key_id: str = typer.Argument(..., help="The key ID, from `keys list`."),
+    json_output: bool = JSON_OPTION,
+) -> None:
+    """Revoke one of your keys. A read key cannot revoke other keys."""
+    use_json = _use_json(ctx, json_output)
+    # The ID goes into the URL path, so check its shape before any request.
+    if not cli_config.KEY_ID_RE.fullmatch(key_id):
+        _fail(use_json, "keys_revoke", 1, "invalid_input", "not a key ID (see `keys list`)")
+    try:
+        client = get_client()
+        client.delete(f"/auth/cli/keys/{key_id}")
+    except {{ AppCls }}ClientError as exc:
+        if exc.error_code == "missing_scope":
+            _fail(
+                use_json, "keys_revoke", exc.exit_code, exc.error_code,
+                "this key has read scope, and a read key cannot revoke other keys. "
+                f"Revoke it in the browser at {client.base_url}{MANAGE_PATH}",
+            )
+        _fail_with(use_json, "keys_revoke", exc)
+    console.print(f"Revoked key {key_id}.")
+    try:
+        login_key_id = api.load_config().key_id
+    except {{ AppCls }}ClientError:
+        login_key_id = None
+    if key_id == login_key_id:
+        console.print(
+            f"That was the login key. Run `{APP_SLUG} logout` to delete it from this computer."
+        )
+    if use_json:
+        render_json({"key_id": key_id, "revoked": True})

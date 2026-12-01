@@ -1,13 +1,18 @@
 """Agent keys: the only machine credential this app accepts.
 
 Google sign-in is for people in a browser. Agents (the per-app CLI and MCP
-server) use an agent key that the operator creates for one person:
+server) use an agent key that acts for one person:
 
     agk.<key_id>.<secret>
 
 * `secret` is 32 random bytes (43 URL-safe base64 characters, no padding).
-* The server stores only `sha256(secret)` in the AGENT_CREDENTIALS setting,
-  a JSON list of entries:
+* A key comes from one of two places. The server stores only `sha256(secret)`
+  in both:
+  * `<app> login` issues a key after the person approves it in the browser.
+    The key ID is `cli-` plus 12 lowercase base32 characters. The row lives
+    in the `agent_keys` table (app/auth/key_store.py).
+  * The operator tool below makes a key for the AGENT_CREDENTIALS setting,
+    a JSON list of entries:
 
       {"id": "<key_id>", "sha256": "<64 hex>", "actor": "google:<sub>",
        "scopes": ["read"] or ["read", "write"],
@@ -17,8 +22,12 @@ server) use an agent key that the operator creates for one person:
   returns after that person signs in with Google. Every request must name
   the same actor in the X-{{ app_name | replace('-', '_') | upper }}-Actor-Sub header.
 * `read` allows GET, HEAD, and OPTIONS. Writes need `write`.
-* A key stops working at its `expires` instant (UTC), or when its entry is
-  removed from AGENT_CREDENTIALS and the service restarts.
+* A key ID that is in AGENT_CREDENTIALS is checked only against that entry,
+  never against the database.
+* An AGENT_CREDENTIALS key stops working at its `expires` instant (UTC), or
+  when its entry is removed and the service restarts.
+* A database key stops working when it is revoked, at its `expires_at`
+  instant, or as soon as its email is no longer in AUTH_ALLOWED_EMAILS.
 
 The wire contract (formats, settings, and error strings) is shared with the
 CLI and MCP client. Change it only together with that client.
@@ -41,6 +50,7 @@ import os
 import re
 import secrets
 import sys
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
@@ -58,6 +68,8 @@ ENTRY_FIELDS = {"id", "sha256", "actor", "scopes", "expires"}
 VALID_SCOPE_SETS = ({"read"}, {"read", "write"})
 READ_ONLY_METHODS = {"GET", "HEAD", "OPTIONS"}
 SECRET_BYTES = 32
+CLI_KEY_ID_PREFIX = "cli-"
+CLI_KEY_ID_ALPHABET = "abcdefghijklmnopqrstuvwxyz234567"
 
 
 class AgentCredentialsInvalid(ValueError):
@@ -86,8 +98,32 @@ class AgentCredential:
     expires: datetime | None
 
 
+@dataclass(frozen=True)
+class StoredKey:
+    """A key from the app database, as the check needs it. Times are aware UTC."""
+
+    id: str
+    sha256: str
+    actor: str
+    email: str
+    scopes: frozenset[str]
+    expires: datetime
+    revoked: bool
+
+
 def hash_secret(secret: str) -> str:
     return hashlib.sha256(secret.encode("ascii")).hexdigest()
+
+
+def new_cli_key_id() -> str:
+    """A key ID for a key that `login` issues: `cli-` and 12 lowercase base32 characters."""
+    return CLI_KEY_ID_PREFIX + "".join(secrets.choice(CLI_KEY_ID_ALPHABET) for _ in range(12))
+
+
+def new_key(key_id: str) -> tuple[str, str]:
+    """Return (key, sha256 of its secret). Store only the hash; give the key out once."""
+    secret = secrets.token_urlsafe(SECRET_BYTES)
+    return f"{KEY_PREFIX}.{key_id}.{secret}", hash_secret(secret)
 
 
 def parse_expires(value: str) -> datetime:
@@ -162,26 +198,28 @@ def parse_agent_credentials(raw: str) -> dict[str, AgentCredential]:
 _UNKNOWN_ID_DIGEST = "0" * 64
 
 
-def authenticate(
+async def authenticate(
     *,
     authorization: str,
     actor_header: str | None,
     method: str,
     raw_credentials: str,
     now: datetime,
+    find_stored_key: Callable[[str], Awaitable[StoredKey | None]],
+    allowed_emails: frozenset[str],
+    check_scope: bool = True,
 ) -> dict:
     """Check one machine request. Return claims or raise AgentKeyRejected.
 
     The checks run in the order of the shared contract's error table.
+    `find_stored_key` reads the database. It runs only for a well-formed key
+    whose ID is not in AGENT_CREDENTIALS. `check_scope=False` skips only the
+    last check (writes need `write`), so a read-only key can revoke itself.
     """
-    if not raw_credentials or not raw_credentials.strip():
-        raise AgentKeyRejected(401, "machine_auth_not_configured")
     try:
         credentials = parse_agent_credentials(raw_credentials)
     except AgentCredentialsInvalid as exc:
         raise AgentKeyRejected(503, "agent_credentials_invalid") from exc
-    if not credentials:  # an empty JSON list configures no keys either
-        raise AgentKeyRejected(401, "machine_auth_not_configured")
 
     scheme, _, token = authorization.partition(" ")
     parts = token.strip().split(".") if scheme.lower() == "bearer" else []
@@ -194,20 +232,29 @@ def authenticate(
         raise AgentKeyRejected(401, "invalid_agent_credential")
     key_id, secret = parts[1], parts[2]
 
-    entry = credentials.get(key_id)
+    entry: AgentCredential | StoredKey | None = credentials.get(key_id)
+    source = "env"
+    if entry is None:
+        entry = await find_stored_key(key_id)
+        source = "database"
     expected = entry.sha256 if entry else _UNKNOWN_ID_DIGEST
     matches = hmac.compare_digest(hash_secret(secret), expected)
     if entry is None or not matches:
         raise AgentKeyRejected(401, "invalid_agent_credential", key_id=key_id)
+    if isinstance(entry, StoredKey) and entry.revoked:
+        raise AgentKeyRejected(401, "agent_credential_revoked", key_id=key_id)
     if entry.expires is not None and now >= entry.expires:
         raise AgentKeyRejected(401, "agent_credential_expired", key_id=key_id)
+    # Rechecked on every request, so removing the email ends the key at once.
+    if isinstance(entry, StoredKey) and entry.email not in allowed_emails:
+        raise AgentKeyRejected(403, "not_allowed", key_id=key_id)
     if actor_header is None or not actor_header.strip():
         raise AgentKeyRejected(403, "missing_actor_sub_header", key_id=key_id)
     # The actor is not a secret, so a plain comparison is fine here (and
     # compare_digest would raise on a non-ASCII header value).
     if actor_header.strip() != entry.actor:
         raise AgentKeyRejected(403, "actor_mismatch", key_id=key_id)
-    if method.upper() not in READ_ONLY_METHODS and "write" not in entry.scopes:
+    if check_scope and method.upper() not in READ_ONLY_METHODS and "write" not in entry.scopes:
         raise AgentKeyRejected(403, "missing_scope", key_id=key_id)
 
     scopes = sorted(entry.scopes)
@@ -215,6 +262,7 @@ def authenticate(
         "sub": entry.actor,
         "auth_method": "agent_key",
         "agent_key_id": entry.id,
+        "agent_key_source": source,
         "scopes": scopes,
         "scope": " ".join(scopes),
     }
@@ -233,7 +281,6 @@ def create_agent_key(
         raise ValueError("id must match ^[a-z0-9][a-z0-9-]{0,31}$")
     if not ACTOR_RE.match(actor):
         raise ValueError("actor must look like google:<sub> (see GET /auth/session)")
-    entry: dict = {"id": key_id}
     if expires is not None:
         try:
             when = parse_expires(expires)
@@ -241,17 +288,16 @@ def create_agent_key(
             raise ValueError(str(exc)) from exc
         if when <= datetime.now(UTC):
             raise ValueError("expires is in the past")
-    secret = secrets.token_urlsafe(SECRET_BYTES)
-    entry.update(
-        {
-            "sha256": hash_secret(secret),
-            "actor": actor,
-            "scopes": ["read", "write"] if write else ["read"],
-        }
-    )
+    key, digest = new_key(key_id)
+    entry: dict = {
+        "id": key_id,
+        "sha256": digest,
+        "actor": actor,
+        "scopes": ["read", "write"] if write else ["read"],
+    }
     if expires is not None:
         entry["expires"] = expires
-    return f"{KEY_PREFIX}.{key_id}.{secret}", entry
+    return key, entry
 
 
 def write_key_file(path: Path, key: str) -> None:

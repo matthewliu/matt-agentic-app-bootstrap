@@ -1,0 +1,210 @@
+"""The per-app config file that `{{ app_name }} login` writes.
+
+Path: ``$XDG_CONFIG_HOME/{{ app_name }}/config.toml``. When ``XDG_CONFIG_HOME``
+is unset or not an absolute path, the path is
+``~/.config/{{ app_name }}/config.toml``. The folder is mode 0700. The config
+file and each key file are mode 0600.
+
+Fields (all strings, all optional):
+
+- ``api_url``: the API that issued the key. The client sends the key to this
+  origin only.
+- ``user_sub``: ``google:<sub>`` of the person who approved the login.
+- ``key_id``: the ID of the saved key.
+- ``key_file``: the file that holds the key (``agk.<key_id>.<secret>``).
+
+The config file never holds a key. Each key has its own file,
+``<key_id>.agent-key``, made with exclusive create, so two logins never write
+the same file. The config file is replaced with an atomic rename.
+
+This module uses only the standard library and does not import the client,
+so the client can import it.
+"""
+
+from __future__ import annotations
+
+import os
+import re
+import tempfile
+import tomllib
+from dataclasses import dataclass, fields
+from pathlib import Path
+from urllib.parse import urlsplit
+
+APP_DIR_NAME = "{{ app_name }}"
+CONFIG_NAME = "config.toml"
+KEY_FILE_SUFFIX = ".agent-key"
+
+# Same shape as the key ID in an agent key. The ID becomes a file name, so a
+# value from the server must pass this check before it touches the disk.
+KEY_ID_RE = re.compile(r"[a-z0-9][a-z0-9-]{0,31}")
+
+_DEFAULT_PORTS = {"http": 80, "https": 443}
+
+
+class ConfigError(Exception):
+    """The config file or a key file cannot be read or written."""
+
+    def __init__(self, message: str) -> None:
+        super().__init__(message)
+        self.message = message
+
+
+@dataclass(frozen=True)
+class CliConfig:
+    api_url: str | None = None
+    user_sub: str | None = None
+    key_id: str | None = None
+    key_file: str | None = None
+
+
+def config_dir() -> Path:
+    """The folder for this app's config file and key files."""
+    base = os.environ.get("XDG_CONFIG_HOME", "")
+    # The XDG spec says to ignore a relative path.
+    root = Path(base) if base and os.path.isabs(base) else Path.home() / ".config"
+    return root / APP_DIR_NAME
+
+
+def config_path() -> Path:
+    return config_dir() / CONFIG_NAME
+
+
+def load(path: Path | None = None) -> CliConfig:
+    """Read the config file. A missing file gives an empty config."""
+    path = path or config_path()
+    try:
+        raw = path.read_bytes()
+    except FileNotFoundError:
+        return CliConfig()
+    except OSError as exc:
+        raise ConfigError(f"{path}: not readable ({exc.strerror})") from exc
+    try:
+        data = tomllib.loads(raw.decode("utf-8"))
+    except (UnicodeDecodeError, tomllib.TOMLDecodeError) as exc:
+        raise ConfigError(f"{path}: not a valid TOML file") from exc
+    values: dict[str, str] = {}
+    for field in fields(CliConfig):
+        value = data.get(field.name)
+        if value is None:
+            continue
+        if not isinstance(value, str):
+            raise ConfigError(f"{path}: {field.name} must be a string")
+        values[field.name] = value
+    return CliConfig(**values)
+
+
+def save(config: CliConfig, path: Path | None = None) -> None:
+    """Replace the config file atomically: temp file (0600), then rename."""
+    path = path or config_path()
+    lines = [f"# Written by `{APP_DIR_NAME} login`. Holds no secret.\n"]
+    for field in fields(CliConfig):
+        value = getattr(config, field.name)
+        if value is not None:
+            lines.append(f"{field.name} = {_toml_string(value)}\n")
+    try:
+        _private_dir(path.parent)
+        fd, tmp_name = tempfile.mkstemp(prefix=".config.", suffix=".tmp", dir=path.parent)
+    except OSError as exc:
+        raise ConfigError(f"{path}: cannot write ({exc.strerror})") from exc
+    try:
+        os.fchmod(fd, 0o600)
+        with os.fdopen(fd, "w", encoding="utf-8") as handle:
+            handle.write("".join(lines))
+            handle.flush()
+            os.fsync(handle.fileno())
+        os.replace(tmp_name, path)
+    except BaseException as exc:
+        _unlink(Path(tmp_name))
+        if isinstance(exc, OSError):
+            raise ConfigError(f"{path}: cannot write ({exc.strerror})") from exc
+        raise
+
+
+def write_key_file(key_id: str, key: str) -> Path:
+    """Write ``key`` to a new ``<key_id>.agent-key`` file (0600, exclusive create)."""
+    if not KEY_ID_RE.fullmatch(key_id):
+        raise ConfigError("the server sent a key ID with an unexpected shape")
+    directory = config_dir()
+    path = directory / f"{key_id}{KEY_FILE_SUFFIX}"
+    flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0)
+    try:
+        _private_dir(directory)
+        fd = os.open(path, flags, 0o600)
+    except OSError as exc:
+        raise ConfigError(f"{path}: cannot create ({exc.strerror})") from exc
+    try:
+        os.fchmod(fd, 0o600)
+        with os.fdopen(fd, "w", encoding="utf-8") as handle:
+            handle.write(key + "\n")
+            handle.flush()
+            os.fsync(handle.fileno())
+    except BaseException as exc:
+        _unlink(path)
+        if isinstance(exc, OSError):
+            raise ConfigError(f"{path}: cannot write ({exc.strerror})") from exc
+        raise
+    return path
+
+
+def remove_key_file(setting: str) -> bool:
+    """Delete a key file that `login` wrote. Return True when a file was deleted.
+
+    Only a ``*.agent-key`` file directly in the config folder is deleted, so a
+    hand-edited ``key_file`` value can never delete another file.
+    """
+    path = Path(setting).expanduser()
+    try:
+        inside = path.parent.resolve() == config_dir().resolve()
+    except OSError:
+        return False
+    if not inside or not path.name.endswith(KEY_FILE_SUFFIX):
+        return False
+    return _unlink(path)
+
+
+def origin(url: str | None) -> tuple[str, str, int] | None:
+    """Return (scheme, host, port) for an http(s) URL, else None."""
+    if not url:
+        return None
+    try:
+        parts = urlsplit(url)
+        port = parts.port
+    except ValueError:
+        return None
+    scheme = parts.scheme.lower()
+    if scheme not in _DEFAULT_PORTS or not parts.hostname:
+        return None
+    return scheme, parts.hostname.lower(), port or _DEFAULT_PORTS[scheme]
+
+
+def same_origin(first: str | None, second: str | None) -> bool:
+    first_origin = origin(first)
+    return first_origin is not None and first_origin == origin(second)
+
+
+def _private_dir(directory: Path) -> None:
+    directory.mkdir(mode=0o700, parents=True, exist_ok=True)
+    # mkdir applies the umask, and an existing folder keeps its old mode.
+    os.chmod(directory, 0o700)
+
+
+def _unlink(path: Path) -> bool:
+    try:
+        path.unlink()
+    except FileNotFoundError:
+        return False
+    return True
+
+
+def _toml_string(value: str) -> str:
+    """Quote ``value`` as a TOML basic string."""
+    out = []
+    for char in value:
+        if char in '"\\':
+            out.append("\\" + char)
+        elif ord(char) < 0x20 or ord(char) == 0x7F:
+            out.append(f"\\u{ord(char):04x}")
+        else:
+            out.append(char)
+    return '"' + "".join(out) + '"'

@@ -107,7 +107,9 @@ People sign in with their Google account. The backend does the whole OpenID Conn
 | `AUTH_ALLOWED_EMAILS` | Yes | Comma-separated emails that may sign in. Empty means nobody. |
 | `APP_BASE_URL` | {% if deploy_target == "render" %}Local and custom domains{% else %}Yes{% endif %} | The address people open, for example `http://localhost:8000`. On Render it defaults to `RENDER_EXTERNAL_URL`. It must be `https`, except `http` on `localhost` or `127.0.0.1`. |
 | `SESSION_MAX_AGE_SECONDS` | No | Session length. Default `28800` (8 hours). |
-| `AGENT_CREDENTIALS` | No | Agent key hashes for the CLI and MCP server. See "Agent keys". |
+| `AGENT_CREDENTIALS` | No | Hashes of break-glass agent keys. Keys from `login` do not need it. See "Break-glass keys". |
+| `CLI_KEY_TTL_DAYS` | No | Days until a key from `login` expires. 1 to 3650. Default `365`. |
+| `CLIENT_IP_HEADER` | No | The header that holds the real client IP, for the `login` rate limits. Empty means the socket address. {% if deploy_target == "render" %}`render.yaml` sets `cf-connecting-ip`.{% else %}Set it only to a header that your proxy always sets and callers cannot set.{% endif %} |
 
 These settings load only from this app's `.env` and the process environment.
 
@@ -146,9 +148,54 @@ If you add a custom domain later, set `APP_BASE_URL` to it and add `<custom doma
 3. Put the values in `.env` (see `.env.example`).
 4. Open the app at exactly the `APP_BASE_URL` host. If you open `127.0.0.1` while `APP_BASE_URL` says `localhost`, the app first moves you to `localhost`.
 
-### Agent keys (CLI and MCP server)
+### CLI and MCP server sign-in
 
-Agents never use Google. An agent uses an agent key that you create for one person. The key acts only as that person. It can only read, unless you allow writes.
+Agents never use Google. The CLI (`{{ app_name }}`) and the MCP server (`{{ app_name }}-mcp`) use an **agent key**. An agent key is a long random secret that acts as one person. It can only read, unless that person allows writes. Get a key with one command:
+
+```bash
+{{ app_name }} login --api-url <app URL>     # for example http://localhost:8000
+```
+
+1. Run the command. You need `--api-url` only for the first login. After that, the CLI reads the URL from its config file. Use the address that people open (`APP_BASE_URL`). For an app on a custom domain, use `--api-url https://<custom domain>`.{% if include_frontend %} With the Vite dev server, use `--api-url http://localhost:5173`. Do not mix `localhost` and `127.0.0.1`.{% endif %}
+2. The CLI first checks that the server sent the page `/auth/cli/approve` on the same address as `--api-url`. If not, the CLI stops with exit code 3 and `untrusted_verification_uri`. It shows no code and opens no page. Then the CLI prints `Open this page in a browser: <url>` and `Enter this code: <code>`. It also opens that page in your browser. Add `--no-browser` to only print the two lines, for example in an SSH session.
+3. On that page (`/auth/cli/approve`), sign in with Google and type the code. Check that the address the page shows is the address in your `--api-url`. If it is not, choose Deny. Approve only a code that your own terminal shows now. A code works once and expires after 10 minutes.
+4. The CLI saves the key, checks it, and prints your user ID and scopes. Now every CLI command and the MCP server work with no env vars.
+
+Options: `--write` asks for write scope, and you must also tick the write box on the approval page. `--name <name>` names the key. The default name is `{{ app_name }} CLI on <host>`.
+
+Where the key is kept:
+
+- The config file is `$XDG_CONFIG_HOME/{{ app_name }}/config.toml`. When `XDG_CONFIG_HOME` is not set, it is `~/.config/{{ app_name }}/config.toml`. It holds the API URL, your user ID, the key ID, and the key file path. It never holds the key.
+- The key is in `<key_id>.agent-key` in the same folder. The folder has mode 0700 and the files have mode 0600, so only your user account can read them.
+- Never print, `cat`, or paste a key file into a chat or a log. `.gitignore` ignores `*.agent-key`.
+
+Env vars still win over the config file. For the key, the CLI uses `{{ app_name | replace('-', '_') | upper }}_AGENT_KEY_FILE` first, then `{{ app_name | replace('-', '_') | upper }}_AGENT_KEY`, then the config file. `{{ app_name | replace('-', '_') | upper }}_API_URL` and `{{ app_name | replace('-', '_') | upper }}_USER_SUB` replace the config values. The CLI sends a login key only to the API that issued it. If `{{ app_name | replace('-', '_') | upper }}_API_URL` names another API, the CLI stops with exit code 5 and `api_url_mismatch`.
+
+A running MCP server keeps the key that it loaded first. Restart the MCP server after each `login` or `logout`.
+
+Manage your keys:
+
+| Command or page | What it does |
+|---|---|
+| `{{ app_name }} keys list` | Lists your keys with name, scopes, last use, and expiry. `*` marks the key that this CLI uses. Keys from `AGENT_CREDENTIALS` show as `env` rows. You cannot revoke them here. |
+| `{{ app_name }} keys revoke <id>` | Revokes one of your keys. It needs a write key. With a read key, use the browser page. |
+| `{{ app_name }} logout` | Revokes the login key on the server, then deletes it from this computer. Add `--force` to delete the local key when the server cannot revoke it. |
+| `<app URL>/auth/cli/keys/manage` | A browser page. Sign in to list and revoke your keys, for example after you lose a laptop. |
+
+A login key expires after `CLI_KEY_TTL_DAYS` days (default 365). Then run `login` again. A new `login` replaces the old login key.
+
+### How an agent key stops working
+
+The two kinds of agent key stop for different reasons:
+
+- A **login key** (from `login`) stops when you revoke it or when it expires. It also stops when the person's email leaves `AUTH_ALLOWED_EMAILS`. The server checks the allowlist on every request.
+- A **break-glass key** (from `AGENT_CREDENTIALS`) has no email, so the allowlist does not apply to it. It stops only when you remove its entry, or at its optional `expires` instant.
+
+To end a person's access, do both steps: remove the email from `AUTH_ALLOWED_EMAILS`, and remove every `AGENT_CREDENTIALS` entry whose `actor` is that person. Both changes apply when the service restarts.
+
+### Break-glass keys
+
+Use a break-glass key only when `login` cannot work, for example for a job that runs with no person at a browser. An operator makes the key with a tool in this repo. Each new key and each revocation needs a server restart.
 
 1. Sign in with Google in the browser, then open `/auth/session`. Copy the `user_id` value, for example `google:1234567890`.
 2. Create the key. The key goes to a new file with mode 0600. The command prints only the file path and the public entry:
@@ -160,15 +207,17 @@ Agents never use Google. An agent uses an agent key that you create for one pers
 
    Optional: `--expires 2027-01-01T00:00:00Z` (UTC). The key stops at that instant.
 3. Add the printed `entry` object to the JSON list in `AGENT_CREDENTIALS` on the server. The list holds only hashes.
-4. Give the key file to the agent's machine. Never print the key, paste it into a chat, or commit it. `.gitignore` ignores `*.agent-key`.
+4. Where the client runs, set `{{ app_name | replace('-', '_') | upper }}_AGENT_KEY_FILE` to the key file path. Also set `{{ app_name | replace('-', '_') | upper }}_API_URL` and `{{ app_name | replace('-', '_') | upper }}_USER_SUB` (the same `user_id`).
 
-To revoke a key, remove its entry from `AGENT_CREDENTIALS`. Render restarts the service. To rotate a key, add a new entry, switch the client to the new key, then remove the old entry.
-
-An agent key has no email, so the allowlist does not apply to it. To end a person's access, do both steps: remove the email from `AUTH_ALLOWED_EMAILS`, and remove every `AGENT_CREDENTIALS` entry whose `actor` is that person. Both changes apply when the service restarts.
+To rotate a break-glass key, add a new entry, switch the client to the new key, then remove the old entry.
 
 A client sends the key as `Authorization: Bearer agk.<id>.<secret>` with the `X-{{ app_name | replace('-', '_') | upper }}-Actor-Sub` header. The generated CLI and MCP server send the key for you. See "Machine credential" in the "CLI and MCP Server" section for their settings.
 
-### What each failure means
+{% if include_db %}### Database logs
+
+Do not turn on SQL logging in production. Keep `echo=False` in `app/db/engine.py`, and do not set the `sqlalchemy.engine` or `asyncpg` loggers to `INFO` or `DEBUG`. At those levels, the database layer writes SQL parameters to the log, and the parameters include stored emails.
+
+{% endif %}### What each failure means
 
 | Response | Cause | Fix |
 |---|---|---|
@@ -181,12 +230,14 @@ A client sends the key as `Authorization: Bearer agk.<id>.<secret>` with the `X-
 | 400 `base_url_host_mismatch` | A proxy changes the `Host` header, so it never matches `APP_BASE_URL`. | Set `APP_BASE_URL` to the address people open. |
 | 401 `not_authenticated` / `session_expired` | No session, or the session is older than `SESSION_MAX_AGE_SECONDS`. | Sign in again. |
 | 403 `csrf_failed` | A browser write did not send the session's `X-CSRF-Token`. | Send the token from `/auth/session`. |
-| 401 `machine_auth_not_configured` | An agent sent a key, but `AGENT_CREDENTIALS` is empty. | Add the key entry. |
 | 503 `agent_credentials_invalid` | `AGENT_CREDENTIALS` is not valid JSON, or an entry breaks a rule (duplicate, unknown field, bad value). | Fix the list. Browser sign-in still works. |
-| 401 `invalid_agent_credential` | `AGENT_CREDENTIALS` has entries, and the request sent something that is not a valid agent key: a Google or Logto token, an unknown key ID, or a wrong secret. | Use an agent key from the tool. |
-| 401 `agent_credential_expired` | The entry's `expires` instant has passed. | Create a new key. |
+| 401 `invalid_agent_credential` | The request sent something that is not a valid agent key: a Google or Logto token, an unknown key ID, or a wrong secret. | Run `{{ app_name }} login`. |
+| 401 `agent_credential_revoked` | Somebody revoked this login key. | Run `{{ app_name }} login`. |
+| 401 `agent_credential_expired` | The key's expiry has passed. | Run `{{ app_name }} login`, or create a new break-glass key. |
+| 403 `not_allowed` (agent request) | The email of the person who approved this login key is no longer in `AUTH_ALLOWED_EMAILS`. | Add the email again if the person must keep access. |
 | 403 `missing_actor_sub_header` / `actor_mismatch` | The actor header is missing, or it names a different person than the key. | Send the key's own actor. |
-| 403 `missing_scope` | A read-only key tried to write. | Create a key with `--write`. |
+| 403 `missing_scope` | A read-only key tried to write. | Run `{{ app_name }} login --write`, or create a break-glass key with `--write`. |
+| 429 `rate_limited` / `too_many_pending_requests` | Too many `login` attempts from one address, or too many open logins. | Wait a few minutes, then run `login` again. |
 
 This app has no mobile app. Google sign-in for the Expo app is not built yet.
 {% endif %}
@@ -274,7 +325,7 @@ The operation ID is also the FastAPI `operationId` on the route. `{{ app_name }}
 
 ### Rules
 
-- The CLI and the MCP server act for one user, `{{ APP_UPPER }}_USER_SUB`. No command or tool takes a user argument.
+- The CLI and the MCP server act for one user, {% if GOOGLE_MODE %}the person who approved `{{ app_name }} login` (or `{{ APP_UPPER }}_USER_SUB` when set){% else %}`{{ APP_UPPER }}_USER_SUB`{% endif %}. No command or tool takes a user argument.
 - The MCP server offers read tools only. Set `{{ APP_UPPER }}_MCP_ALLOW_WRITES=true` where the server runs to add `items_create` and `items_update`.
 - Turn on writes only when the user controls all item text. Text inside returned items can influence the write calls that a model makes.
 - The read-only default limits what the MCP host is offered. It is not server-side authorization. Anyone who holds the credential can call the API directly.
@@ -287,20 +338,13 @@ The operation ID is also the FastAPI `operationId` on the route. `{{ app_name }}
 
 ### Machine credential
 
-{% if GOOGLE_MODE %}Google sign-in is for people in a browser only. The CLI and the MCP server use an **agent key** that this app's server configures. A Google token never works as a machine credential.
+{% if GOOGLE_MODE %}Google sign-in is for people in a browser only. The CLI and the MCP server use an **agent key**. A Google token never works as a machine credential.
 
-1. Sign in to the app once with Google. Open `/auth/session` and copy `user_id` (for example `google:1234`).
-2. Create a key in the app directory. Read-only is the default. Add `--write` only if the agent must create or change items.
+Run `{{ app_name }} login` once. See "CLI and MCP server sign-in" in the "Google sign-in" section. After that, the CLI and the MCP server need no setting where they run.
 
-   ```bash
-   python -m app.auth.agent_keys new --id cli --actor google:1234 --out cli.agent-key
-   ```
+To use a break-glass key instead, set `{{ APP_UPPER }}_API_URL`, `{{ APP_UPPER }}_USER_SUB`, and `{{ APP_UPPER }}_AGENT_KEY_FILE` (the key file path). `{{ APP_UPPER }}_AGENT_KEY` (the key itself) is a fallback only. See "Break-glass keys".
 
-   The command writes the key to `cli.agent-key` with mode 0600 and prints only the server entry. Do not print or `cat` the key file. `.gitignore` ignores `*.agent-key`.
-3. Add the printed entry to the `AGENT_CREDENTIALS` JSON list in the web service's environment. The server stores only the hash of the key.
-4. Where the CLI or MCP server runs, set `{{ APP_UPPER }}_API_URL`, `{{ APP_UPPER }}_USER_SUB` (the same `user_id`), and `{{ APP_UPPER }}_AGENT_KEY_FILE` (the key file path). `{{ APP_UPPER }}_AGENT_KEY` (the key itself) is a fallback only.
-
-To revoke a key, remove its entry from `AGENT_CREDENTIALS`. To rotate, add a new entry, switch the client, then remove the old entry. A running MCP server keeps the key it loaded first, so restart it after you switch keys.
+A running MCP server keeps the key it loaded first, so restart it after `login`, `logout`, or a key switch.
 {% else %}The CLI and the MCP server use this app's Logto M2M client. Set these where they run: `{{ APP_UPPER }}_API_URL`, `{{ APP_UPPER }}_LOGTO_ENDPOINT`, `{{ APP_UPPER }}_API_RESOURCE`, `{{ APP_UPPER }}_M2M_APP_ID`, `{{ APP_UPPER }}_M2M_APP_SECRET`, and `{{ APP_UPPER }}_USER_SUB`. The server must list that user in `{{ APP_UPPER }}_M2M_ACTOR_SUBS`. See `AGENT_CONTEXT.md` for the identity model.
 {% endif %}
 A missing or malformed setting makes the CLI exit with code 5 and makes each MCP tool return `misconfigured`, before any network call.
@@ -314,22 +358,22 @@ pip install -e '.[mcp]'
 claude mcp add-json --scope local {{ app_name }} "$(cat <<'JSON'
 {
   "type": "stdio",
-  "command": "/absolute/path/to/{{ app_name }}/.venv/bin/{{ app_name }}-mcp",
+  "command": "/absolute/path/to/{{ app_name }}/.venv/bin/{{ app_name }}-mcp"{% if GOOGLE_MODE %}
+{% else %},
   "env": {
     "{{ APP_UPPER }}_API_URL": "${{ '{' }}{{ APP_UPPER }}_API_URL}",
     "{{ APP_UPPER }}_USER_SUB": "${{ '{' }}{{ APP_UPPER }}_USER_SUB}",
-{% if GOOGLE_MODE %}    "{{ APP_UPPER }}_AGENT_KEY_FILE": "${{ '{' }}{{ APP_UPPER }}_AGENT_KEY_FILE}"
-{% else %}    "{{ APP_UPPER }}_LOGTO_ENDPOINT": "${{ '{' }}{{ APP_UPPER }}_LOGTO_ENDPOINT}",
+    "{{ APP_UPPER }}_LOGTO_ENDPOINT": "${{ '{' }}{{ APP_UPPER }}_LOGTO_ENDPOINT}",
     "{{ APP_UPPER }}_API_RESOURCE": "${{ '{' }}{{ APP_UPPER }}_API_RESOURCE}",
     "{{ APP_UPPER }}_M2M_APP_ID": "${{ '{' }}{{ APP_UPPER }}_M2M_APP_ID}",
     "{{ APP_UPPER }}_M2M_APP_SECRET": "${{ '{' }}{{ APP_UPPER }}_M2M_APP_SECRET}"
-{% endif %}  }
-}
+  }
+{% endif %}}
 JSON
 )"
 ```
 
-Each `${VAR}` is a reference. Claude Code fills it from your environment when it starts the server. If a variable is not set, the literal text stays, and the server fails closed with a typed error. Keep the real values in your shell environment or a secret manager. Never put a secret value in `.mcp.json` or any other committed file.
+{% if GOOGLE_MODE %}Run `{{ app_name }} login` first. The server reads the config file that `login` wrote, so it needs no `env` values. If you set `XDG_CONFIG_HOME` in your shell, add it to an `env` object too, so the server finds the same config file. For a break-glass key, add the three settings from "Machine credential" to `env` as `${VAR}` references. Never put a secret value in `.mcp.json` or any other committed file.{% else %}Each `${VAR}` is a reference. Claude Code fills it from your environment when it starts the server. If a variable is not set, the literal text stays, and the server fails closed with a typed error. Keep the real values in your shell environment or a secret manager. Never put a secret value in `.mcp.json` or any other committed file.{% endif %}
 
 {% endif %}## Per-App Token Isolation
 
@@ -338,7 +382,7 @@ This app inherits the eight per-app isolation invariants from `agentic-core`'s
 goals — Track C tests in `agentic-core` enforce them mechanically. The labels
 below match the canonical spec; grep for "Invariant N" to cross-reference.
 
-{% if auth_provider == 'google' %}- **Invariant 1 — Per-app agent credentials.** Agent keys exist only in this app's `AGENT_CREDENTIALS` (hashes only). Each key acts for one person, and a key from another app never matches.
+{% if auth_provider == 'google' %}- **Invariant 1 — Per-app agent credentials.** Agent keys exist only in this app: in its own database (keys from `login`) and in its `AGENT_CREDENTIALS` (break-glass keys). Both hold hashes only. Each key acts for one person, and a key from another app never matches.
 - **Invariant 2 — Per-app audience.** This app has its own Google OAuth client. The backend accepts an ID token only when its `aud` is exactly this app's `GOOGLE_CLIENT_ID`, and it never accepts a Google token as an API credential.
 - **Invariant 3 — Per-app session.** The session cookie is signed with this app's own `SESSION_SECRET` and is bound to this app's host, so it cannot sign in to a sibling app.
 {% else %}- **Invariant 1 — Per-app M2M client.** This app has its own Logto Machine-to-Machine application. `LOGTO_M2M_APP_ID` and `LOGTO_M2M_APP_SECRET` are unique to this app and never shared with siblings.

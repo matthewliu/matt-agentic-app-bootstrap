@@ -1,4 +1,4 @@
-"""HTTP client + machine credentials for the `{{ app_name }}` CLI and MCP server.
+{% set CLI_LOGIN = auth_provider == 'google' and include_backend %}"""HTTP client + machine credentials for the `{{ app_name }}` CLI and MCP server.
 
 Keeps the HTTP client and the credential code in one module. The CLI
 (`app/cli/`) and the MCP server (`app/mcp_server/`)
@@ -10,7 +10,10 @@ both use this one client, so both reach the app only through its HTTP API.
   and ``invalidate()``. Which provider is used follows ``AUTH_PROVIDER``:
   ``logto`` -> ``LogtoM2MTokenManager``; ``google`` -> ``AgentKeyTokenProvider``
   (an app-scoped agent key, see docs/agent-auth-contract.md in
-  agentic-core). A Google sign-in token is never a machine credential.
+  agentic-core). A Google sign-in token is never a machine credential.{% if CLI_LOGIN %}
+  In Google mode the key comes from an env setting or from the config file
+  that `{{ app_name }} login` writes (app/cli/config.py). See
+  ``_build_agent_key_client`` for the order.{% endif %}
 - ``LogtoM2MTokenManager`` — caches Logto access tokens to disk
   (~/.cache/{{ app_name }}/token.json, mode 0600, atomic write), refreshes
   60s before expiry. PER PERF-005, the read/refresh/write cycle is wrapped
@@ -47,7 +50,9 @@ from pathlib import Path
 from typing import Any, NoReturn, Protocol
 
 import httpx
-from filelock import FileLock, Timeout
+from filelock import FileLock, Timeout{% if CLI_LOGIN %}
+
+from app.cli import config as cli_config{% endif %}
 
 {% set AppCls = python_package_name.replace('_', ' ').title().replace(' ', '') %}
 {% set APP_UPPER = app_name.replace('-', '_').upper() %}
@@ -620,7 +625,46 @@ def _load_agent_key() -> tuple[str, str]:
             )
         return inline, "{{ APP_UPPER }}_AGENT_KEY"
 
+{% if CLI_LOGIN %}    label = "{{ APP_UPPER }}_AGENT_KEY_FILE"
+    return _read_key_file(key_file, label), label
+
+
+def _read_key_file(setting: str, label: str) -> str:
+    """Return the agent key in the file that ``setting`` names.
+
+    The same rules apply to {{ APP_UPPER }}_AGENT_KEY_FILE and to the key file named in
+    the config file: the file must be a regular file that only its owner can
+    read. ``label`` names the setting in errors. Messages never hold the path
+    or the content.
+    """
+
     def _fail(reason: str) -> NoReturn:
+        # Never echo the setting: a key pasted by mistake would leak here.
+        raise {{ AppCls }}ClientError(
+            exit_code=5,
+            message=f"{label}: {reason}",
+            error_code="misconfigured",
+        )
+
+    if not setting.strip():
+        _fail("is set but empty")
+    path = Path(setting).expanduser()
+    try:
+        st = os.stat(path)
+    except OSError:
+        _fail("file not found or not readable")
+    if not stat.S_ISREG(st.st_mode):
+        _fail("not a regular file")
+    if sys.platform != "win32" and stat.S_IMODE(st.st_mode) & 0o077:
+        _fail("group or other users can read it (run: chmod 600 <file>)")
+    try:
+        content = path.read_text(encoding="utf-8")
+    except (OSError, UnicodeDecodeError):
+        _fail("file not readable")
+    if content.endswith("\n"):
+        content = content[:-1]
+    return content
+{% else %}    def _fail(reason: str) -> NoReturn:
         # Never echo the setting: a key pasted by mistake would leak here.
         raise {{ AppCls }}ClientError(
             exit_code=5,
@@ -646,7 +690,7 @@ def _load_agent_key() -> tuple[str, str]:
     if content.endswith("\n"):
         content = content[:-1]
     return content, "{{ APP_UPPER }}_AGENT_KEY_FILE"
-
+{% endif %}
 
 def _require_http_url(name: str) -> str:
     """Read ``name`` and require an absolute http(s) URL with a host."""
@@ -678,7 +722,208 @@ def _require_actor(name: str) -> str:
     return value
 
 
-def _build_client() -> {{ AppCls }}Client:
+{% if CLI_LOGIN %}def _check_http_url(value: str | None, label: str) -> str:
+    """Require an absolute http(s) URL with a host. ``label`` names the setting."""
+    try:
+        url = httpx.URL(value) if value else None
+    except (httpx.InvalidURL, TypeError, ValueError):
+        url = None
+    if url is None or url.scheme not in ("http", "https") or not url.host:
+        raise {{ AppCls }}ClientError(
+            exit_code=5,
+            message=f"{label} must be an http:// or https:// URL with a host",
+            error_code="misconfigured",
+        )
+    return value
+
+
+def _check_actor(value: str, label: str) -> str:
+    if not GOOGLE_ACTOR_RE.fullmatch(value):
+        raise {{ AppCls }}ClientError(
+            exit_code=5,
+            message=f"{label} is not a valid actor (expected google:<sub>)",
+            error_code="misconfigured",
+        )
+    return value
+
+
+def load_config() -> cli_config.CliConfig:
+    """Read the config file that `{{ app_name }} login` writes. Errors name the file."""
+    try:
+        return cli_config.load()
+    except cli_config.ConfigError as exc:
+        raise {{ AppCls }}ClientError(
+            exit_code=5, message=exc.message, error_code="misconfigured"
+        ) from exc
+
+
+def env_agent_key_is_set() -> bool:
+    """True when an env setting supplies the key, so the config key is not used."""
+    return (
+        os.environ.get("{{ APP_UPPER }}_AGENT_KEY_FILE") is not None
+        or bool(os.environ.get("{{ APP_UPPER }}_AGENT_KEY"))
+    )
+
+
+def _build_agent_key_client(
+    transport: httpx.BaseTransport | None = None,
+) -> {{ AppCls }}Client:
+    """Build the Google-mode client.
+
+    Key source order: {{ APP_UPPER }}_AGENT_KEY_FILE, then
+    {{ APP_UPPER }}_AGENT_KEY, then the key file named in the config file.
+    {{ APP_UPPER }}_API_URL and {{ APP_UPPER }}_USER_SUB override the config
+    values. The config key goes only to the origin of
+    the config ``api_url``. Another origin is exit 5 ``api_url_mismatch``,
+    and no request is sent. The config file is read only when an env
+    setting is missing.
+    """
+    env_url = os.environ.get("{{ APP_UPPER }}_API_URL") or None
+    env_sub = os.environ.get("{{ APP_UPPER }}_USER_SUB") or None
+    env_key = env_agent_key_is_set()
+    path = cli_config.config_path()
+    config = cli_config.CliConfig() if env_url and env_sub and env_key else load_config()
+
+    if env_url:
+        base_url = _check_http_url(env_url, "{{ APP_UPPER }}_API_URL")
+    elif config.api_url:
+        base_url = _check_http_url(config.api_url, f"api_url in {path}")
+    else:
+        raise {{ AppCls }}ClientError(
+            exit_code=5,
+            message=(
+                "no API URL: run `{{ app_name }} login --api-url URL` or set "
+                f"{{ APP_UPPER }}_API_URL (searched {path})"
+            ),
+            error_code="misconfigured",
+        )
+
+    if env_sub:
+        actor_sub = _check_actor(env_sub, "{{ APP_UPPER }}_USER_SUB")
+    elif config.user_sub:
+        actor_sub = _check_actor(config.user_sub, f"user_sub in {path}")
+    else:
+        raise {{ AppCls }}ClientError(
+            exit_code=5,
+            message=(
+                "no user: run `{{ app_name }} login` or set "
+                f"{{ APP_UPPER }}_USER_SUB (searched {path})"
+            ),
+            error_code="misconfigured",
+        )
+
+    if env_key:
+        agent_key, source = _load_agent_key()
+    elif config.key_file is not None:
+        if not cli_config.same_origin(base_url, config.api_url):
+            raise {{ AppCls }}ClientError(
+                exit_code=5,
+                message=(
+                    f"{{ APP_UPPER }}_API_URL is not the API that issued the login key in "
+                    f"{path}; the CLI sends that key only to its own API. Unset "
+                    "{{ APP_UPPER }}_API_URL, or run `{{ app_name }} login` "
+                    "for the other API"
+                ),
+                error_code="api_url_mismatch",
+            )
+        source = f"key_file in {path}"
+        agent_key = _read_key_file(config.key_file, source)
+    else:
+        raise {{ AppCls }}ClientError(
+            exit_code=5,
+            message=(
+                "no agent key: run `{{ app_name }} login`, or set "
+                "{{ APP_UPPER }}_AGENT_KEY_FILE (preferred) or "
+                "{{ APP_UPPER }}_AGENT_KEY "
+                f"(searched {path})"
+            ),
+            error_code="misconfigured",
+        )
+    return {{ AppCls }}Client(
+        base_url=base_url,
+        token_manager=AgentKeyTokenProvider(agent_key, source=source),
+        actor_sub=actor_sub,
+        transport=transport,
+    )
+
+
+def build_login_client(
+    config: cli_config.CliConfig | None = None,
+    transport: httpx.BaseTransport | None = None,
+) -> {{ AppCls }}Client:
+    """Build a client for the key that `login` saved, from the config file only.
+
+    Env settings are ignored: `login`, `logout`, and the check after `login`
+    act on the config key only, and send it only to the config ``api_url``.
+    """
+    path = cli_config.config_path()
+    config = config if config is not None else load_config()
+    if not config.key_file:
+        raise {{ AppCls }}ClientError(
+            exit_code=5,
+            message=f"not signed in: {path} names no key file; run `{{ app_name }} login`",
+            error_code="not_signed_in",
+        )
+    base_url = _check_http_url(config.api_url, f"api_url in {path}")
+    actor_sub = _check_actor(config.user_sub or "", f"user_sub in {path}")
+    source = f"key_file in {path}"
+    return {{ AppCls }}Client(
+        base_url=base_url,
+        token_manager=AgentKeyTokenProvider(_read_key_file(config.key_file, source), source=source),
+        actor_sub=actor_sub,
+        transport=transport,
+    )
+
+
+def resolve_actor_sub() -> str:
+    """The actor the client sends: {{ APP_UPPER }}_USER_SUB, else the config ``user_sub``."""
+    return os.environ.get("{{ APP_UPPER }}_USER_SUB") or load_config().user_sub or ""
+
+
+def post_without_auth(
+    base_url: str,
+    path: str,
+    body: dict,
+    transport: httpx.BaseTransport | None = None,
+    timeout: float = DEFAULT_TIMEOUT_SECONDS,
+) -> Any:
+    """POST with no credential: the login start and the token polls.
+
+    An error answer raises ``{{ AppCls }}ClientError``. Its ``error_code`` is the
+    server's snake_case ``detail`` (``authorization_pending`` and the other
+    login codes too). Messages never hold the response body.
+    """
+    try:
+        with httpx.Client(
+            base_url=base_url.rstrip("/"), timeout=timeout, transport=transport
+        ) as http:
+            response = http.post(path, json=body)
+    except httpx.TransportError as exc:
+        raise {{ AppCls }}ClientError(
+            exit_code=4,
+            message=f"connection failed: {type(exc).__name__}",
+            error_code="network_error",
+        ) from exc
+    status = response.status_code
+    if 200 <= status < 300:
+        try:
+            return response.json()
+        except ValueError as exc:
+            raise {{ AppCls }}ClientError(
+                exit_code=3,
+                message=f"unexpected response format from {path} (non-JSON body)",
+                status_code=status,
+            ) from exc
+    code = {{ AppCls }}Client._detail_code(response)
+    raise {{ AppCls }}ClientError(
+        exit_code=2 if status == 401 else 3,
+        message=f"{path} returned HTTP {status}" + (f" ({code})" if code else ""),
+        status_code=status,
+        error_code=code,
+    )
+
+
+{% endif %}def _build_client() -> {{ AppCls }}Client:
     """Construct a ``{{ AppCls }}Client`` from environment variables.
 
     Required env vars (also documented in ``agent_context.AUTH_INFO``):
@@ -686,7 +931,7 @@ def _build_client() -> {{ AppCls }}Client:
         logto:  {{ APP_UPPER }}_LOGTO_ENDPOINT, {{ APP_UPPER }}_API_RESOURCE,
                 {{ APP_UPPER }}_M2M_APP_ID, {{ APP_UPPER }}_M2M_APP_SECRET
                 (optional {{ APP_UPPER }}_M2M_SCOPES, space-separated)
-        google: {{ APP_UPPER }}_AGENT_KEY_FILE (preferred) or {{ APP_UPPER }}_AGENT_KEY
+        google: {% if CLI_LOGIN %}none after `{{ app_name }} login`; see _build_agent_key_client{% else %}{{ APP_UPPER }}_AGENT_KEY_FILE (preferred) or {{ APP_UPPER }}_AGENT_KEY{% endif %}
 
     Fails closed: an unknown ``AUTH_PROVIDER`` raises before any env read.
     """
@@ -699,11 +944,14 @@ def _build_client() -> {{ AppCls }}Client:
             ),
             error_code="machine_auth_not_supported",
         )
-
+{% if CLI_LOGIN %}
+    if AUTH_PROVIDER == "google":
+        return _build_agent_key_client()
+{% endif %}
     base_url = _require_http_url("{{ APP_UPPER }}_API_URL")
     actor_sub = _require_actor("{{ APP_UPPER }}_USER_SUB")
 
-    if AUTH_PROVIDER == "google":
+{% if not CLI_LOGIN %}    if AUTH_PROVIDER == "google":
         agent_key, source = _load_agent_key()
         return {{ AppCls }}Client(
             base_url=base_url,
@@ -711,7 +959,7 @@ def _build_client() -> {{ AppCls }}Client:
             actor_sub=actor_sub,
         )
 
-    logto_endpoint = _require_http_url("{{ APP_UPPER }}_LOGTO_ENDPOINT")
+{% endif %}    logto_endpoint = _require_http_url("{{ APP_UPPER }}_LOGTO_ENDPOINT")
     resource = _require_env("{{ APP_UPPER }}_API_RESOURCE")
     app_id = _require_env("{{ APP_UPPER }}_M2M_APP_ID")
     app_secret = _require_env("{{ APP_UPPER }}_M2M_APP_SECRET")

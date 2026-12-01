@@ -82,8 +82,9 @@
         <text x="504" y="64" fill="#52525b" font-size="9" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" text-anchor="middle">this header alone decides</text>
         <text x="504" y="76" fill="#52525b" font-size="9" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" text-anchor="middle">the cookie is then ignored</text>
         <!-- D3 note (above) -->
-        <text x="712" y="64" fill="#6b6b76" font-size="9" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" text-anchor="middle">format · hash · not expired</text>
-        <text x="712" y="76" fill="#6b6b76" font-size="9" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" text-anchor="middle">actor header · scope</text>
+        <text x="712" y="52" fill="#6b6b76" font-size="9" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" text-anchor="middle">format · hash · not expired</text>
+        <text x="712" y="64" fill="#6b6b76" font-size="9" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" text-anchor="middle">actor header · scope</text>
+        <text x="712" y="76" fill="#6b6b76" font-size="9" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" text-anchor="middle">login keys: not revoked · email allowed</text>
         <!-- D4 note (left) -->
         <text x="404" y="287" fill="#6b6b76" font-size="9" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" text-anchor="end">signed</text>
         <text x="404" y="299" fill="#6b6b76" font-size="9" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" text-anchor="end">not too old</text>

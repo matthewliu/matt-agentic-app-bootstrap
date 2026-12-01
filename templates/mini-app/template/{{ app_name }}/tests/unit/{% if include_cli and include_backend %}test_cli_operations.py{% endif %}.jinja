@@ -84,11 +84,14 @@ def make_client(handler, tokens=None) -> {{ AppCls }}Client:
 
 
 @pytest.fixture(autouse=True)
-def clean_env(monkeypatch):
+def clean_env(monkeypatch{% if auth_provider == 'google' %}, tmp_path{% endif %}):
     for name in ENV_VARS:
         monkeypatch.delenv(name, raising=False)
     monkeypatch.setattr(client_mod, "_client", None)
-
+{% if auth_provider == 'google' %}    # The client also reads the config file that `login` writes. Point it at
+    # an empty folder, so no test reads the real one.
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "xdg"))
+{% endif %}
 
 # ---------------------------------------------------------------------------
 # Client

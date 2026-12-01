@@ -14,3 +14,6 @@ specs/*/verify-logs/
 
 # Compound Engineering machine-local config
 .compound-engineering/*.local.yaml
+
+# Private words for scripts/sync-public.sh (never commit)
+scripts/public-denylist.local

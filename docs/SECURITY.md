@@ -157,14 +157,14 @@ New Render apps use Google sign-in instead of Logto. A Google-mode app meets the
 
 | Invariant | How a Google-mode app meets it |
 |---|---|
-| 1. Per-app machine credential | Agent keys exist only in the app's own `AGENT_CREDENTIALS` (SHA-256 hashes). Each key acts for one person (`google:<sub>`) and reads only unless the operator grants write. |
+| 1. Per-app machine credential | Agent keys exist only in the app's own database table `agent_keys` (login keys) and in its own `AGENT_CREDENTIALS` (env keys). Both hold SHA-256 hashes only. Each key acts for one person (`google:<sub>`). A key reads only, unless the person ticks write on the approval page or the operator grants write to an env key. |
 | 2. Per-app audience | One Google OAuth client per app. The backend accepts an ID token only when `aud` is exactly the app's `GOOGLE_CLIENT_ID`. No Google token is ever accepted as an API credential. |
 | 3. Per-app human session | The session cookie is signed with the app's own `SESSION_SECRET`, is HttpOnly and SameSite=Lax, and on https is Secure with the `__Host-` prefix. Only emails in `AUTH_ALLOWED_EMAILS` get access. |
 | 4. No admin client at runtime | Unchanged. Google mode uses no admin client at all. |
 | 5. One secret store per app | Every setting of a generated app loads only from the app's own `.env` and process environment. No generated app and no `agentic-core` command loads the old shared settings file `~/.agentic-apps.env`. On Render, the Google and agent key settings are `sync: false` service variables; Render generates `SESSION_SECRET`. |
 | 6. Per-app rotation | Rotate the Google client secret, `SESSION_SECRET` (signs everybody out), or one agent key without touching another app. |
-| 7. Audit-friendly logging | One JSON line per auth decision: app slug, auth method, user ID, agent key ID, decision. Never an email, a token, or a key. |
-| 8. No long-lived secrets in source | `.gitignore` adds `*.agent-key`. The operator tool writes keys to a new 0600 file and never prints them. |
+| 7. Audit-friendly logging | One JSON line per auth decision: app slug, auth method, user ID, agent key ID, decision. One JSON line per login approval, denial, refusal (the approver left the allowlist), key issue, and key revoke. Never an email, a code, a token, or a key. |
+| 8. No long-lived secrets in source | `.gitignore` adds `*.agent-key`. `<app> login` and the operator tool write keys to new 0600 files and never print them. |
 
 Fail-closed rules:
 
@@ -172,7 +172,34 @@ Fail-closed rules:
 - When a request has an `Authorization` header, only an agent key can pass. A failure never falls back to the session cookie.
 - A malformed or duplicate `AGENT_CREDENTIALS` entry rejects every machine request (503 `agent_credentials_invalid`) and leaves browser sign-in working.
 
-Known limits: the operator cannot revoke one session alone. To end a person's browser access, remove the email from the allowlist. Rotating `SESSION_SECRET` ends all sessions. The allowlist does not apply to agent keys, so also remove every `AGENT_CREDENTIALS` entry whose `actor` is that person. There is no mobile client yet. Design and setup: `docs/google-auth-setup-guide.md`.
+Known limits: the operator cannot revoke one session alone. To end a person's browser access, remove the email from the allowlist. Rotating `SESSION_SECRET` ends all sessions. Removing the email also stops the person's login keys on the next request. The allowlist does not apply to env keys, so also remove every `AGENT_CREDENTIALS` entry whose `actor` is that person. There is no mobile client yet. Design and setup: `docs/google-auth-setup-guide.md`.
+
+#### CLI login (added 2026-11-28)
+
+`<app> login` adds two endpoints with no auth (`/auth/cli/start` and `/auth/cli/token`) and a new way to make a credential. The contract is in `docs/agent-auth-contract.md`, section "Browser login for the CLI (2026-11-28)".
+
+- **Device-code phishing.** In this attack, the attacker starts a login and asks a person to approve the attacker's code. RFC 10027 section 4.1.1 calls it cross-device consent phishing. The app reduces the risk:
+  - The person must type the code. The approval page ignores a code in the URL, so a link cannot fill it in.
+  - The page tells the person to approve only a code that their own terminal shows now.
+  - The page shows the request age. The key name and host name come from the terminal, so the page shows them in a block labeled "reported by the device, not verified".
+  - Approve and Deny have equal weight.
+  - A code lives 10 minutes and works one time.
+  - Write scope needs a tick in an unticked box.
+  - The key acts only as the person who approved it. An attacker gets that person's access only, and no admin power.
+- **Relayed approval URL.** An attacker can run a false API that copies the code and the approval URL from the real app and sends them to the CLI. If the person approves on the real page, the false API gets the key. The CLI accepts a start response only when its `verification_uri` has the same origin as the `--api-url`, the path `/auth/cli/approve`, and no user name, query, or fragment. The `user_code` must have the `XXXX-XXXX` shape. A bad URL gives exit code 3 and `untrusted_verification_uri`. A bad code gives exit code 3 and `invalid_response`. In both cases the CLI prints no code and no URL, opens no browser, and does not poll. The server builds the URL from its base URL (`APP_BASE_URL`, else `RENDER_EXTERNAL_URL`). So an app on a custom domain needs `--api-url https://<custom domain>`.
+  - This check stops a direct relay of the real approval URL. It does not stop all relays. The false API can return `/auth/cli/approve` on its own address, and that page can redirect the browser to the real approval page. No check in the CLI or the server can see this redirect.
+  - Against the redirect, the person must compare two addresses. The CLI prints "Approve only on a page at <host of --api-url>". The approval page shows its own address in large type and tells the person not to approve when the two addresses differ. Under the redirect attack, the terminal shows the attacker's address and the browser shows the real app.
+  - Residual risk: a person who does not compare the addresses can still approve a relayed login. A localhost-redirect login (the browser hands the result to the CLI on this computer) is the planned stronger fix.
+- **Residual phishing risk.** A person who is talked into typing an attacker's code still gives the attacker a key. The person sees every key, with its host name and last use, in `<app> keys list` and on `/auth/cli/keys/manage`. A revoke takes effect on the next request.
+- **Same-device deviation.** RFC 10027 section 6.2.1.5 advises against the device flow when the terminal and the browser are on the same device. The app accepts this deviation to keep one simple flow. A localhost-redirect login is future work.
+- **User code guessing.** Only a signed-in person on the allowlist can try a code. A correct guess binds the key to the guesser, not to the victim. Each person gets at most 10 wrong codes in 10 minutes.
+- **Hashing.** The server stores only the sha256 of each key, device code, and user code. For a key, the server finds the row by the key ID, then compares the hashes with `hmac.compare_digest`. For a device code or a user code, the hash is the lookup key, so the database does the comparison. Keys and device codes are 256-bit random values, so a slow hash adds nothing. Codes travel in POST bodies, never in URLs, so the access log does not record them. The start and token responses send `Cache-Control: no-store`.
+- **Allowlist recheck.** A login key carries the approver's email. The server checks that email against `AUTH_ALLOWED_EMAILS` on every request. If the check cannot run, the request fails. Env keys keep the old rule (see "Known limits").
+- **CSRF and clickjacking.** CSRF (cross-site request forgery) is an attack where another site makes the browser send a form. The approval and manage forms carry the session CSRF token. They refuse `Sec-Fetch-Site: cross-site`, `Origin: null`, and an `Origin` other than the app. Clickjacking is an attack where another site shows the page in a hidden frame. The pages send `frame-ancestors 'none'` and `X-Frame-Options: DENY`.
+- **Rate limits and lockout.** Per client IP address: 10 starts and 60 polls per minute. Waiting logins: 5 for each IP address and 500 for each app. The per-IP limits are in process memory and reset on deploy. Residual risk: one caller can fill the limits and block `login` for up to 10 minutes at a time. A caller with many IP addresses can do this even when the app sees the correct IP addresses. The harm is the loss of the new login path only. No credential is exposed. The break-glass path still works: the operator makes an env key with `python -m app.auth.agent_keys new` and adds it to `AGENT_CREDENTIALS`.
+- **`CLIENT_IP_HEADER` trust.** The per-IP limits need the real client IP address. The setting `CLIENT_IP_HEADER` names the one header that the app trusts for it. The Render Blueprint sets `cf-connecting-ip`, from Render guidance. This is not verified on Render yet. A live check must show that the header arrives and differs between networks. If the header is missing, the app logs `client_ip_header_missing` and uses the socket address, so every caller can share one limit. Leave the setting empty on a host that does not set and strip that header. The app never reads `X-Forwarded-For`, because a caller controls its first entry on Render.
+- **DEBUG logs.** The app logs at INFO. Its log lines never hold an email, a code, or a key. At DEBUG level, the database driver logs SQL parameters, and these include the stored email. Do not turn on DEBUG logs for the database driver in production.
+- **Client storage.** The CLI writes its config folder with mode 0700, and the config file and key files with mode 0600. It refuses a key file that group or other users can read. It sends a config-file key only to the origin of the config `api_url`.
 
 ---
 

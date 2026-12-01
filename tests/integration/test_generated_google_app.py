@@ -50,7 +50,7 @@ def test_generated_google_app_tests_pass(google_app):
         timeout=180,
     )
     assert result.returncode == 0, f"{result.stdout}\n{result.stderr}"
-    # The sign-in and agent key suites ran, not just the item tests.
+    # The sign-in, agent key, and CLI login suites ran, not just the item tests.
     collected = subprocess.run(
         [str(google_app / ".venv" / "bin" / "pytest"), "tests/", "--co", "-q"],
         capture_output=True,
@@ -58,7 +58,14 @@ def test_generated_google_app_tests_pass(google_app):
         cwd=str(google_app),
         timeout=60,
     ).stdout
-    assert "test_google_auth.py" in collected and "test_agent_keys.py" in collected
+    for suite in (
+        "test_google_auth.py",
+        "test_agent_keys.py",
+        "test_cli_login.py",
+        "test_cli_pages.py",
+        "test_cli_login_client.py",
+    ):
+        assert suite in collected, suite
 
 
 def test_generated_google_app_passes_ruff(google_app):

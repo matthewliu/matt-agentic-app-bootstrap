@@ -54,7 +54,7 @@ eas build --profile preview --platform ios  # Build for device testing (install 
 ## Key Patterns
 - **Auth:** Routes use `Depends(get_or_create_user_profile)` for user context. `require_scope()` exists but is not wired — **TODO: add scope enforcement before production**
 {% if auth_provider == 'google' %}- **Google sign-in:** The backend runs the whole sign-in (`app/routes/auth.py`). The browser holds only an HttpOnly session cookie. Never add a Google token, an agent key, or `localStorage` auth state to the frontend. Writes from the browser send `X-CSRF-Token`; requests with an `Authorization` header are agent-key requests and skip the cookie.
-- **Agent keys:** `python -m app.auth.agent_keys new --id <id> --actor google:<sub> --out <id>.agent-key` writes the key to a new 0600 file and prints only the public entry for `AGENT_CREDENTIALS`. Never print, `cat`, or paste a key file into a chat or a log.
+- **Agent keys:** The CLI and MCP server get a key from `{{ app_name }} login` (browser approval). Use `logout`, `keys list`, and `keys revoke` to manage keys. Never read, print, `cat`, or paste a key file (`*.agent-key`) into a chat or a log. Break-glass keys: README, "Break-glass keys".
 {% endif %}- **User identity:** UserProfile auto-provisions on first authenticated request. Timezone syncs from browser once (UTC → real timezone)
 - **Item isolation:** All item queries filter by `user_id` — users only see their own data
 - **Service layer:** Routes delegate to `app/services/` — keep routes thin
@@ -119,7 +119,7 @@ See `.env.example`. Key ones:
 - `SESSION_SECRET` — signs the session cookie (at least 32 characters)
 - `AUTH_ALLOWED_EMAILS` — who may sign in; empty means nobody
 - `APP_BASE_URL` — public origin; on Render it defaults to `RENDER_EXTERNAL_URL`
-- `AGENT_CREDENTIALS` — JSON list of agent key hashes
+- `AGENT_CREDENTIALS` — break-glass agent key hashes; `CLI_KEY_TTL_DAYS` — login key life (default 365); `CLIENT_IP_HEADER` — client IP header for rate limits
 - All settings load only from this app's `.env` and the process environment. No file shared with other apps is read
 {% else %}- `LOGTO_ENDPOINT` / `LOGTO_APP_ID` / `LOGTO_APP_SECRET` — Auth credentials
 - `LOGTO_API_RESOURCE` — API resource identifier for token audience

@@ -1,0 +1,526 @@
+"""The browser pages for `login` from the CLI: approve a login, revoke keys.
+
+These tests use the REAL auth dependencies through HTTP. They check the HTML
+responses, the page headers, escaping, and the form CSRF rules. They do not
+check how a browser draws the pages.
+"""
+
+import asyncio
+import hashlib
+import json
+import logging
+import re
+import time
+from types import SimpleNamespace
+
+import pytest
+import pytest_asyncio
+from httpx import AsyncClient
+from sqlalchemy import select
+
+from app.auth import middleware
+from app.auth.agent_keys import create_agent_key
+from app.db.models import AgentKey, CliLoginRequest
+from app.services import cli_login_service as service
+from tests import google_fake
+from tests.conftest import TestSessionLocal, test_engine
+from tests.google_fake import csrf_token, sign_in
+
+APPROVE = "/auth/cli/approve"
+MANAGE = "/auth/cli/keys/manage"
+REVOKE = "/auth/cli/keys/manage/revoke"
+OWNER = google_fake.OWNER_ID
+PAGE_HEADERS = {
+    "content-security-policy": (
+        "default-src 'none'; style-src 'unsafe-inline'; form-action 'self'; "
+        "frame-ancestors 'none'"
+    ),
+    "x-frame-options": "DENY",
+    "referrer-policy": "same-origin",
+    "cache-control": "no-store",
+}
+DEVICE_BLOCK_RE = re.compile(r'<section class="device">(.*?)</section>', re.S)
+ADDRESS_RE = re.compile(r'<p class="app-address">(.*?)</p>', re.S)
+ADDRESS_CHECK = ("Check that this address is the one in your terminal command (--api-url). "
+                 "If it is not, do not approve.")
+
+
+def _text(html: str) -> str:
+    return re.sub(r"<[^>]+>", "", html)
+
+
+def _assert_page(response, status: int) -> str:
+    assert response.status_code == status, response.text
+    for name, value in PAGE_HEADERS.items():
+        assert response.headers.get(name) == value, name
+    if status not in (302, 303):
+        assert response.headers["content-type"].startswith("text/html")
+    return response.text
+
+
+@pytest_asyncio.fixture
+async def new_connection_after():
+    """For a test that sends requests at the same time.
+
+    The test database is one shared SQLite connection. SQLAlchemy's lock on
+    that connection binds to the event loop of the first test that waits on
+    it, and each test has its own loop. A new connection after this test keeps
+    the next concurrent test working.
+    """
+    yield
+    await test_engine.dispose()
+
+
+async def _start(client: AsyncClient, **body) -> dict:
+    response = await client.post("/auth/cli/start", json=body)
+    assert response.status_code == 200, response.text
+    return response.json()
+
+
+async def _signed_in(client: AsyncClient, google) -> str:
+    """Sign in as the owner and return the session's CSRF token."""
+    await sign_in(client, google)
+    return await csrf_token(client)
+
+
+async def _lookup(client: AsyncClient, csrf: str | None, code: str, **headers):
+    data = {"action": "lookup", "user_code": code}
+    if csrf is not None:
+        data["csrf_token"] = csrf
+    return await client.post(APPROVE, data=data, headers=headers)
+
+
+async def _decide(client: AsyncClient, csrf: str, code: str, action: str = "approve",
+                  headers: dict | None = None, **fields):
+    data = {"action": action, "user_code": code, "csrf_token": csrf, **fields}
+    return await client.post(APPROVE, data=data, headers=headers or {})
+
+
+async def _row(device_code: str) -> CliLoginRequest:
+    digest = hashlib.sha256(device_code.encode()).hexdigest()
+    async with TestSessionLocal() as db:
+        query = select(CliLoginRequest).where(CliLoginRequest.device_code_sha256 == digest)
+        return (await db.execute(query)).scalar_one()
+
+
+async def _poll(client: AsyncClient, device_code: str):
+    return await client.post("/auth/cli/token", json={"device_code": device_code})
+
+
+async def _issue_key(client: AsyncClient, csrf: str, **body) -> dict:
+    """Start, approve on the page, and exchange one login. Return the token response."""
+    started = await _start(client, **body)
+    _assert_page(await _decide(client, csrf, started["user_code"]), 200)
+    response = await _poll(client, started["device_code"])
+    assert response.status_code == 200, response.text
+    return response.json()
+
+
+# ---------------------------------------------------------------------------
+# Sign-in and the code entry form
+# ---------------------------------------------------------------------------
+
+
+async def test_a_code_in_the_link_is_ignored(google, google_client):
+    await _signed_in(google_client, google)
+    started = await _start(google_client, key_name="attacker-key")
+    response = await google_client.get(APPROVE, params={"user_code": started["user_code"]})
+    html = _assert_page(response, 200)
+    assert re.search(r'<input [^>]*name="user_code" [^>]*value=""', html)
+    assert started["user_code"] not in html
+    assert "attacker-key" not in html
+    assert "reported by the device" not in html.lower()
+
+
+@pytest.mark.parametrize("path", [APPROVE, MANAGE])
+async def test_signed_out_person_is_sent_to_sign_in(configured, google_client, path):
+    response = await google_client.get(path)
+    _assert_page(response, 302)
+    assert response.headers["location"] == f"/auth/login?next={path}"
+
+
+async def test_signing_in_returns_to_the_approval_page(google, google_client):
+    response = await sign_in(google_client, google, APPROVE)
+    assert response.headers["location"] == APPROVE
+
+
+async def test_an_expired_session_gets_a_page_with_a_sign_in_link(
+    google, google_client, monkeypatch
+):
+    csrf = await _signed_in(google_client, google)
+    started = await _start(google_client)
+    later = time.time() + 8 * 60 * 60 + 5
+    monkeypatch.setattr(middleware, "time", SimpleNamespace(time=lambda: later))
+    html = _assert_page(await _lookup(google_client, csrf, started["user_code"]), 401)
+    assert f'href="/auth/login?next={APPROVE}"' in html
+    assert "session_expired" not in html
+
+
+async def test_a_removed_email_gets_a_page_with_a_sign_in_link(
+    google, google_client, configured, monkeypatch
+):
+    await _signed_in(google_client, google)
+    monkeypatch.setattr(configured, "auth_allowed_emails", "friend@example.com")
+    html = _assert_page(await google_client.get(MANAGE), 403)
+    assert f'href="/auth/login?next={MANAGE}"' in html
+
+
+@pytest.mark.parametrize(
+    ("method", "path"), [("GET", APPROVE), ("POST", APPROVE), ("GET", MANAGE), ("POST", REVOKE)]
+)
+async def test_a_bearer_header_is_refused(google, google_client, method, path):
+    await _signed_in(google_client, google)
+    response = await google_client.request(
+        method, path, headers={"Authorization": "Bearer agk.x.y"}
+    )
+    _assert_page(response, 400)
+
+
+async def test_pages_return_503_until_sign_in_is_configured(
+    configured, google_client, monkeypatch
+):
+    monkeypatch.setattr(configured, "google_client_id", "")
+    for path in (APPROVE, MANAGE):
+        _assert_page(await google_client.get(path), 503)
+
+
+# ---------------------------------------------------------------------------
+# Lookup and the request details
+# ---------------------------------------------------------------------------
+
+
+async def test_lookup_shows_the_code_names_scopes_and_age(google, google_client):
+    csrf = await _signed_in(google_client, google)
+    started = await _start(google_client, key_name="laptop", client_name="laptop.local")
+    typed = started["user_code"].replace("-", " ").lower()
+    html = _assert_page(await _lookup(google_client, csrf, typed), 200)
+    assert started["user_code"] in html
+    assert "laptop" in html and "laptop.local" in html
+    assert "Read your data" in html
+    assert "Requested less than a minute ago" in html
+    assert "in your own terminal in the last few minutes" in html
+    assert 'name="write"' not in html
+    # Approve and Deny look the same: one button class for both.
+    buttons = re.findall(r'<button class="([^"]+)" name="action" value="(\w+)"', html)
+    assert sorted(value for _, value in buttons) == ["approve", "deny"]
+    assert len({cls for cls, _ in buttons}) == 1
+
+
+async def test_the_form_and_the_details_show_the_app_address(google, google_client):
+    csrf = await _signed_in(google_client, google)
+    started = await _start(google_client)
+    form = _assert_page(await google_client.get(APPROVE), 200)
+    details = _assert_page(await _lookup(google_client, csrf, started["user_code"]), 200)
+    for html in (form, details):
+        # google_fake.BASE_URL is http://localhost:8000.
+        assert ADDRESS_RE.findall(html) == ["localhost:8000"]
+        assert ADDRESS_CHECK in _text(html)
+
+
+async def test_the_app_address_is_escaped(google, google_client, configured, monkeypatch):
+    await _signed_in(google_client, google)
+    monkeypatch.setattr(configured, "app_base_url", 'https://x<b>"y.example.com')
+    html = _assert_page(await google_client.get(APPROVE), 200)
+    assert "<b>" not in html
+    assert ADDRESS_RE.findall(html) == ["x&lt;b&gt;&quot;y.example.com"]
+
+
+async def test_the_app_address_has_no_default_port(google, google_client, configured,
+                                                  monkeypatch):
+    await _signed_in(google_client, google)
+    monkeypatch.setattr(configured, "app_base_url", "https://App.Example.com:443")
+    html = _assert_page(await google_client.get(APPROVE), 200)
+    # The same form the CLI prints, so the person can compare the two.
+    assert ADDRESS_RE.findall(html) == ["app.example.com"]
+
+
+async def test_device_text_sits_in_the_not_verified_block(google, google_client):
+    csrf = await _signed_in(google_client, google)
+    started = await _start(google_client, key_name="my-key-name", client_name="my-host")
+    html = _assert_page(await _lookup(google_client, csrf, started["user_code"]), 200)
+    blocks = DEVICE_BLOCK_RE.findall(html)
+    assert len(blocks) == 1
+    assert "reported by the device, not verified" in blocks[0].lower()
+    assert "my-key-name" in blocks[0] and "my-host" in blocks[0]
+    outside = DEVICE_BLOCK_RE.sub("", html)
+    assert "my-key-name" not in outside and "my-host" not in outside
+
+
+async def test_device_text_is_escaped(google, google_client):
+    csrf = await _signed_in(google_client, google)
+    started = await _start(
+        google_client, key_name="<script>alert(1)</script>", client_name='x" onclick="y'
+    )
+    html = _assert_page(await _lookup(google_client, csrf, started["user_code"]), 200)
+    assert "<script>" not in html
+    assert "&lt;script&gt;alert(1)&lt;/script&gt;" in html
+    assert 'x" onclick="y' not in html
+    assert "x&quot; onclick=&quot;y" in html
+
+
+@pytest.mark.parametrize("sent", [None, "", "wrong-token"])
+async def test_lookup_without_the_csrf_field_is_refused(google, google_client, sent):
+    await _signed_in(google_client, google)
+    started = await _start(google_client, key_name="secret-name")
+    html = _assert_page(await _lookup(google_client, sent, started["user_code"]), 403)
+    assert "secret-name" not in html
+
+
+@pytest.mark.parametrize(
+    "headers",
+    [
+        {"Sec-Fetch-Site": "cross-site"},
+        {"Origin": "null"},
+        {"Origin": "https://evil.example"},
+        {"Origin": "http://localhost:9999"},
+    ],
+)
+async def test_cross_site_form_posts_are_refused(google, google_client, headers):
+    csrf = await _signed_in(google_client, google)
+    started = await _start(google_client)
+    _assert_page(await _decide(google_client, csrf, started["user_code"], headers=headers), 403)
+    assert (await _row(started["device_code"])).status == "pending"
+
+
+async def test_a_same_origin_form_post_succeeds(google, google_client):
+    csrf = await _signed_in(google_client, google)
+    started = await _start(google_client)
+    headers = {"Origin": google_fake.BASE_URL, "Sec-Fetch-Site": "same-origin"}
+    response = await _decide(google_client, csrf, started["user_code"], headers=headers)
+    html = _assert_page(response, 200)
+    assert "Approved" in html
+    row = await _row(started["device_code"])
+    assert (row.status, row.approver_sub) == ("approved", OWNER)
+
+
+# ---------------------------------------------------------------------------
+# Approve and deny
+# ---------------------------------------------------------------------------
+
+
+async def test_approve_without_the_write_box_issues_a_read_key(google, google_client):
+    csrf = await _signed_in(google_client, google)
+    started = await _start(google_client, scopes=["read", "write"])
+    html = _assert_page(await _lookup(google_client, csrf, started["user_code"]), 200)
+    box = re.search(r'<input [^>]*name="write"[^>]*>', html)
+    assert box is not None
+    assert "checked" not in box.group(0)
+    assert "Read and change your data" in html
+    _assert_page(await _decide(google_client, csrf, started["user_code"]), 200)
+    issued = (await _poll(google_client, started["device_code"])).json()
+    assert issued["scopes"] == ["read"]
+
+
+async def test_approve_with_the_write_box_ticked_issues_a_write_key(google, google_client):
+    csrf = await _signed_in(google_client, google)
+    started = await _start(google_client, scopes=["read", "write"])
+    _assert_page(await _decide(google_client, csrf, started["user_code"], write="1"), 200)
+    issued = (await _poll(google_client, started["device_code"])).json()
+    assert issued["scopes"] == ["read", "write"]
+
+
+async def test_a_forged_write_field_on_a_read_request_still_gives_read(google, google_client):
+    csrf = await _signed_in(google_client, google)
+    started = await _start(google_client, scopes=["read"])
+    html = _assert_page(await _lookup(google_client, csrf, started["user_code"]), 200)
+    assert 'name="write"' not in html
+    _assert_page(await _decide(google_client, csrf, started["user_code"], write="1"), 200)
+    issued = (await _poll(google_client, started["device_code"])).json()
+    assert issued["scopes"] == ["read"]
+
+
+async def test_deny_ends_the_request(google, google_client):
+    csrf = await _signed_in(google_client, google)
+    started = await _start(google_client)
+    html = _assert_page(await _decide(google_client, csrf, started["user_code"], "deny"), 200)
+    assert "Denied" in html
+    assert (await _row(started["device_code"])).status == "denied"
+    response = await _poll(google_client, started["device_code"])
+    assert response.json()["error"] == "access_denied"
+
+
+async def test_a_decided_request_cannot_be_decided_again(google, google_client):
+    csrf = await _signed_in(google_client, google)
+    started = await _start(google_client)
+    _assert_page(await _decide(google_client, csrf, started["user_code"], "deny"), 200)
+    _assert_page(await _decide(google_client, csrf, started["user_code"]), 409)
+    assert (await _row(started["device_code"])).status == "denied"
+
+
+@pytest.mark.parametrize("code", ["", "BBBB-BBBB", "not a code"])
+async def test_a_wrong_code_changes_nothing_and_counts_toward_the_cap(
+    google, google_client, code
+):
+    csrf = await _signed_in(google_client, google)
+    started = await _start(google_client)
+    _assert_page(await _decide(google_client, csrf, code), 404)
+    assert (await _row(started["device_code"])).status == "pending"
+    # The wrong approve was the first of ten wrong codes; after nine more
+    # lookups, even the right code is refused.
+    for _ in range(9):
+        _assert_page(await _lookup(google_client, csrf, "BBBB-BBBB"), 404)
+    _assert_page(await _lookup(google_client, csrf, started["user_code"]), 429)
+
+
+async def test_the_eleventh_wrong_code_in_ten_minutes_gets_429(google, google_client):
+    csrf = await _signed_in(google_client, google)
+    for _ in range(10):
+        html = _assert_page(await _lookup(google_client, csrf, "BBBB-BBBB"), 404)
+        assert 'name="user_code"' in html
+    _assert_page(await _lookup(google_client, csrf, "BBBB-BBBB"), 429)
+
+
+async def test_concurrent_wrong_codes_cannot_pass_the_cap(
+    google, google_client, monkeypatch, new_connection_after
+):
+    csrf = await _signed_in(google_client, google)
+    lookups = []
+    real_find_pending = service.find_pending
+
+    async def slow_find_pending(db, typed):
+        lookups.append(typed)
+        # Lets the other requests reach the limit check while this one waits.
+        await asyncio.sleep(0.05)
+        return await real_find_pending(db, typed)
+
+    monkeypatch.setattr(service, "find_pending", slow_find_pending)
+    responses = await asyncio.gather(
+        *[_lookup(google_client, csrf, "BBBB-BBBB") for _ in range(11)]
+    )
+    statuses = [response.status_code for response in responses]
+    assert len(lookups) <= 10
+    assert statuses.count(429) >= 1
+    assert statuses.count(404) <= 10
+
+
+async def test_a_valid_lookup_does_not_use_the_wrong_code_allowance(google, google_client):
+    csrf = await _signed_in(google_client, google)
+    started = await _start(google_client)
+    for _ in range(3):
+        _assert_page(await _lookup(google_client, csrf, started["user_code"]), 200)
+    for _ in range(10):
+        _assert_page(await _lookup(google_client, csrf, "BBBB-BBBB"), 404)
+    _assert_page(await _lookup(google_client, csrf, "BBBB-BBBB"), 429)
+
+
+async def test_a_repeated_approve_shows_already_decided_and_is_not_a_strike(
+    google, google_client
+):
+    csrf = await _signed_in(google_client, google)
+    started = await _start(google_client)
+    _assert_page(await _decide(google_client, csrf, started["user_code"]), 200)
+    html = _assert_page(await _decide(google_client, csrf, started["user_code"]), 409)
+    assert "already approved or denied" in html
+    assert "No login is waiting" not in html
+    # The repeated approve used none of the ten wrong codes.
+    for _ in range(10):
+        _assert_page(await _lookup(google_client, csrf, "BBBB-BBBB"), 404)
+    _assert_page(await _lookup(google_client, csrf, "BBBB-BBBB"), 429)
+    assert (await _row(started["device_code"])).status == "approved"
+
+
+async def test_the_page_flow_writes_no_code_or_email_to_the_logs(
+    google, google_client, caplog, monkeypatch
+):
+    monkeypatch.setattr(middleware.logger, "disabled", False)
+    caplog.set_level(logging.DEBUG)
+    csrf = await _signed_in(google_client, google)
+    started = await _start(google_client)
+    await _lookup(google_client, csrf, "BBBB-BBBB")
+    await _lookup(google_client, csrf, started["user_code"])
+    await _decide(google_client, csrf, started["user_code"])
+    # The app's own log lines. aiosqlite's debug lines echo SQL parameters.
+    text = "\n".join(r.getMessage() for r in caplog.records if r.name.startswith("app."))
+    assert started["user_code"] not in text
+    assert started["user_code"].replace("-", "") not in text
+    assert "BBBBBBBB" not in text and "BBBB-BBBB" not in text
+    assert google_fake.OWNER_EMAIL not in text
+    assert '"event": "cli_login_approved"' in text
+
+
+# ---------------------------------------------------------------------------
+# The key management page
+# ---------------------------------------------------------------------------
+
+
+async def test_the_manage_page_lists_the_persons_keys(
+    google, google_client, configured, monkeypatch
+):
+    csrf = await _signed_in(google_client, google)
+    _, env_entry = create_agent_key(key_id="owner-env", actor=OWNER, write=False, expires=None)
+    monkeypatch.setattr(configured, "agent_credentials", json.dumps([env_entry]))
+    issued = await _issue_key(google_client, csrf, key_name="laptop", client_name="laptop.local")
+    async with TestSessionLocal() as db:
+        row = await db.get(AgentKey, issued["key_id"])
+    html = _assert_page(await google_client.get(MANAGE), 200)
+    assert issued["key_id"] in html
+    assert "laptop" in html and "laptop.local" in html
+    assert issued["expires_at"] in html
+    assert row.created_at.strftime("%Y-%m-%dT%H:%M:%SZ") in html
+    assert "Never" in html
+    # The env key is listed, with no revoke button.
+    assert "owner-env" in html
+    assert re.findall(r'name="key_id" value="([^"]+)"', html) == [issued["key_id"]]
+
+
+async def test_route_order_keeps_the_json_key_list(google, google_client):
+    await _signed_in(google_client, google)
+    response = await google_client.get("/auth/cli/keys")
+    assert response.status_code == 200
+    assert response.json() == {"keys": []}
+
+
+async def test_revoking_a_key_on_the_page_ends_it_and_writes_an_audit_line(
+    google, google_client, caplog, monkeypatch
+):
+    monkeypatch.setattr(middleware.logger, "disabled", False)
+    caplog.set_level(logging.DEBUG)
+    csrf = await _signed_in(google_client, google)
+    issued = await _issue_key(google_client, csrf)
+    response = await google_client.post(
+        REVOKE, data={"key_id": issued["key_id"], "csrf_token": csrf}
+    )
+    html = _assert_page(response, 200)
+    assert "Revoked" in html
+    assert f'value="{issued["key_id"]}"' not in html
+    async with TestSessionLocal() as db:
+        assert (await db.get(AgentKey, issued["key_id"])).revoked_at is not None
+    audit = [json.loads(r.getMessage()) for r in caplog.records
+             if '"event": "cli_key_revoked"' in r.getMessage()]
+    assert len(audit) == 1
+    assert audit[0]["agent_key_id"] == issued["key_id"]
+    assert audit[0]["actor"] == OWNER
+
+
+async def test_revoke_needs_the_csrf_field(google, google_client):
+    csrf = await _signed_in(google_client, google)
+    issued = await _issue_key(google_client, csrf)
+    _assert_page(await google_client.post(REVOKE, data={"key_id": issued["key_id"]}), 403)
+    async with TestSessionLocal() as db:
+        assert (await db.get(AgentKey, issued["key_id"])).revoked_at is None
+
+
+async def test_another_persons_key_is_not_found(google, google_client):
+    csrf = await _signed_in(google_client, google)
+    issued = await _issue_key(google_client, csrf)
+    async with TestSessionLocal() as db:
+        row = await db.get(AgentKey, issued["key_id"])
+        row.actor = "google:2222"
+        await db.commit()
+    response = await google_client.post(
+        REVOKE, data={"key_id": issued["key_id"], "csrf_token": csrf}
+    )
+    _assert_page(response, 404)
+    async with TestSessionLocal() as db:
+        assert (await db.get(AgentKey, issued["key_id"])).revoked_at is None
+
+
+async def test_an_env_key_cannot_be_revoked_on_the_page(
+    google, google_client, configured, monkeypatch
+):
+    csrf = await _signed_in(google_client, google)
+    _, env_entry = create_agent_key(key_id="owner-env", actor=OWNER, write=False, expires=None)
+    monkeypatch.setattr(configured, "agent_credentials", json.dumps([env_entry]))
+    response = await google_client.post(REVOKE, data={"key_id": "owner-env", "csrf_token": csrf})
+    html = _assert_page(response, 409)
+    assert "AGENT_CREDENTIALS" in html

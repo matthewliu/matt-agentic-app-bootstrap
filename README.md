@@ -125,10 +125,13 @@ After the first deploy, set up Google sign-in. Sign-in stays locked until you se
 
 Each app has its own CLI (`my-app`) and MCP server (`my-app-mcp`). Both call the app's API with an **agent key**. An agent key acts for one person and reads only, unless you allow writes.
 
-1. Sign in to the app once in the browser. Open `/auth/session` and copy your `user_id`.
-2. Make a key in the app folder: `.venv/bin/python -m app.auth.agent_keys new --id my-laptop --actor <user_id> --out my-laptop.agent-key`.
-3. Add the printed entry to `AGENT_CREDENTIALS` on the server.
-4. Point the CLI or the MCP server at the key file.
+1. In the app folder, run `my-app login --api-url https://my-app.onrender.com`. Add `--write` to ask for write access.
+2. The CLI shows a code and opens the approval page. Sign in with Google, type the code, and click **Approve**.
+3. The CLI saves the key in `~/.config/my-app/`. The CLI and the MCP server now work with no env vars.
+
+No Render edit and no redeploy are necessary. `my-app keys list` shows your keys, and `my-app logout` revokes the key of this computer. You can also revoke keys in the browser at `/auth/cli/keys/manage`.
+
+If `login` cannot work, the operator can make a key by hand. This break-glass path is a manual path for an emergency. Run `.venv/bin/python -m app.auth.agent_keys new --id my-laptop --actor <user_id> --out my-laptop.agent-key` in the app folder, add the printed entry to `AGENT_CREDENTIALS` on the server, and point the CLI at the key file. The [Google auth design guide](docs/google-auth-setup-guide.md#env-keys-the-break-glass-path) has the details.
 
 The app's `README.md`, section "CLI and MCP Server", has the exact settings and the command that adds the MCP server to Claude Code. [architecture.md](docs/architecture.md) explains why the API, the CLI, and the MCP server share one set of rules.
 

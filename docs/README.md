@@ -19,7 +19,7 @@ Start with the [README](../README.md). Then read only the guides that match your
 | [agent-manual.md](agent-manual.md) | An agent runs `agentic-core` or calls an app's CLI or MCP server. |
 | [bootstrap-process-flow.md](bootstrap-process-flow.md) | You need each step that `create-app` runs, and how to resume a failed run. |
 | [SECURITY.md](SECURITY.md) | You change auth, credentials, or the bootstrap pipeline. |
-| [agent-auth-contract.md](agent-auth-contract.md) | You change how the generated CLI or MCP server authenticates. |
+| [agent-auth-contract.md](agent-auth-contract.md) | You change how the generated CLI or MCP server authenticates, including `<app> login`. |
 | [diagrams/README.md](diagrams/README.md) | You add or change a diagram. |
 
 Each new app also has its own `README.md` (setup, Google sign-in, deploy, CLI and MCP server), `AGENTS.md` (the rules every coding agent follows; `CLAUDE.md` imports it), and `PRODUCT.md` (what the app is for and what it does not do). An app with a web frontend also has `DESIGN.md` (design tokens, themes, breakpoints).

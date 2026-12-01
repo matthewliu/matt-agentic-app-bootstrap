@@ -62,11 +62,14 @@ class Api:
 
 
 @pytest.fixture(autouse=True)
-def clean_env(monkeypatch):
+def clean_env(monkeypatch{% if auth_provider == 'google' %}, tmp_path{% endif %}):
     for name in ("{{ APP_UPPER }}_API_URL", "{{ APP_UPPER }}_USER_SUB", mcp_mod.WRITES_ENV):
         monkeypatch.delenv(name, raising=False)
     monkeypatch.setattr(client_mod, "_client", None)
-
+{% if auth_provider == 'google' %}    # The client also reads the config file that `login` writes. Point it at
+    # an empty folder, so no test reads the real one.
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "xdg"))
+{% endif %}
 
 async def tool_names(server) -> set[str]:
     async with Client(server) as c:
@@ -162,11 +165,15 @@ class TestToolCalls:
             first = await c.call_tool("items_get", {"item_id": ITEM_ID})
             second = await c.call_tool("items_get", {"item_id": ITEM_ID})
         assert first.is_error
-        assert first.content[0].text == (
+{% if auth_provider == 'google' %}        assert first.content[0].text.startswith(
+            "Error executing tool items_get: misconfigured: no API URL: "
+            "run `{{ app_name }} login --api-url URL` or set {{ APP_UPPER }}_API_URL"
+        )
+{% else %}        assert first.content[0].text == (
             "Error executing tool items_get: misconfigured: "
             "required environment variable {{ APP_UPPER }}_API_URL is not set"
         )
-        assert not second.is_error
+{% endif %}        assert not second.is_error
 
     async def test_unsupported_auth_provider_fails_closed(self, monkeypatch):
         monkeypatch.setattr(client_mod, "AUTH_PROVIDER", "something-else")

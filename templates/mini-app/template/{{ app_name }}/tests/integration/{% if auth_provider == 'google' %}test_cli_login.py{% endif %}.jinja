@@ -1,0 +1,827 @@
+"""`login` from the CLI: the device login flow and the key-management API.
+
+These tests use the REAL auth dependencies through HTTP. The browser approval
+page is not part of these tests, so a test approves or denies a request by
+calling the login service directly, as the page does.
+"""
+
+import asyncio
+import hashlib
+import json
+import logging
+import re
+from datetime import UTC, datetime, timedelta
+
+import pytest
+import pytest_asyncio
+from httpx import AsyncClient
+from sqlalchemy import select
+
+from app.auth import agent_keys, middleware
+from app.auth.agent_keys import create_agent_key
+from app.db.models import AgentKey, CliLoginRequest
+from app.services import cli_login_service
+from tests import google_fake
+from tests.conftest import TestSessionLocal, test_engine
+from tests.google_fake import sign_in
+
+ACTOR_HEADER = "X-{{ app_name | replace('-', '_') | upper }}-Actor-Sub"
+OWNER = google_fake.OWNER_ID
+OWNER_EMAIL = google_fake.OWNER_EMAIL
+FRIEND = "google:2222"
+FRIEND_EMAIL = "friend@example.com"
+USER_CODE_RE = re.compile(r"^[BCDFGHJKLMNPQRSTVWXZ]{4}-[BCDFGHJKLMNPQRSTVWXZ]{4}\Z")
+
+
+def _headers(key: str, actor: str = OWNER) -> dict[str, str]:
+    return {"Authorization": f"Bearer {key}", ACTOR_HEADER: actor}
+
+
+@pytest_asyncio.fixture
+async def new_connection_after():
+    """For a test that sends requests at the same time.
+
+    The test database is one shared SQLite connection. SQLAlchemy's lock on
+    that connection binds to the event loop of the first test that waits on
+    it, and each test has its own loop. A new connection after this test keeps
+    the next concurrent test working.
+    """
+    yield
+    await test_engine.dispose()
+
+
+async def _start(client: AsyncClient, ip: str | None = None, **body) -> dict:
+    headers = {"CF-Connecting-IP": ip} if ip else {}
+    response = await client.post("/auth/cli/start", json=body, headers=headers)
+    assert response.status_code == 200, response.text
+    return response.json()
+
+
+async def _poll(client: AsyncClient, device_code: str):
+    return await client.post("/auth/cli/token", json={"device_code": device_code})
+
+
+async def _approve(user_code: str, *, sub: str = OWNER, email: str = OWNER_EMAIL,
+                   write: bool = False) -> bool:
+    async with TestSessionLocal() as db:
+        return await cli_login_service.approve(
+            db, user_code, approver_sub=sub, approver_email=email, grant_write=write
+        )
+
+
+async def _deny(user_code: str, *, sub: str = OWNER) -> bool:
+    async with TestSessionLocal() as db:
+        return await cli_login_service.deny(db, user_code, approver_sub=sub)
+
+
+async def _request_row(device_code: str) -> CliLoginRequest:
+    digest = hashlib.sha256(device_code.encode()).hexdigest()
+    async with TestSessionLocal() as db:
+        query = select(CliLoginRequest).where(CliLoginRequest.device_code_sha256 == digest)
+        return (await db.execute(query)).scalar_one()
+
+
+async def _set_request(device_code: str, **values) -> None:
+    row = await _request_row(device_code)
+    async with TestSessionLocal() as db:
+        stored = await db.get(CliLoginRequest, row.id)
+        for name, value in values.items():
+            setattr(stored, name, value)
+        await db.commit()
+
+
+async def _login(client: AsyncClient, *, sub: str = OWNER, email: str = OWNER_EMAIL,
+                 scopes: list[str] | None = None, write: bool = False, **body) -> dict:
+    """Start, approve, and exchange one login. Return the token response."""
+    started = await _start(client, scopes=scopes or ["read"], **body)
+    assert await _approve(started["user_code"], sub=sub, email=email, write=write)
+    response = await _poll(client, started["device_code"])
+    assert response.status_code == 200, response.text
+    return response.json()
+
+
+def _assert_device_error(response, code: str) -> None:
+    assert response.status_code == 400, response.text
+    assert response.json() == {"detail": code, "error": code}
+    assert response.headers["cache-control"] == "no-store"
+
+
+# ---------------------------------------------------------------------------
+# Start
+# ---------------------------------------------------------------------------
+
+
+async def test_start_returns_codes_and_the_configured_verification_url(
+    configured, google_client
+):
+    response = await google_client.post(
+        "/auth/cli/start", json={"client_name": "laptop.local", "key_name": "laptop"}
+    )
+    assert response.status_code == 200, response.text
+    assert response.headers["cache-control"] == "no-store"
+    body = response.json()
+    assert set(body) == {"device_code", "user_code", "verification_uri", "expires_in", "interval"}
+    assert re.fullmatch(r"[A-Za-z0-9_-]{43}", body["device_code"])
+    assert USER_CODE_RE.match(body["user_code"])
+    assert body["verification_uri"] == f"{google_fake.BASE_URL}/auth/cli/approve"
+    assert body["expires_in"] == 600
+    assert body["interval"] == 5
+
+    row = await _request_row(body["device_code"])
+    assert row.status == "pending"
+    assert row.requested_scopes == "read"
+    assert (row.client_name, row.key_name) == ("laptop.local", "laptop")
+
+
+async def test_verification_url_ignores_the_request_host(configured):
+    from httpx import ASGITransport
+
+    from app.main import app
+
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://evil.test") as c:
+        body = await _start(c)
+    assert body["verification_uri"] == f"{google_fake.BASE_URL}/auth/cli/approve"
+
+
+@pytest.mark.parametrize("path", ["/auth/cli/start", "/auth/cli/token"])
+async def test_login_endpoints_need_the_sign_in_settings(configured, google_client,
+                                                         monkeypatch, path):
+    monkeypatch.setattr(configured, "google_client_id", "")
+    response = await google_client.post(path, json={"device_code": "x" * 43})
+    assert response.status_code == 503
+    assert response.json() == {"detail": "auth_not_configured"}
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        {"key_name": "k" * 65},
+        {"client_name": "c" * 65},
+        {"key_name": "bad\nname"},
+        {"key_name": ""},
+        {"scopes": ["write"]},
+        {"scopes": ["read", "admin"]},
+        {"scopes": ["read", "read"]},
+        {"scopes": []},
+        {"scope": "read write"},
+    ],
+    ids=["long-key-name", "long-client-name", "control-character", "empty-name",
+         "write-without-read", "unknown-scope", "repeated-scope", "no-scope", "unknown-field"],
+)
+async def test_start_rejects_bad_input(configured, google_client, body):
+    response = await google_client.post("/auth/cli/start", json=body)
+    assert response.status_code == 422, response.text
+
+
+async def test_start_accepts_64_character_names_and_write(configured, google_client):
+    body = await _start(google_client, key_name="k" * 64, client_name="c" * 64,
+                        scopes=["read", "write"])
+    assert (await _request_row(body["device_code"])).requested_scopes == "read write"
+
+
+async def test_start_draws_a_new_user_code_on_a_collision(configured, google_client,
+                                                          monkeypatch):
+    first = await _start(google_client)
+    taken = first["user_code"].replace("-", "")
+    codes = iter([taken, "BCDFGHJK"])
+    monkeypatch.setattr(cli_login_service, "_new_user_code", lambda: next(codes))
+    second = await _start(google_client)
+    assert second["user_code"] == "BCDF-GHJK"
+
+
+async def test_start_deletes_requests_that_expired_over_an_hour_ago(configured, google_client):
+    old = await _start(google_client)
+    recent = await _start(google_client)
+    now = datetime.now(UTC)
+    await _set_request(old["device_code"], expires_at=now - timedelta(minutes=61))
+    await _set_request(recent["device_code"], expires_at=now - timedelta(minutes=59))
+    await _start(google_client)
+    async with TestSessionLocal() as db:
+        count = len((await db.execute(select(CliLoginRequest))).scalars().all())
+    assert count == 2
+
+
+# ---------------------------------------------------------------------------
+# Token exchange
+# ---------------------------------------------------------------------------
+
+
+async def test_poll_before_approval_is_pending_and_too_fast_polls_slow_down(
+    configured, google_client
+):
+    started = await _start(google_client)
+    _assert_device_error(await _poll(google_client, started["device_code"]),
+                         "authorization_pending")
+    _assert_device_error(await _poll(google_client, started["device_code"]), "slow_down")
+    assert (await _request_row(started["device_code"])).interval_seconds == 10
+
+    # One second of clock drift is allowed: 9.5 seconds counts as 10.
+    await _set_request(started["device_code"],
+                       last_polled_at=datetime.now(UTC) - timedelta(seconds=9.5))
+    _assert_device_error(await _poll(google_client, started["device_code"]),
+                         "authorization_pending")
+    assert (await _request_row(started["device_code"])).interval_seconds == 10
+
+
+async def test_two_polls_at_once_give_one_key(configured, google_client, new_connection_after):
+    started = await _start(google_client)
+    assert await _approve(started["user_code"])
+    responses = await asyncio.gather(
+        _poll(google_client, started["device_code"]),
+        _poll(google_client, started["device_code"]),
+    )
+    issued = [r for r in responses if r.status_code == 200]
+    assert len(issued) == 1
+    other = next(r for r in responses if r.status_code != 200)
+    assert other.status_code == 400
+    # The losing poll either finds the request used or polled too soon.
+    assert other.json()["error"] in {"invalid_grant", "slow_down"}
+    async with TestSessionLocal() as db:
+        keys = (await db.execute(select(AgentKey))).scalars().all()
+    assert [k.key_id for k in keys] == [issued[0].json()["key_id"]]
+
+
+async def test_approved_request_gives_the_key_once(configured, google_client):
+    started = await _start(google_client, key_name="laptop", client_name="laptop.local")
+    assert await _approve(started["user_code"])
+
+    first = await _poll(google_client, started["device_code"])
+    assert first.status_code == 200, first.text
+    assert first.headers["cache-control"] == "no-store"
+    body = first.json()
+    assert set(body) == {"key", "key_id", "actor", "email", "scopes", "expires_at"}
+    assert re.fullmatch(r"cli-[a-z2-7]{12}", body["key_id"])
+    assert body["key"].startswith(f"agk.{body['key_id']}.")
+    assert body["actor"] == OWNER
+    assert body["email"] == OWNER_EMAIL
+    assert body["scopes"] == ["read"]
+    expires = datetime.strptime(body["expires_at"], "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=UTC)
+    assert abs(expires - (datetime.now(UTC) + timedelta(days=365))) < timedelta(minutes=1)
+
+    _assert_device_error(await _poll(google_client, started["device_code"]), "invalid_grant")
+    assert (await _request_row(started["device_code"])).status == "consumed"
+    async with TestSessionLocal() as db:
+        row = await db.get(AgentKey, body["key_id"])
+    assert (row.name, row.client_name, row.created_via) == ("laptop", "laptop.local", "cli-login")
+    assert row.secret_sha256 == agent_keys.hash_secret(body["key"].split(".")[2])
+
+
+async def test_key_lifetime_follows_the_setting(configured, google_client, monkeypatch):
+    monkeypatch.setattr(configured, "cli_key_ttl_days", 30)
+    body = await _login(google_client)
+    expires = datetime.strptime(body["expires_at"], "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=UTC)
+    assert abs(expires - (datetime.now(UTC) + timedelta(days=30))) < timedelta(minutes=1)
+
+
+async def test_key_without_a_name_gets_a_default_name(configured, google_client):
+    body = await _login(google_client)
+    async with TestSessionLocal() as db:
+        row = await db.get(AgentKey, body["key_id"])
+    assert row.name == "cli"
+    assert row.client_name is None
+
+
+@pytest.mark.parametrize(
+    ("requested", "write", "granted"),
+    [
+        (["read", "write"], False, ["read"]),
+        (["read", "write"], True, ["read", "write"]),
+        (["read"], True, ["read"]),
+    ],
+    ids=["write-not-ticked", "write-ticked", "write-not-requested"],
+)
+async def test_granted_scopes_are_the_requested_scopes_narrowed_by_the_write_choice(
+    configured, google_client, requested, write, granted
+):
+    body = await _login(google_client, scopes=requested, write=write)
+    assert body["scopes"] == granted
+
+
+async def test_denied_request_polls_access_denied(configured, google_client):
+    started = await _start(google_client)
+    assert await _deny(started["user_code"])
+    _assert_device_error(await _poll(google_client, started["device_code"]), "access_denied")
+    assert not await _approve(started["user_code"])
+
+
+async def test_exchange_refuses_an_approver_removed_from_the_allowlist(
+    configured, google_client, monkeypatch, logs
+):
+    started = await _start(google_client)
+    assert await _approve(started["user_code"], sub=FRIEND, email=FRIEND_EMAIL)
+    monkeypatch.setattr(configured, "auth_allowed_emails", OWNER_EMAIL)
+    _assert_device_error(await _poll(google_client, started["device_code"]), "access_denied")
+    row = await _request_row(started["device_code"])
+    assert row.status == "consumed"
+    async with TestSessionLocal() as db:
+        assert (await db.execute(select(AgentKey))).scalars().all() == []
+    _assert_device_error(await _poll(google_client, started["device_code"]), "invalid_grant")
+
+    refused = [line for line in _json_lines(logs) if line.get("event") == "cli_login_refused"]
+    assert refused == [{
+        "configured_app_slug": "{{ app_name }}",
+        "event": "cli_login_refused",
+        "actor": FRIEND,
+        "decision": "not_allowed",
+        "login_request_id": row.id,
+    }]
+
+
+async def test_expired_request_polls_expired_token_and_cannot_be_approved(
+    configured, google_client
+):
+    pending = await _start(google_client)
+    approved = await _start(google_client)
+    assert await _approve(approved["user_code"])
+    past = datetime.now(UTC) - timedelta(seconds=1)
+    for started in (pending, approved):
+        await _set_request(started["device_code"], expires_at=past)
+        _assert_device_error(await _poll(google_client, started["device_code"]),
+                             "expired_token")
+    assert not await _approve(pending["user_code"])
+    assert not await _deny(pending["user_code"])
+
+
+@pytest.mark.parametrize("device_code", ["A" * 43, "short", ""])
+async def test_unknown_device_code_is_invalid_grant(configured, google_client, device_code):
+    _assert_device_error(await _poll(google_client, device_code), "invalid_grant")
+
+
+async def test_a_code_cannot_be_approved_twice(configured, google_client):
+    started = await _start(google_client)
+    assert await _approve(started["user_code"])
+    assert not await _approve(started["user_code"], sub=FRIEND, email=FRIEND_EMAIL)
+    assert not await _deny(started["user_code"])
+    assert (await _poll(google_client, started["device_code"])).json()["actor"] == OWNER
+
+
+async def test_issued_key_skips_env_key_ids(configured, google_client, monkeypatch):
+    _, entry = create_agent_key(key_id="cli-aaaaaaaaaaaa", actor=OWNER, write=False,
+                                expires=None)
+    monkeypatch.setattr(configured, "agent_credentials", json.dumps([entry]))
+    ids = iter(["cli-aaaaaaaaaaaa", "cli-bbbbbbbbbbbb"])
+    monkeypatch.setattr(agent_keys, "new_cli_key_id", lambda: next(ids))
+    body = await _login(google_client)
+    assert body["key_id"] == "cli-bbbbbbbbbbbb"
+
+
+async def test_issued_key_skips_database_key_ids(configured, google_client, monkeypatch):
+    first = await _login(google_client)
+    ids = iter([first["key_id"], "cli-cccccccccccc"])
+    monkeypatch.setattr(agent_keys, "new_cli_key_id", lambda: next(ids))
+    second = await _login(google_client)
+    assert second["key_id"] == "cli-cccccccccccc"
+
+
+# ---------------------------------------------------------------------------
+# The issued key acts as the approver
+# ---------------------------------------------------------------------------
+
+
+async def test_issued_key_acts_as_the_person_who_approved(google, google_client):
+    await sign_in(google_client, google)
+    me = (await google_client.get("/auth/session")).json()
+    started = await _start(google_client, scopes=["read", "write"])
+    assert await _approve(started["user_code"], sub=me["user_id"], email=me["email"],
+                          write=True)
+    body = (await _poll(google_client, started["device_code"])).json()
+    assert body["actor"] == me["user_id"] == OWNER
+
+    key = body["key"]
+    made = await google_client.post("/api/items", json={"name": "by-cli"},
+                                    headers=_headers(key))
+    assert made.status_code == 201, made.text
+    as_friend = await google_client.get("/api/items", headers=_headers(key, FRIEND))
+    assert as_friend.status_code == 403
+    assert as_friend.json() == {"detail": "actor_mismatch"}
+    listed = await google_client.get("/api/items")
+    assert [item["name"] for item in listed.json()] == ["by-cli"]
+
+
+# ---------------------------------------------------------------------------
+# Abuse limits
+# ---------------------------------------------------------------------------
+
+
+async def test_pending_requests_are_capped_per_client_ip(configured, google_client,
+                                                         monkeypatch):
+    monkeypatch.setattr(configured, "client_ip_header", "cf-connecting-ip")
+    for _ in range(5):
+        await _start(google_client, ip="198.51.100.1")
+    response = await google_client.post("/auth/cli/start", json={},
+                                        headers={"CF-Connecting-IP": "198.51.100.1"})
+    assert response.status_code == 429
+    assert response.json() == {"detail": "too_many_pending_requests"}
+    await _start(google_client, ip="198.51.100.2")
+
+
+async def test_concurrent_starts_from_one_ip_respect_the_pending_cap(
+    configured, google_client, monkeypatch, new_connection_after
+):
+    monkeypatch.setattr(configured, "client_ip_header", "cf-connecting-ip")
+    headers = {"CF-Connecting-IP": "198.51.100.1"}
+    responses = await asyncio.gather(*[
+        google_client.post("/auth/cli/start", json={}, headers=headers) for _ in range(10)
+    ])
+    started = [r for r in responses if r.status_code == 200]
+    refused = [r for r in responses if r.status_code != 200]
+    assert len(started) == 5
+    for response in refused:
+        assert response.status_code == 429
+        assert response.json() == {"detail": "too_many_pending_requests"}
+    async with TestSessionLocal() as db:
+        rows = (await db.execute(select(CliLoginRequest))).scalars().all()
+    assert len([row for row in rows if row.status == "pending"]) == 5
+
+
+async def test_finished_requests_do_not_count_toward_the_ip_cap(configured, google_client):
+    for _ in range(5):
+        started = await _start(google_client)
+        assert await _deny(started["user_code"])
+    await _start(google_client)
+
+
+async def test_pending_requests_are_capped_per_app(configured, google_client):
+    expires = datetime.now(UTC) + timedelta(minutes=10)
+    async with TestSessionLocal() as db:
+        for n in range(500):
+            db.add(CliLoginRequest(
+                device_code_sha256=hashlib.sha256(f"d{n}".encode()).hexdigest(),
+                user_code_sha256=hashlib.sha256(f"u{n}".encode()).hexdigest(),
+                requested_scopes="read",
+                requester_ip_hmac=hashlib.sha256(f"ip{n}".encode()).hexdigest(),
+                expires_at=expires,
+            ))
+        await db.commit()
+    response = await google_client.post("/auth/cli/start", json={})
+    assert response.status_code == 429
+    assert response.json() == {"detail": "too_many_pending_requests"}
+
+
+async def test_start_is_rate_limited_per_client_ip(configured, google_client, monkeypatch):
+    monkeypatch.setattr(configured, "client_ip_header", "cf-connecting-ip")
+    ip = {"CF-Connecting-IP": "198.51.100.1"}
+    codes = []
+    for _ in range(11):
+        response = await google_client.post("/auth/cli/start", json={}, headers=ip)
+        codes.append((response.status_code, response.json().get("detail")))
+    # The pending cap answers the 6th to 10th requests; the rate limit, the 11th.
+    assert codes[:5] == [(200, None)] * 5
+    assert codes[5:10] == [(429, "too_many_pending_requests")] * 5
+    assert codes[10] == (429, "rate_limited")
+    other = await google_client.post("/auth/cli/start", json={},
+                                     headers={"CF-Connecting-IP": "198.51.100.2"})
+    assert other.status_code == 200
+
+
+async def test_token_polls_are_rate_limited_per_client_ip(configured, google_client):
+    for _ in range(60):
+        _assert_device_error(await _poll(google_client, "A" * 43), "invalid_grant")
+    response = await _poll(google_client, "A" * 43)
+    assert response.status_code == 429
+    assert response.json() == {"detail": "rate_limited"}
+
+
+def test_window_limiter_forgets_old_events():
+    now = [1000.0]
+    limiter = cli_login_service.WindowLimiter(limit=2, window_seconds=60, clock=lambda: now[0])
+    assert limiter.allow("a") and limiter.allow("a")
+    assert not limiter.allow("a")
+    assert limiter.allow("b")
+    now[0] += 60
+    assert limiter.allow("a")
+
+
+def test_window_limiter_release_gives_back_one_reservation():
+    limiter = cli_login_service.WindowLimiter(limit=2, window_seconds=60)
+    token = limiter.reserve("a")
+    assert token is not None and limiter.allow("a")
+    assert limiter.reserve("a") is None
+    limiter.release("a", token)
+    assert limiter.allow("a")
+    assert not limiter.allow("a")
+    limiter.release("b", token)  # a key with no events: nothing to give back
+    assert limiter.allow("b")
+
+
+def test_window_limiter_release_removes_only_its_own_event():
+    now = [0.0]
+    limiter = cli_login_service.WindowLimiter(limit=2, window_seconds=600, clock=lambda: now[0])
+    valid = limiter.reserve("a")
+    now[0] = 590
+    assert limiter.allow("a")  # a wrong code
+    now[0] = 591
+    limiter.release("a", valid)
+    now[0] = 600
+    # The wrong code still counts: one more event fills the limit.
+    assert limiter.allow("a")
+    assert not limiter.allow("a")
+    now[0] = 1190
+    # The wrong code at 590 has ended; the event at 600 has not.
+    assert limiter.allow("a")
+    assert not limiter.allow("a")
+
+
+def test_window_limiter_release_of_an_expired_reservation_changes_nothing():
+    now = [0.0]
+    limiter = cli_login_service.WindowLimiter(limit=1, window_seconds=600, clock=lambda: now[0])
+    token = limiter.reserve("a")
+    now[0] = 600
+    assert limiter.allow("a")
+    limiter.release("a", token)
+    assert not limiter.allow("a")
+
+
+# ---------------------------------------------------------------------------
+# Lookups for the approval page
+# ---------------------------------------------------------------------------
+
+
+async def test_user_code_lookup_ignores_case_spaces_and_dashes(configured, google_client):
+    started = await _start(google_client, key_name="laptop", scopes=["read", "write"])
+    typed = " " + started["user_code"].lower().replace("-", " - ") + " "
+    async with TestSessionLocal() as db:
+        found = await cli_login_service.find_pending(db, typed)
+    assert found is not None
+    assert found.user_code == started["user_code"]
+    assert found.requested_scopes == ["read", "write"]
+    assert found.key_name == "laptop"
+    assert found.client_name is None
+
+
+@pytest.mark.parametrize("typed", ["", "BCDF-GHJ", "BCDF-GHJKL", "AEIO-UAEI", "x" * 200])
+async def test_malformed_user_codes_find_nothing(configured, typed):
+    async with TestSessionLocal() as db:
+        assert await cli_login_service.find_pending(db, typed) is None
+
+
+# ---------------------------------------------------------------------------
+# Key management
+# ---------------------------------------------------------------------------
+
+
+async def test_key_list_shows_only_the_callers_keys_plus_their_env_keys(
+    configured, google_client, monkeypatch
+):
+    mine = await _login(google_client, key_name="laptop", client_name="laptop.local")
+    revoked = await _login(google_client)
+    await _login(google_client, sub=FRIEND, email=FRIEND_EMAIL)
+    async with TestSessionLocal() as db:
+        await cli_login_service.revoke_key(db, OWNER, revoked["key_id"])
+    _, owner_env = create_agent_key(key_id="owner-env", actor=OWNER, write=True,
+                                    expires="2030-01-01T00:00:00Z")
+    _, friend_env = create_agent_key(key_id="friend-env", actor=FRIEND, write=False,
+                                     expires=None)
+    monkeypatch.setattr(configured, "agent_credentials", json.dumps([owner_env, friend_env]))
+
+    response = await google_client.get("/auth/cli/keys", headers=_headers(mine["key"]))
+    assert response.status_code == 200, response.text
+    keys = response.json()["keys"]
+    assert [k["key_id"] for k in keys] == [mine["key_id"], "owner-env"]
+    db_row, env_row = keys
+    assert db_row["name"] == "laptop"
+    assert db_row["client_name"] == "laptop.local"
+    assert db_row["scopes"] == ["read"]
+    assert db_row["created_via"] == "cli-login"
+    assert db_row["expires_at"] == mine["expires_at"]
+    assert db_row["last_used_at"] is not None
+    assert env_row == {
+        "key_id": "owner-env", "name": "owner-env", "client_name": None,
+        "scopes": ["read", "write"], "created_at": None, "expires_at": "2030-01-01T00:00:00Z",
+        "last_used_at": None, "created_via": "env",
+    }
+    assert "key" not in db_row and "secret_sha256" not in db_row
+
+
+async def test_signed_in_person_lists_their_keys(google, google_client):
+    mine = await _login(google_client)
+    await sign_in(google_client, google)
+    response = await google_client.get("/auth/cli/keys")
+    assert response.status_code == 200
+    assert [k["key_id"] for k in response.json()["keys"]] == [mine["key_id"]]
+
+
+async def test_write_key_revokes_another_of_its_own_keys(configured, google_client):
+    admin = await _login(google_client, scopes=["read", "write"], write=True)
+    other = await _login(google_client)
+    response = await google_client.delete(f"/auth/cli/keys/{other['key_id']}",
+                                          headers=_headers(admin["key"]))
+    assert response.status_code == 204, response.text
+    used = await google_client.get("/api/items", headers=_headers(other["key"]))
+    assert used.status_code == 401
+    assert used.json() == {"detail": "agent_credential_revoked"}
+    again = await google_client.delete(f"/auth/cli/keys/{other['key_id']}",
+                                       headers=_headers(admin["key"]))
+    assert again.status_code == 204
+
+
+async def test_signed_in_person_revokes_a_key_with_the_csrf_token(google, google_client):
+    key = await _login(google_client)
+    await sign_in(google_client, google)
+    csrf = await google_fake.csrf_token(google_client)
+    response = await google_client.delete(f"/auth/cli/keys/{key['key_id']}",
+                                          headers={"X-CSRF-Token": csrf})
+    assert response.status_code == 204
+    assert (await google_client.get("/api/items", headers=_headers(key["key"]))).status_code == 401
+
+
+async def test_revoking_another_persons_key_is_not_found(configured, google_client,
+                                                         monkeypatch):
+    admin = await _login(google_client, scopes=["read", "write"], write=True)
+    friend = await _login(google_client, sub=FRIEND, email=FRIEND_EMAIL)
+    _, friend_env = create_agent_key(key_id="friend-env", actor=FRIEND, write=False,
+                                     expires=None)
+    monkeypatch.setattr(configured, "agent_credentials", json.dumps([friend_env]))
+    for key_id in (friend["key_id"], "friend-env", "cli-nosuchkeyabc"):
+        response = await google_client.delete(f"/auth/cli/keys/{key_id}",
+                                              headers=_headers(admin["key"]))
+        assert response.status_code == 404, key_id
+        assert response.json() == {"detail": "key_not_found"}
+    used = await google_client.get("/api/items", headers=_headers(friend["key"], FRIEND))
+    assert used.status_code == 200
+
+
+async def test_read_key_cannot_revoke_keys(configured, google_client):
+    read = await _login(google_client)
+    other = await _login(google_client)
+    response = await google_client.delete(f"/auth/cli/keys/{other['key_id']}",
+                                          headers=_headers(read["key"]))
+    assert response.status_code == 403
+    assert response.json() == {"detail": "missing_scope"}
+
+
+async def test_env_keys_cannot_be_revoked_through_the_api(configured, google_client,
+                                                          monkeypatch):
+    admin = await _login(google_client, scopes=["read", "write"], write=True)
+    _, owner_env = create_agent_key(key_id="owner-env", actor=OWNER, write=False, expires=None)
+    monkeypatch.setattr(configured, "agent_credentials", json.dumps([owner_env]))
+    response = await google_client.delete("/auth/cli/keys/owner-env",
+                                          headers=_headers(admin["key"]))
+    assert response.status_code == 409
+    assert response.json() == {"detail": "key_managed_by_env"}
+
+
+async def test_logout_revokes_a_read_key_itself(configured, google_client):
+    read = await _login(google_client)
+    response = await google_client.post("/auth/cli/logout", headers=_headers(read["key"]))
+    assert response.status_code == 204, response.text
+    used = await google_client.get("/api/items", headers=_headers(read["key"]))
+    assert used.status_code == 401
+    assert used.json() == {"detail": "agent_credential_revoked"}
+    again = await google_client.post("/auth/cli/logout", headers=_headers(read["key"]))
+    assert again.status_code == 401
+    assert again.json() == {"detail": "agent_credential_revoked"}
+
+
+async def test_logout_needs_an_agent_key(google, google_client):
+    await sign_in(google_client, google)
+    csrf = await google_fake.csrf_token(google_client)
+    response = await google_client.post("/auth/cli/logout", headers={"X-CSRF-Token": csrf})
+    assert response.status_code == 400
+    assert response.json() == {"detail": "agent_key_required"}
+
+
+async def test_logout_checks_the_key_and_its_actor(configured, google_client):
+    read = await _login(google_client)
+    wrong_secret = f"agk.{read['key_id']}.{'A' * 43}"
+    response = await google_client.post("/auth/cli/logout", headers=_headers(wrong_secret))
+    assert response.status_code == 401
+    response = await google_client.post("/auth/cli/logout", headers=_headers(read["key"], FRIEND))
+    assert response.status_code == 403
+    assert response.json() == {"detail": "actor_mismatch"}
+    assert (await google_client.get("/api/items", headers=_headers(read["key"]))).status_code == 200
+
+
+async def test_logout_with_an_env_key_is_refused(configured, google_client, monkeypatch):
+    env_key, entry = create_agent_key(key_id="owner-env", actor=OWNER, write=False,
+                                      expires=None)
+    monkeypatch.setattr(configured, "agent_credentials", json.dumps([entry]))
+    response = await google_client.post("/auth/cli/logout", headers=_headers(env_key))
+    assert response.status_code == 409
+    assert response.json() == {"detail": "key_managed_by_env"}
+
+
+# ---------------------------------------------------------------------------
+# Audit lines and secrets in logs
+# ---------------------------------------------------------------------------
+
+
+def _json_lines(caplog) -> list[dict]:
+    lines = []
+    for record in caplog.records:
+        try:
+            lines.append(json.loads(record.getMessage()))
+        except ValueError:
+            continue
+    return lines
+
+
+@pytest.fixture
+def logs(caplog, monkeypatch):
+    # Alembic's logging setup in other tests can disable this logger.
+    monkeypatch.setattr(middleware.logger, "disabled", False)
+    caplog.set_level(logging.DEBUG)
+    return caplog
+
+
+async def test_each_audit_event_writes_one_line(configured, google_client, logs):
+    denied = await _start(google_client)
+    assert await _deny(denied["user_code"])
+    body = await _login(google_client)
+    await google_client.post("/auth/cli/logout", headers=_headers(body["key"]))
+
+    audit = [line for line in _json_lines(logs) if "event" in line]
+    assert [line["event"] for line in audit] == [
+        "cli_login_denied", "cli_login_approved", "cli_key_issued", "cli_key_revoked",
+    ]
+    for line in audit:
+        assert line["configured_app_slug"] == "{{ app_name }}"
+        assert line["actor"] == OWNER
+        assert line["decision"]
+    by_event = {line["event"]: line for line in audit}
+    assert "agent_key_id" not in by_event["cli_login_denied"]
+    assert "agent_key_id" not in by_event["cli_login_approved"]
+    assert by_event["cli_key_issued"]["agent_key_id"] == body["key_id"]
+    assert by_event["cli_key_revoked"]["agent_key_id"] == body["key_id"]
+
+
+async def test_no_code_key_or_email_reaches_the_logs_or_the_database(
+    google, google_client, logs
+):
+    await sign_in(google_client, google)
+    me = (await google_client.get("/auth/session")).json()
+    started = await _start(google_client, scopes=["read", "write"])
+    await _poll(google_client, started["device_code"])
+    assert await _approve(started["user_code"], sub=me["user_id"], email=me["email"],
+                          write=True)
+    body = (await _poll(google_client, started["device_code"])).json()
+    await _poll(google_client, started["device_code"])
+    key = body["key"]
+    await google_client.get("/api/items", headers=_headers(key))
+    await google_client.get("/auth/cli/keys", headers=_headers(key))
+    await google_client.post("/auth/cli/logout", headers=_headers(key))
+
+    secrets = [
+        started["device_code"],
+        started["user_code"],
+        started["user_code"].replace("-", ""),
+        key,
+        key.split(".")[2],
+    ]
+    assert _json_lines(logs)
+    # Every log line, DEBUG included, is free of codes and keys.
+    for value in secrets:
+        assert value not in logs.text, value
+    # The database driver's DEBUG lines echo SQL parameters, and the email is
+    # a stored column. Lines at INFO and above, the level the app runs at,
+    # hold no email.
+    info_text = "\n".join(r.getMessage() for r in logs.records if r.levelno >= logging.INFO)
+    assert OWNER_EMAIL not in info_text
+
+    async with TestSessionLocal() as db:
+        stored = [
+            str(value)
+            for model in (CliLoginRequest, AgentKey)
+            for row in (await db.execute(select(model))).scalars().all()
+            for value in vars(row).values()
+        ]
+    for value in secrets:
+        assert not any(value in text for text in stored), value
+
+
+async def test_approval_and_key_issue_lines_share_the_login_request_id(
+    configured, google_client, logs
+):
+    denied = await _start(google_client)
+    assert await _deny(denied["user_code"])
+    started = await _start(google_client)
+    assert await _approve(started["user_code"])
+    body = (await _poll(google_client, started["device_code"])).json()
+
+    audit = {line["event"]: line for line in _json_lines(logs) if "event" in line}
+    request_id = (await _request_row(started["device_code"])).id
+    assert audit["cli_login_approved"]["login_request_id"] == request_id
+    assert audit["cli_key_issued"]["login_request_id"] == request_id
+    assert audit["cli_key_issued"]["agent_key_id"] == body["key_id"]
+    denied_id = (await _request_row(denied["device_code"])).id
+    assert audit["cli_login_denied"]["login_request_id"] == denied_id
+    assert denied_id != request_id
+
+    secrets = [
+        denied["device_code"], denied["user_code"], denied["user_code"].replace("-", ""),
+        started["device_code"], started["user_code"], started["user_code"].replace("-", ""),
+        body["key"], body["key"].split(".")[2], OWNER_EMAIL,
+    ]
+    for line in audit.values():
+        text = json.dumps(line)
+        for value in secrets:
+            assert value not in text, value
+
+
+async def test_start_logs_one_missing_client_ip_line(configured, google_client, monkeypatch,
+                                                     logs):
+    monkeypatch.setattr(configured, "client_ip_header", "cf-connecting-ip")
+    await _start(google_client)
+    missing = [line for line in _json_lines(logs)
+               if line.get("decision") == "client_ip_header_missing"]
+    assert len(missing) == 1

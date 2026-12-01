@@ -16,6 +16,7 @@ Two kinds of caller reach the protected API, and they never mix:
    (see `missing_settings`). No request gets data, whatever it sends.
 2. If an Authorization header is present, it alone decides (agent key
    checks). The session cookie is ignored on that request, with no fallback.
+   Only a key whose ID is not in AGENT_CREDENTIALS reads the database.
 3. Otherwise the session decides: 401 `not_authenticated`, 401
    `session_expired`, 403 `not_allowed`, then 403 `csrf_failed` on writes.
 
@@ -24,6 +25,7 @@ the same way for every sign-in provider.
 """
 
 import hmac
+import ipaddress
 import json
 import logging
 import secrets
@@ -33,9 +35,11 @@ from typing import Any, NoReturn
 from urllib.parse import urlsplit
 
 from fastapi import Depends, HTTPException, Request
+from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.auth import agent_keys
+from app.auth import agent_keys, key_store
 from app.config import auth_settings
+from app.db.engine import get_db
 
 APP_SLUG = "{{ app_name }}"
 APP_UPPER = "{{ app_name | replace('-', '_') | upper }}"
@@ -44,6 +48,7 @@ CSRF_HEADER = "x-csrf-token"
 SAFE_METHODS = {"GET", "HEAD", "OPTIONS"}
 MIN_SESSION_SECRET_LENGTH = 32
 LOCAL_HOSTS = {"localhost", "127.0.0.1"}
+CLI_KEY_TTL_DAYS_RANGE = range(1, 3651)
 # A session timestamp this far in the future is treated as forged or broken.
 CLOCK_SKEW_SECONDS = 60
 
@@ -118,7 +123,47 @@ def missing_settings() -> list[str]:
     # sign-in would fail with no hint.
     if auth_settings.session_max_age_seconds < 1:
         missing.append("SESSION_MAX_AGE_SECONDS")
+    if auth_settings.cli_key_ttl_days not in CLI_KEY_TTL_DAYS_RANGE:
+        missing.append("CLI_KEY_TTL_DAYS")
     return missing
+
+
+def client_ip(request: Request) -> str:
+    """The caller's address for rate limits. IPv6 is grouped by /64.
+
+    An IPv4 address in IPv6 form (`::ffff:203.0.113.9`) counts as that IPv4
+    address. Grouped by /64, every such caller would share one bucket.
+
+    Only the header named in CLIENT_IP_HEADER is trusted, because only the
+    proxy in front of the app sets it. X-Forwarded-For is never read: on
+    Render its leftmost entry is set by the caller. Without the setting, or
+    when the request does not carry a usable value, the socket peer is used.
+    """
+    header = auth_settings.client_ip_header.strip()
+    value = None
+    if header:
+        value = _parse_ip(request.headers.get(header, ""))
+        if value is None:
+            # Visible in the logs, so a silent fallback to the proxy's own
+            # address (one bucket for every caller) is noticed.
+            log_decision(auth_method="none", sub=None, decision="client_ip_header_missing")
+    if value is None:
+        peer = request.client.host if request.client else ""
+        value = _parse_ip(peer)
+        if value is None:
+            return peer or "unknown"
+    if isinstance(value, ipaddress.IPv6Address):
+        if value.ipv4_mapped is not None:
+            return str(value.ipv4_mapped)
+        return str(ipaddress.IPv6Network((value, 64), strict=False))
+    return str(value)
+
+
+def _parse_ip(raw: str) -> ipaddress.IPv4Address | ipaddress.IPv6Address | None:
+    try:
+        return ipaddress.ip_address(raw.strip())
+    except ValueError:
+        return None
 
 
 def session_middleware_kwargs() -> dict[str, Any]:
@@ -161,6 +206,27 @@ def log_decision(*, auth_method: str, sub: Any, decision: str, key_id: str | Non
     logger.info(json.dumps(record, default=str))
 
 
+def log_audit(*, event: str, actor: str, decision: str, key_id: str | None = None,
+              login_request_id: str | None = None) -> None:
+    """One JSON line per `login` approval, denial, refusal, key issue, or key revoke.
+
+    Never an email, a code, or a key. Only issue and revoke lines have a key ID.
+    Approval, denial, and issue lines have the login request's row ID, which
+    is random and not secret, so an approval line links to its key.
+    """
+    record = {
+        "configured_app_slug": APP_SLUG,
+        "event": event,
+        "actor": actor,
+        "decision": decision,
+    }
+    if key_id is not None:
+        record["agent_key_id"] = key_id
+    if login_request_id is not None:
+        record["login_request_id"] = login_request_id
+    logger.info(json.dumps(record, default=str))
+
+
 def reject(status_code: int, reason: str, *, auth_method: str, sub: Any = None,
            key_id: str | None = None) -> NoReturn:
     log_decision(auth_method=auth_method, sub=sub, decision=f"{status_code}:{reason}",
@@ -173,17 +239,28 @@ def require_configured() -> None:
         reject(503, "auth_not_configured", auth_method="none")
 
 
-def _agent_key_claims(request: Request, authorization: str) -> dict:
+async def _agent_key_claims(request: Request, authorization: str, db: AsyncSession, *,
+                            check_scope: bool = True) -> dict:
+    now = datetime.now(UTC)
+
+    async def find_stored_key(key_id: str) -> agent_keys.StoredKey | None:
+        return await key_store.find_key(db, key_id)
+
     try:
-        claims = agent_keys.authenticate(
+        claims = await agent_keys.authenticate(
             authorization=authorization,
             actor_header=request.headers.get(ACTOR_SUB_HEADER),
             method=request.method,
             raw_credentials=auth_settings.agent_credentials,
-            now=datetime.now(UTC),
+            now=now,
+            find_stored_key=find_stored_key,
+            allowed_emails=allowed_emails(),
+            check_scope=check_scope,
         )
     except agent_keys.AgentKeyRejected as exc:
         reject(exc.status, exc.detail, auth_method="agent_key", key_id=exc.key_id)
+    if claims["agent_key_source"] == "database":
+        await key_store.record_use(db, claims["agent_key_id"], now)
     log_decision(auth_method="agent_key", sub=claims["sub"], decision="200:ok_agent_key",
                  key_id=claims["agent_key_id"])
     return claims
@@ -226,20 +303,65 @@ def session_claims(request: Request, *, check_csrf: bool) -> dict:
     }
 
 
+def check_form_csrf(request: Request, sent: str | None, *, sub: str) -> None:
+    """Raise 403 `csrf_failed` unless a page form POST comes from this app.
+
+    For the server-rendered pages, which cannot send the X-CSRF-Token header.
+    The form carries the session's CSRF token in a hidden field. The request
+    must also not come from another site: `Sec-Fetch-Site: cross-site`,
+    `Origin: null`, and an Origin other than the app's own are refused. A
+    request with neither header (an old browser, or a test client) relies on
+    the token alone.
+    """
+    site = request.headers.get("sec-fetch-site")
+    if site is not None and site.strip().lower() == "cross-site":
+        reject(403, "csrf_failed", auth_method="session", sub=sub)
+    origin = request.headers.get("origin")
+    if origin is not None and origin.strip().lower() != base_url():
+        # `null` never equals base_url(), so it is refused here too.
+        reject(403, "csrf_failed", auth_method="session", sub=sub)
+    csrf = request.session.get(SESSION_CSRF)
+    if not (
+        isinstance(sent, str) and sent.isascii()
+        and isinstance(csrf, str) and csrf
+        and hmac.compare_digest(sent, csrf)
+    ):
+        reject(403, "csrf_failed", auth_method="session", sub=sub)
+
+
 # ---------------------------------------------------------------------------
 # FastAPI dependencies
 # ---------------------------------------------------------------------------
 
 
-async def validate_token(request: Request) -> dict:
-    """Authenticate a protected request. Returns claims; `sub` is the user ID."""
+async def validate_token(request: Request, db: AsyncSession = Depends(get_db)) -> dict:
+    """Authenticate a protected request. Returns claims; `sub` is the user ID.
+
+    The database session opens a connection only when a key is looked up.
+    """
     require_configured()
     authorization = request.headers.get("authorization")
     if authorization is not None:
-        return _agent_key_claims(request, authorization)
+        return await _agent_key_claims(request, authorization, db)
     claims = session_claims(request, check_csrf=True)
     log_decision(auth_method="session", sub=claims["sub"], decision="200:ok_session")
     return claims
+
+
+async def validate_agent_key_any_scope(
+    request: Request, db: AsyncSession = Depends(get_db)
+) -> dict:
+    """Authenticate an agent key with every check except the write-scope check.
+
+    Only for a key acting on itself (POST /auth/cli/logout), so a read-only key
+    can revoke itself. A request without an Authorization header gets 400
+    `agent_key_required`; a session cookie is never enough here.
+    """
+    require_configured()
+    authorization = request.headers.get("authorization")
+    if authorization is None:
+        reject(400, "agent_key_required", auth_method="none")
+    return await _agent_key_claims(request, authorization, db, check_scope=False)
 
 
 async def get_current_user_id(claims: dict = Depends(validate_token)) -> str:

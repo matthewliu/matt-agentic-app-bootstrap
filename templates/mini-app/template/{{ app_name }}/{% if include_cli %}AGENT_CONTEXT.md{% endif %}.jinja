@@ -24,28 +24,41 @@ know what to expect before invoking the CLI.
 `{{ app_name }}` uses Google sign-in for people in a browser. Google tokens are
 never machine credentials. The CLI and the MCP server use an **agent key**:
 
-1. The key has the form `agk.<key_id>.<secret>`. The web service stores only a
-   hash of it in `AGENT_CREDENTIALS`, bound to one actor (`google:<sub>`) and a
-   scope set. Read-only is the default.
-2. Every request carries `Authorization: Bearer <agent key>` and
-   `{{ HEADER_NAME }}: <{{ APP_UPPER }}_USER_SUB>`. The header must equal the
-   key's bound actor, or the server returns 403 `actor_mismatch`.
-3. A write method (POST, PUT, PATCH, DELETE) with a read-only key gets 403
+1. A person runs `{{ app_name }} login` once and approves it in the browser.
+   The CLI saves the key in a 0600 key file and writes the config file
+   `$XDG_CONFIG_HOME/{{ app_name }}/config.toml` (default
+   `~/.config/{{ app_name }}/config.toml`). After that, the CLI and the MCP
+   server need no env vars. Restart a running MCP server after `login`.
+2. The key has the form `agk.<key_id>.<secret>`. The server stores only a hash
+   of it, bound to one actor (`google:<sub>`) and a scope set. Read-only is
+   the default. A login key stops when it is revoked or expires, or when the
+   person's email leaves the allowlist.
+3. Every request carries `Authorization: Bearer <agent key>` and
+   `{{ HEADER_NAME }}: <user sub>`. The header must equal the key's bound
+   actor, or the server returns 403 `actor_mismatch`.
+4. A write method (POST, PUT, PATCH, DELETE) with a read-only key gets 403
    `missing_scope`.
 
-## Required Environment Variables
+Manage keys with `{{ app_name }} logout`, `{{ app_name }} keys list`, and
+`{{ app_name }} keys revoke <id>`.
 
-The CLI fails closed (exit code 5, misconfig) when any of these are missing or
-malformed:
+## Optional Environment Variables
+
+These override the config file. A missing or malformed value makes the CLI
+fail closed (exit code 5, misconfig):
 
 | Variable | Purpose |
 |---|---|
-| `{{ APP_UPPER }}_API_URL` | Base URL of the `{{ app_name }}` HTTP API. |
-| `{{ APP_UPPER }}_USER_SUB` | Actor identity sent on the `{{ HEADER_NAME }}` header (the key's bound actor). |
-| `{{ APP_UPPER }}_AGENT_KEY_FILE` | Path of the key file (mode 0600). Preferred. |
-| `{{ APP_UPPER }}_AGENT_KEY` | The key itself. Used only when `{{ APP_UPPER }}_AGENT_KEY_FILE` is not set. |
+| `{{ APP_UPPER }}_API_URL` | Base URL of the `{{ app_name }}` HTTP API. Replaces `api_url` in the config file. |
+| `{{ APP_UPPER }}_USER_SUB` | Actor identity sent on the `{{ HEADER_NAME }}` header (the key's bound actor). Replaces `user_sub`. |
+| `{{ APP_UPPER }}_AGENT_KEY_FILE` | Path of a break-glass key file (mode 0600). Wins over the config key. |
+| `{{ APP_UPPER }}_AGENT_KEY` | A break-glass key itself. Used only when `{{ APP_UPPER }}_AGENT_KEY_FILE` is not set. |
 
-Never print, `cat`, or read the key file into your context. Use the path only.
+The CLI sends the login key only to the API that issued it. Another
+`{{ APP_UPPER }}_API_URL` gives exit code 5, `api_url_mismatch`.
+
+Never read, print, or `cat` a key file (`*.agent-key`) into your context.
+Run `login` instead of handling key files.
 
 {% else %}## Identity Model
 

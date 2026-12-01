@@ -114,7 +114,16 @@ import httpx2  # noqa: E402
 
 from app.config import auth_settings  # noqa: E402
 from app.routes import auth as auth_routes  # noqa: E402
+from app.services import cli_login_service  # noqa: E402
 from tests import google_fake  # noqa: E402
+
+
+@pytest.fixture(autouse=True)
+def reset_cli_login_limits():
+    """The login rate limits live in process memory. Start each test with none used."""
+    cli_login_service.reset_limits()
+    yield
+    cli_login_service.reset_limits()
 
 
 @pytest.fixture
@@ -131,6 +140,8 @@ def configured(monkeypatch):
     monkeypatch.setattr(auth_settings, "render_external_url", "")
     monkeypatch.setattr(auth_settings, "session_max_age_seconds", 8 * 60 * 60)
     monkeypatch.setattr(auth_settings, "agent_credentials", "")
+    monkeypatch.setattr(auth_settings, "cli_key_ttl_days", 365)
+    monkeypatch.setattr(auth_settings, "client_ip_header", "")
     return auth_settings
 
 
