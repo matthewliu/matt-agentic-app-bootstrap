@@ -31,16 +31,44 @@ For each step in Google Cloud Console, see the [Google sign-in walkthrough](goog
 
 ## Machine access: agent keys
 
-Google sign-in is for people in a browser. The API never accepts a Google ID token, a Google access token, or a Logto token as a machine credential. Agents use an agent key:
+Google sign-in is for people in a browser. The API never accepts a Google ID token, a Google access token, or a Logto token as a machine credential. Agents use an agent key.
+
+### Get a key with `login` (the usual path)
+
+The person runs one command on their computer and approves in the browser:
+
+```bash
+my-app login --api-url https://my-app.onrender.com    # add --write to ask for write access
+```
+
+1. The CLI shows a code, for example `BCDF-GHJK`, and opens the approval page `/auth/cli/approve`. The CLI accepts only an approval page on the same address as `--api-url`. For an app on a custom domain (`APP_BASE_URL`), use `--api-url https://<custom domain>`.
+2. The person signs in with Google and types the code. The page does not take the code from a link.
+3. The person checks the request and chooses Approve. Write access needs a tick in an unticked box.
+4. The CLI saves the key in a 0600 file and writes `~/.config/my-app/config.toml`. The CLI and the MCP server then work with no env vars. Restart a running MCP server after `login`.
+
+No Render edit and no redeploy are necessary. The server keeps only the SHA-256 hash of the key, in the app database. Each key acts for exactly one person (`google:<sub>`). A login key expires after 365 days (setting `CLI_KEY_TTL_DAYS`).
+
+To see and revoke keys:
+
+- `my-app keys list` lists the person's keys.
+- `my-app keys revoke <key_id>` revokes one key. This needs a write key. A read key can revoke only itself, with `logout`.
+- `my-app logout` revokes the key of this computer and deletes its file.
+- `/auth/cli/keys/manage` in the browser lists the keys and has a Revoke button for each key, for example after a lost laptop.
+
+A login key stops on the next request after a revoke, at its expiry, or when the person's email leaves `AUTH_ALLOWED_EMAILS`.
+
+### Env keys (the break-glass path)
+
+Use an env key when `login` cannot work, for example when the login rate limits are full. "Break-glass" means a manual path for an emergency.
 
 - The operator creates the key with `python -m app.auth.agent_keys new`. The tool writes the key to a new 0600 file and prints only the file path and the public entry.
-- The server keeps only the SHA-256 hash of the secret, in `AGENT_CREDENTIALS`.
+- The server keeps only the SHA-256 hash of the secret, in `AGENT_CREDENTIALS`. A change needs a Render edit and a restart.
 - Each key acts for exactly one person (`google:<sub>`). The request must name that person in the `X-<APP>-Actor-Sub` header.
 - A key reads only, unless the operator allows writes with `--write`.
-- A key stops at its optional `expires` instant (UTC), or when its entry is removed.
+- A key stops at its optional `expires` instant (UTC), or when its entry is removed. The allowlist does not apply to an env key.
 - A malformed, duplicate, or unknown entry rejects every machine request with 503 `agent_credentials_invalid`. Browser sign-in still works.
 
-The per-app CLI and MCP server both accept these keys. See [the agent key contract](agent-auth-contract.md). The generated app's `README.md`, section "Machine credential", gives their settings.
+The per-app CLI and MCP server both accept both kinds of key. See [the agent key contract](agent-auth-contract.md). The generated app's `README.md` gives their settings.
 
 ## Operator setup
 
@@ -63,9 +91,10 @@ The `create-app --json` result for a Google app with a backend has an `auth` blo
 - A mobile app with Google sign-in. A Google-mode app has no `mobile/` folder, and Copier rejects `include_mobile=true` with `auth_provider=google`.
 - A Google Workspace domain allowlist (the `hd` claim).
 - Revoking one session. Removing the email from the allowlist ends that person's browser access at the next request after the service restarts. Rotating `SESSION_SECRET` ends all sessions.
-- Revoking agent keys through the allowlist. An agent key has no email. To end a person's access, also remove every `AGENT_CREDENTIALS` entry whose `actor` is that person.
+- Revoking env keys through the allowlist. An env key has no email. To end a person's access, also remove every `AGENT_CREDENTIALS` entry whose `actor` is that person. Login keys stop when the email leaves the allowlist.
+- A localhost-redirect login. `login` always uses a typed code, also when the terminal and the browser are on the same computer.
 
 ## Tests
 
-- Each generated Google app runs `tests/integration/test_google_auth.py` and `tests/integration/test_agent_keys.py`. A fake Google provider (`tests/google_fake.py`) serves discovery, JWKS, and token responses through `httpx.MockTransport`, so no test reaches the network.
-- In this repo, `tests/unit/test_template_google_auth.py` checks what each provider renders, and `tests/integration/test_generated_google_app.py` installs a generated Google app and runs its suite and `ruff`.
+- Each generated Google app runs `tests/integration/test_google_auth.py`, `tests/integration/test_agent_keys.py`, `tests/integration/test_cli_login.py`, `tests/integration/test_cli_pages.py`, and `tests/unit/test_cli_login_client.py`. A fake Google provider (`tests/google_fake.py`) serves discovery, JWKS, and token responses through `httpx.MockTransport`, so no test reaches the network.
+- In this repo, `tests/unit/test_template_google_auth.py` checks what each provider renders, and `tests/integration/test_generated_google_app.py` installs a generated Google app and runs its suite and `ruff`. `tests/integration/test_generated_google_app_cli_mcp.py` runs the installed CLI and MCP server against a local server, including a full `login` and `logout`.

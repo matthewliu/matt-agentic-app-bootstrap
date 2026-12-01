@@ -1,0 +1,198 @@
+"""JSON routes for `login` from the CLI, and for the keys it issues.
+
+POST   /auth/cli/start          start a login (no auth); returns the codes
+POST   /auth/cli/token          poll with the device code; returns the key once
+GET    /auth/cli/keys           the caller's keys (session or agent key)
+DELETE /auth/cli/keys/{key_id}  revoke one of the caller's keys (a write key,
+                                or a session with the CSRF token)
+POST   /auth/cli/logout         an agent key revokes itself (read keys too)
+
+The person approves a login in the browser at /auth/cli/approve. Every route
+returns 503 `auth_not_configured` while a required setting is missing.
+Device-flow errors are HTTP 400 with {"detail": code, "error": code}, so both
+this app's CLI and RFC 8628 clients can read them. app/services/
+cli_login_service.py has the rules.
+"""
+
+from typing import Annotated
+
+from fastapi import APIRouter, Depends, HTTPException, Request, Response
+from fastapi.responses import JSONResponse
+from pydantic import (
+    AfterValidator,
+    BaseModel,
+    ConfigDict,
+    Field,
+    StringConstraints,
+    field_validator,
+)
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.auth import agent_keys
+from app.auth import middleware as auth
+from app.db.engine import get_db
+from app.services import cli_login_service as service
+
+router = APIRouter(prefix="/auth/cli", tags=["auth"])
+
+NO_STORE = {"Cache-Control": "no-store"}
+DEVICE_FLOW_ERRORS = ["authorization_pending", "slow_down", "access_denied", "expired_token",
+                      "invalid_grant"]
+
+
+def _printable(value: str) -> str:
+    if not value.isprintable():
+        raise ValueError("must hold printable characters only")
+    return value
+
+
+# Reported by the device and shown on the approval page as not verified.
+DeviceText = Annotated[
+    str, StringConstraints(min_length=1, max_length=64), AfterValidator(_printable)
+]
+
+
+class CliLoginStart(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    client_name: DeviceText | None = Field(None, description="host name of the device")
+    key_name: DeviceText | None = Field(None, description="name for the new key")
+    scopes: list[str] = Field(default_factory=lambda: ["read"],
+                              description='["read"] or ["read", "write"]')
+
+    @field_validator("scopes")
+    @classmethod
+    def _one_of_the_scope_sets(cls, value: list[str]) -> list[str]:
+        if len(value) != len(set(value)) or set(value) not in agent_keys.VALID_SCOPE_SETS:
+            raise ValueError('scopes must be ["read"] or ["read", "write"]')
+        return sorted(value)
+
+
+class CliLoginStarted(BaseModel):
+    device_code: str = Field(description="secret; send only to POST /auth/cli/token")
+    user_code: str = Field(description="XXXX-XXXX; the person types it on the approval page")
+    verification_uri: str
+    expires_in: int = Field(description="seconds")
+    interval: int = Field(description="seconds between polls")
+
+
+class CliTokenRequest(BaseModel):
+    device_code: str = Field(max_length=256)
+
+
+class CliIssuedKey(BaseModel):
+    key: str = Field(description="agk.<key_id>.<secret>; returned once, never stored")
+    key_id: str
+    actor: str = Field(description="google:<sub> of the person who approved")
+    email: str = Field(description="for display; never store or log it")
+    scopes: list[str]
+    expires_at: str = Field(description="YYYY-MM-DDTHH:MM:SSZ")
+
+
+class CliKey(BaseModel):
+    key_id: str
+    name: str
+    client_name: str | None
+    scopes: list[str]
+    created_at: str | None
+    expires_at: str | None
+    last_used_at: str | None
+    created_via: str = Field(description='"cli-login", or "env" for AGENT_CREDENTIALS')
+
+
+class CliKeyList(BaseModel):
+    keys: list[CliKey]
+
+
+def _device_error(code: str) -> JSONResponse:
+    return JSONResponse(status_code=400, content={"detail": code, "error": code},
+                        headers=NO_STORE)
+
+
+def _limit(limiter: service.WindowLimiter, ip: str) -> None:
+    if not limiter.allow(ip):
+        auth.reject(429, "rate_limited", auth_method="none")
+
+
+async def _revoke(db: AsyncSession, actor: str, key_id: str) -> Response:
+    result = await service.revoke_key(db, actor, key_id)
+    if result == "not_found":
+        raise HTTPException(status_code=404, detail="key_not_found")
+    if result == "key_managed_by_env":
+        raise HTTPException(status_code=409, detail="key_managed_by_env")
+    return Response(status_code=204)
+
+
+# `require_configured` runs as a dependency, so it answers before the body is
+# checked: an app without its sign-in settings returns 503 to every request.
+@router.post("/start", response_model=CliLoginStarted,
+             dependencies=[Depends(auth.require_configured)])
+async def start_login(body: CliLoginStart, request: Request, response: Response,
+                      db: AsyncSession = Depends(get_db)):
+    """Start a login. No auth. The response holds a secret device code."""
+    # Read once: each read can log `client_ip_header_missing`.
+    ip = auth.client_ip(request)
+    _limit(service.start_limiter, ip)
+    try:
+        started = await service.start(
+            db, client_ip=ip, client_name=body.client_name,
+            key_name=body.key_name, scopes=body.scopes,
+        )
+    except service.TooManyPendingRequests:
+        auth.reject(429, "too_many_pending_requests", auth_method="none")
+    response.headers.update(NO_STORE)
+    return CliLoginStarted(
+        device_code=started.device_code,
+        user_code=started.user_code,
+        verification_uri=f"{auth.base_url()}/auth/cli/approve",
+        expires_in=started.expires_in,
+        interval=started.interval,
+    )
+
+
+@router.post(
+    "/token",
+    response_model=CliIssuedKey,
+    dependencies=[Depends(auth.require_configured)],
+    responses={400: {"description": "one of: " + ", ".join(DEVICE_FLOW_ERRORS)}},
+)
+async def exchange_token(body: CliTokenRequest, request: Request, response: Response,
+                         db: AsyncSession = Depends(get_db)):
+    """Poll for the key. It is returned once; the next poll gets `invalid_grant`."""
+    _limit(service.token_limiter, auth.client_ip(request))
+    try:
+        issued = await service.exchange(db, body.device_code)
+    except service.DeviceFlowError as exc:
+        return _device_error(exc.code)
+    except agent_keys.AgentCredentialsInvalid:
+        auth.reject(503, "agent_credentials_invalid", auth_method="none")
+    response.headers.update(NO_STORE)
+    return CliIssuedKey(
+        key=issued.key,
+        key_id=issued.key_id,
+        actor=issued.actor,
+        email=issued.email,
+        scopes=issued.scopes,
+        expires_at=service.format_time(issued.expires_at),
+    )
+
+
+@router.get("/keys", response_model=CliKeyList)
+async def list_keys(claims: dict = Depends(auth.validate_token),
+                    db: AsyncSession = Depends(get_db)):
+    """The caller's keys, including AGENT_CREDENTIALS entries (read-only here)."""
+    return CliKeyList(keys=await service.list_keys(db, claims["sub"]))
+
+
+@router.delete("/keys/{key_id}", status_code=204)
+async def revoke_key(key_id: str, claims: dict = Depends(auth.validate_token),
+                     db: AsyncSession = Depends(get_db)):
+    """Revoke one of the caller's keys. A read key cannot revoke other keys."""
+    return await _revoke(db, claims["sub"], key_id)
+
+
+@router.post("/logout", status_code=204)
+async def logout(claims: dict = Depends(auth.validate_agent_key_any_scope),
+                 db: AsyncSession = Depends(get_db)):
+    """Revoke the key that sends this request. Needs an agent key, not a session."""
+    return await _revoke(db, claims["sub"], claims["agent_key_id"])

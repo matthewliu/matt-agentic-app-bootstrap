@@ -51,6 +51,8 @@ dev = [
     # tests/unit/test_template_cli_mcp_rendering.py imports the generated
     # app's MCP server in-process. Keep in sync with the template's `mcp` extra.
     "mcp>=2.3,<3",
+    # The Google CLI end-to-end test signs a session cookie, as Starlette does.
+    "itsdangerous>=2.1",
 ]
 
 [tool.pytest.ini_options]

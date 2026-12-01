@@ -1,0 +1,831 @@
+{%- set APP_UPPER = app_name.replace('-', '_').upper() -%}
+"""Tests for `login`, `logout`, `keys`, and the config file on the client side.
+
+Every request goes to an ``httpx.MockTransport`` fake of the login API.
+``XDG_CONFIG_HOME`` points to a temp folder, so no test reads or writes the
+real config. These tests catch precedence, file-mode, and output mistakes.
+They do not prove the real server; the integration tests do that.
+"""
+
+import json
+import os
+import stat
+import tomllib
+import types
+
+import httpx
+import pytest
+from typer.testing import CliRunner
+
+from app.cli import client as client_mod
+from app.cli import config as cli_config
+from app.cli.commands import auth as auth_cmd
+from app.cli.commands import items as items_cmd
+from app.cli.main import app as cli_app
+
+APP = "{{ app_name }}"
+API_URL_ENV = "{{ APP_UPPER }}_API_URL"
+USER_SUB_ENV = "{{ APP_UPPER }}_USER_SUB"
+KEY_ENV = "{{ APP_UPPER }}_AGENT_KEY"
+KEY_FILE_ENV = "{{ APP_UPPER }}_AGENT_KEY_FILE"
+ACTOR_HEADER = client_mod.{{ python_package_name.replace('_', ' ').title().replace(' ', '') }}Client.ACTOR_SUB_HEADER
+
+ACTOR = "google:1234"
+EMAIL = "owner@example.com"
+DEVICE_CODE = "device-code-secret-" + "D" * 40
+USER_CODE = "BCDF-GHJK"
+KEY_A = "agk.cli-aaaaaaaaaaaa." + "A" * 43
+KEY_B = "agk.cli-bbbbbbbbbbbb." + "B" * 43
+ENV_KEY = "agk.env-key." + "E" * 43
+
+runner = CliRunner()
+
+
+def issued(key: str, scopes=("read",)) -> dict:
+    return {
+        "key": key,
+        "key_id": key.split(".")[1],
+        "actor": ACTOR,
+        "email": EMAIL,
+        "scopes": list(scopes),
+        "expires_at": "2027-11-27T00:00:00Z",
+    }
+
+
+def device_error(code: str) -> httpx.Response:
+    return httpx.Response(400, json={"detail": code, "error": code})
+
+
+class FakeApi:
+    """A fake of the login API. Records every request, with its headers."""
+
+    def __init__(self) -> None:
+        self.requests: list[httpx.Request] = []
+        # None: the approval page on the origin the request went to, as the
+        # real server builds it from APP_BASE_URL.
+        self.verification_uri: str | None = None
+        self.user_code = USER_CODE
+        self.session_reply: httpx.Response | BaseException | None = None
+        self.token_replies: list[httpx.Response] = []
+        self.logout_reply = httpx.Response(204)
+        self.delete_reply = httpx.Response(204)
+        self.keys = [{"key_id": "cli-aaaaaaaaaaaa", "name": "laptop", "client_name": "host",
+                      "scopes": ["read"], "created_at": None, "expires_at": None,
+                      "last_used_at": None, "created_via": "cli-login"}]
+        self.on_logout = None
+        self.next_key = KEY_A
+
+    def __call__(self, request: httpx.Request) -> httpx.Response:
+        self.requests.append(request)
+        route = (request.method, request.url.path)
+        if route == ("POST", "/auth/cli/start"):
+            uri = self.verification_uri or (
+                f"{request.url.scheme}://{request.url.netloc.decode()}/auth/cli/approve"
+            )
+            return httpx.Response(200, json={
+                "device_code": DEVICE_CODE, "user_code": self.user_code,
+                "verification_uri": uri, "expires_in": 600, "interval": 5,
+            })
+        if route == ("POST", "/auth/cli/token"):
+            if self.token_replies:
+                reply = self.token_replies.pop(0)
+                if isinstance(reply, Exception):
+                    raise reply
+                return reply
+            return httpx.Response(200, json=issued(self.next_key))
+        if route == ("GET", "/auth/session"):
+            if isinstance(self.session_reply, BaseException):
+                raise self.session_reply
+            if self.session_reply is not None:
+                return self.session_reply
+            token = request.headers["authorization"].removeprefix("Bearer ")
+            return httpx.Response(200, json={"user_id": ACTOR, "auth_method": "agent_key",
+                                             "scopes": issued(token)["scopes"]})
+        if route == ("POST", "/auth/cli/logout"):
+            if self.on_logout:
+                self.on_logout(request)
+            if isinstance(self.logout_reply, Exception):
+                raise self.logout_reply
+            return self.logout_reply
+        if route == ("GET", "/auth/cli/keys"):
+            return httpx.Response(200, json={"keys": self.keys})
+        if request.method == "DELETE" and request.url.path.startswith("/auth/cli/keys/"):
+            return self.delete_reply
+        if route == ("GET", "/api/items"):
+            return httpx.Response(200, json=[])
+        return httpx.Response(404, json={"detail": "Not Found"})
+
+    def sent_with(self, key: str) -> list[httpx.Request]:
+        return [r for r in self.requests if r.headers.get("authorization") == f"Bearer {key}"]
+
+    def paths(self) -> list[str]:
+        return [r.url.path for r in self.requests]
+
+
+@pytest.fixture(autouse=True)
+def isolated(monkeypatch, tmp_path):
+    for name in (API_URL_ENV, USER_SUB_ENV, KEY_ENV, KEY_FILE_ENV):
+        monkeypatch.delenv(name, raising=False)
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "xdg"))
+    monkeypatch.setattr(client_mod, "_client", None)
+
+
+@pytest.fixture
+def sleeps(monkeypatch):
+    waited: list[float] = []
+    monkeypatch.setattr(auth_cmd, "_sleep", waited.append)
+    return waited
+
+
+@pytest.fixture
+def opened(monkeypatch):
+    urls: list[str] = []
+    monkeypatch.setattr(auth_cmd, "_open_browser", lambda url: urls.append(url) or True)
+    return urls
+
+
+@pytest.fixture
+def api(monkeypatch, sleeps, opened):
+    fake = FakeApi()
+    transport = httpx.MockTransport(fake)
+    monkeypatch.setattr(auth_cmd, "_transport", transport)
+
+    def build():
+        return client_mod._build_agent_key_client(transport=transport)
+
+    monkeypatch.setattr(auth_cmd, "get_client", build)
+    monkeypatch.setattr(items_cmd, "get_client", build)
+    return fake
+
+
+def config_dir(tmp_path):
+    return tmp_path / "xdg" / APP
+
+
+def read_config(tmp_path) -> dict:
+    return tomllib.loads((config_dir(tmp_path) / "config.toml").read_text())
+
+
+def mode(path) -> int:
+    return stat.S_IMODE(os.stat(path).st_mode)
+
+
+def login(*args: str):
+    return runner.invoke(cli_app, ["login", "--no-browser", *args])
+
+
+def write_login_config(tmp_path, api_url="https://app.test", key=KEY_A, key_mode=0o600):
+    directory = config_dir(tmp_path)
+    directory.mkdir(parents=True, mode=0o700)
+    key_file = directory / f"{key.split('.')[1]}.agent-key"
+    key_file.write_text(key + "\n")
+    key_file.chmod(key_mode)
+    cli_config.save(cli_config.CliConfig(api_url=api_url, user_sub=ACTOR,
+                                         key_id=key.split(".")[1], key_file=str(key_file)))
+    return key_file
+
+
+# ---------------------------------------------------------------------------
+# Config file
+# ---------------------------------------------------------------------------
+
+
+class TestConfigFile:
+    def test_path_follows_xdg_config_home(self, tmp_path):
+        assert cli_config.config_path() == config_dir(tmp_path) / "config.toml"
+
+    def test_relative_xdg_config_home_is_ignored(self, monkeypatch, tmp_path):
+        monkeypatch.setenv("XDG_CONFIG_HOME", "relative/dir")
+        monkeypatch.setenv("HOME", str(tmp_path / "home"))
+        assert cli_config.config_path() == tmp_path / "home" / ".config" / APP / "config.toml"
+
+    def test_save_and_load_round_trip_odd_characters(self, tmp_path):
+        odd = 'C:\\keys\\"quoted"\tname'
+        cli_config.save(cli_config.CliConfig(api_url="https://app.test", key_file=odd))
+        assert cli_config.load().key_file == odd
+        assert mode(config_dir(tmp_path)) == 0o700
+        assert mode(config_dir(tmp_path) / "config.toml") == 0o600
+
+    def test_malformed_config_names_the_path(self, api, tmp_path):
+        config_dir(tmp_path).mkdir(parents=True)
+        (config_dir(tmp_path) / "config.toml").write_text("api_url = [not toml")
+        result = runner.invoke(cli_app, ["--json", "items", "list"])
+        assert result.exit_code == 5
+        envelope = json.loads(result.stdout)
+        assert envelope["error_code"] == "misconfigured"
+        assert str(config_dir(tmp_path) / "config.toml") in envelope["error_message"]
+        assert api.requests == []
+
+
+# ---------------------------------------------------------------------------
+# login
+# ---------------------------------------------------------------------------
+
+
+class TestLogin:
+    def test_saves_private_files_then_checks_the_session(self, api, tmp_path):
+        result = login("--api-url", "https://app.test")
+        assert result.exit_code == 0, result.output
+
+        directory = config_dir(tmp_path)
+        key_file = directory / "cli-aaaaaaaaaaaa.agent-key"
+        assert mode(directory) == 0o700
+        assert mode(directory / "config.toml") == 0o600
+        assert mode(key_file) == 0o600
+        assert key_file.read_text() == KEY_A + "\n"
+        assert read_config(tmp_path) == {
+            "api_url": "https://app.test", "user_sub": ACTOR,
+            "key_id": "cli-aaaaaaaaaaaa", "key_file": str(key_file),
+        }
+        # The email is for display only. It is never stored.
+        assert EMAIL not in (directory / "config.toml").read_text()
+
+        start = json.loads(api.requests[0].content)
+        assert start["scopes"] == ["read"]
+        assert start["key_name"] and start["client_name"]
+        assert "authorization" not in api.requests[0].headers
+        assert json.loads(api.requests[1].content) == {"device_code": DEVICE_CODE}
+        check = api.requests[-1]
+        assert check.url.path == "/auth/session"
+        assert check.headers["authorization"] == f"Bearer {KEY_A}"
+        assert check.headers[ACTOR_HEADER] == ACTOR
+
+        assert f"Enter this code: {USER_CODE}" in result.stderr
+        assert "Open this page in a browser: https://app.test/auth/cli/approve" in result.stderr
+        assert ACTOR in result.stderr and EMAIL in result.stderr and "read" in result.stderr
+
+    def test_write_flag_asks_for_write_scope(self, api):
+        api.next_key = KEY_A
+        assert login("--api-url", "https://app.test", "--write").exit_code == 0
+        assert json.loads(api.requests[0].content)["scopes"] == ["read", "write"]
+
+    def test_json_output_is_one_object_without_secrets(self, api):
+        result = runner.invoke(cli_app, ["--json", "login", "--no-browser",
+                                         "--api-url", "https://app.test"])
+        assert result.exit_code == 0, result.output
+        assert json.loads(result.stdout) == {
+            "user_sub": ACTOR, "key_id": "cli-aaaaaaaaaaaa", "scopes": ["read"],
+            "api_url": "https://app.test",
+        }
+        for secret in (KEY_A, DEVICE_CODE):
+            assert secret not in result.stdout and secret not in result.stderr
+        assert f"Enter this code: {USER_CODE}" in result.stderr
+
+    def test_slow_down_adds_five_seconds_and_expired_token_exits_2(self, api, sleeps, tmp_path):
+        api.token_replies = [device_error("authorization_pending"), device_error("slow_down"),
+                             device_error("authorization_pending"), device_error("expired_token")]
+        result = runner.invoke(cli_app, ["--json", "login", "--no-browser",
+                                         "--api-url", "https://app.test"])
+        assert result.exit_code == 2
+        assert json.loads(result.stdout)["error_code"] == "expired_token"
+        # 1.2 x the interval: 5 s, then 10 s after the slow_down.
+        assert sleeps == pytest.approx([6.0, 6.0, 12.0, 12.0])
+        assert not config_dir(tmp_path).exists()
+
+    def test_access_denied_exits_2(self, api, tmp_path):
+        api.token_replies = [device_error("access_denied")]
+        result = runner.invoke(cli_app, ["--json", "login", "--no-browser",
+                                         "--api-url", "https://app.test"])
+        assert result.exit_code == 2
+        envelope = json.loads(result.stdout)
+        assert envelope["error_code"] == "access_denied"
+        # The server also answers access_denied when the approver lost access.
+        assert envelope["error_message"] == (
+            "the login was denied in the browser, or the approving account no longer "
+            "has access"
+        )
+        assert DEVICE_CODE not in result.stdout + result.stderr
+        assert not config_dir(tmp_path).exists()
+
+    def test_ctrl_c_exits_130_and_leaves_no_files(self, api, monkeypatch, tmp_path):
+        def interrupt(_seconds):
+            raise KeyboardInterrupt
+
+        monkeypatch.setattr(auth_cmd, "_sleep", interrupt)
+        result = login("--api-url", "https://app.test")
+        assert result.exit_code == 130
+        assert not config_dir(tmp_path).exists()
+
+    def test_opens_the_browser_at_the_verification_uri(self, api, opened):
+        result = runner.invoke(cli_app, ["login", "--api-url", "https://app.test"])
+        assert result.exit_code == 0, result.output
+        assert opened == ["https://app.test/auth/cli/approve"]
+
+    @pytest.mark.parametrize(("url", "host", "args"), [
+        ("https://app.test", "app.test", []),
+        ("https://app.test/", "app.test", ["--no-browser"]),
+        ("http://localhost:8000", "localhost:8000", []),
+        ("https://APP.test:443", "app.test", []),
+    ])
+    def test_names_the_api_host_to_compare_with_the_page(self, api, opened, url, host, args):
+        api.verification_uri = f"{url.rstrip('/')}/auth/cli/approve"
+        result = runner.invoke(cli_app, ["login", "--api-url", url, *args])
+        assert result.exit_code == 0, result.output
+        assert (
+            f"Approve only on a page at {host}. If your browser shows another address, "
+            "choose Deny." in result.stderr.splitlines()
+        )
+
+    def test_names_the_api_host_before_the_browser_opens(self, api, monkeypatch, capsys):
+        seen: list[str] = []
+
+        def open_browser(url):
+            seen.append(capsys.readouterr().err)
+            return True
+
+        monkeypatch.setattr(auth_cmd, "_open_browser", open_browser)
+        assert auth_cmd._login("https://app.test", None, False, False, []) is not None
+        assert len(seen) == 1 and "Approve only on a page at app.test." in seen[0]
+
+    def test_no_browser_never_opens_it(self, api, opened):
+        assert login("--api-url", "https://app.test").exit_code == 0
+        assert opened == []
+
+    @pytest.mark.parametrize("uri", ["javascript:alert(1)", "http://example.com/auth/cli/approve",
+                                     "file:///etc/passwd"])
+    def test_unsafe_verification_uri_is_never_opened(self, api, opened, uri):
+        api.verification_uri = uri
+        result = runner.invoke(cli_app, ["login", "--api-url", "https://app.test"])
+        assert result.exit_code == 3
+        assert "untrusted_verification_uri" in result.stderr
+        assert opened == []
+
+    @pytest.mark.parametrize("uri", [
+        "https://evil.example/auth/cli/approve",
+        "http://127.0.0.1:9/",
+        "http://app.test/auth/cli/approve",
+        "https://app.test:8443/auth/cli/approve",
+        "https://app.test/auth/cli/approve?code=BCDF-GHJK",
+        "https://app.test/auth/cli/approve?",
+        "https://app.test/auth/cli/approve#top",
+        "https://app.test/auth/cli/approve/",
+        "https://app.test/other/page",
+        "https://owner@app.test/auth/cli/approve",
+    ])
+    def test_verification_uri_off_the_api_origin_stops_before_any_output(
+        self, api, opened, sleeps, tmp_path, uri
+    ):
+        api.verification_uri = uri
+        result = runner.invoke(cli_app, ["--json", "login", "--api-url", "https://app.test"])
+        assert result.exit_code == 3
+        envelope = json.loads(result.stdout)
+        assert envelope["error_code"] == "untrusted_verification_uri"
+        assert "--api-url" in envelope["error_message"]
+        assert "APP_BASE_URL" in envelope["error_message"]
+        output = result.stdout + result.stderr
+        for value in (USER_CODE, uri, DEVICE_CODE):
+            assert value not in output
+        assert opened == [] and sleeps == []
+        assert api.paths() == ["/auth/cli/start"]
+        assert not config_dir(tmp_path).exists()
+
+    @pytest.mark.parametrize("code", ["BCDFGHJK", "bcdf-ghjk", "AEIO-UBCD", "BCDF-GHJ1",
+                                      "BCD-FGHJK", "BCDF-GHJK-LMNP", "BCDF GHJK"])
+    def test_bad_user_code_shape_stops_before_any_output(
+        self, api, opened, sleeps, tmp_path, code
+    ):
+        api.user_code = code
+        result = runner.invoke(cli_app, ["--json", "login", "--api-url", "https://app.test"])
+        assert result.exit_code == 3
+        assert json.loads(result.stdout)["error_code"] == "invalid_response"
+        assert code not in result.stdout + result.stderr
+        assert "/auth/cli/approve" not in result.stderr
+        assert opened == [] and sleeps == []
+        assert api.paths() == ["/auth/cli/start"]
+        assert not config_dir(tmp_path).exists()
+
+    def test_localhost_verification_uri_is_opened(self, api, opened):
+        api.verification_uri = "http://localhost:8000/auth/cli/approve"
+        result = runner.invoke(cli_app, ["login", "--api-url", "http://localhost:8000"])
+        assert result.exit_code == 0, result.output
+        assert opened == [api.verification_uri]
+
+    @pytest.mark.parametrize("url", ["http://example.com", "http://app.test:8000"])
+    def test_plain_http_is_refused(self, api, url, tmp_path):
+        result = runner.invoke(cli_app, ["--json", "login", "--no-browser", "--api-url", url])
+        assert result.exit_code == 5
+        assert json.loads(result.stdout)["error_code"] == "insecure_api_url"
+        assert api.requests == []
+
+    @pytest.mark.parametrize("url", ["http://localhost:8000", "http://127.0.0.1:8000"])
+    def test_plain_http_on_localhost_is_accepted(self, api, url):
+        result = login("--api-url", url)
+        assert result.exit_code == 0, result.output
+        assert api.requests[0].url.host in ("localhost", "127.0.0.1")
+
+    def test_no_api_url_anywhere_exits_5_and_names_the_option(self, api):
+        result = runner.invoke(cli_app, ["--json", "login", "--no-browser"])
+        assert result.exit_code == 5
+        assert "--api-url" in json.loads(result.stdout)["error_message"]
+        assert api.requests == []
+
+    def test_api_url_from_env_then_config(self, api, monkeypatch, tmp_path):
+        monkeypatch.setenv(API_URL_ENV, "https://env.test")
+        assert login().exit_code == 0
+        assert api.requests[0].url.host == "env.test"
+        monkeypatch.delenv(API_URL_ENV)
+        api.requests.clear()
+        api.next_key = KEY_B
+        assert login().exit_code == 0
+        assert api.requests[0].url.host == "env.test"  # from the config file now
+        assert read_config(tmp_path)["api_url"] == "https://env.test"
+
+    def test_second_login_revokes_the_old_key_after_saving_the_new_one(self, api, tmp_path):
+        assert login("--api-url", "https://app.test").exit_code == 0
+        old_file = config_dir(tmp_path) / "cli-aaaaaaaaaaaa.agent-key"
+        new_file = config_dir(tmp_path) / "cli-bbbbbbbbbbbb.agent-key"
+        files_at_logout: list[bool] = []
+        api.on_logout = lambda _request: files_at_logout.append(new_file.exists())
+        api.next_key = KEY_B
+
+        result = login("--api-url", "https://app.test")
+        assert result.exit_code == 0, result.output
+        logouts = [r for r in api.requests if r.url.path == "/auth/cli/logout"]
+        assert len(logouts) == 1
+        assert logouts[0].headers["authorization"] == f"Bearer {KEY_A}"
+        assert files_at_logout == [True]
+        assert not old_file.exists()
+        assert new_file.exists()
+        assert read_config(tmp_path)["key_id"] == "cli-bbbbbbbbbbbb"
+
+    def test_second_login_to_a_new_origin_sends_the_old_key_only_to_the_old_one(
+        self, api, tmp_path
+    ):
+        assert login("--api-url", "https://a.test").exit_code == 0
+        api.next_key = KEY_B
+        assert login("--api-url", "https://b.test").exit_code == 0
+        old_key_requests = api.sent_with(KEY_A)
+        assert {r.url.host for r in old_key_requests} == {"a.test"}
+        assert ("POST", "/auth/cli/logout") in {(r.method, r.url.path) for r in old_key_requests}
+        assert read_config(tmp_path)["api_url"] == "https://b.test"
+
+    def test_old_key_already_revoked_is_not_a_warning(self, api, tmp_path):
+        assert login("--api-url", "https://app.test").exit_code == 0
+        api.logout_reply = httpx.Response(401, json={"detail": "agent_credential_revoked"})
+        api.next_key = KEY_B
+        result = login("--api-url", "https://app.test")
+        assert result.exit_code == 0, result.output
+        assert "warning" not in result.stderr.lower()
+        assert not (config_dir(tmp_path) / "cli-aaaaaaaaaaaa.agent-key").exists()
+
+    @pytest.mark.parametrize("reply", [httpx.Response(500), httpx.ConnectError("down")])
+    def test_old_key_revoke_failure_is_a_warning_and_keeps_its_file(self, api, tmp_path, reply):
+        assert login("--api-url", "https://app.test").exit_code == 0
+        api.logout_reply = reply
+        api.next_key = KEY_B
+        result = login("--api-url", "https://app.test")
+        assert result.exit_code == 0, result.output
+        assert "warning" in result.stderr.lower()
+        assert "cli-aaaaaaaaaaaa" in result.stderr
+        old_file = config_dir(tmp_path) / "cli-aaaaaaaaaaaa.agent-key"
+        assert old_file.exists()
+        assert str(old_file) in result.stderr.replace("\n", "")
+        assert read_config(tmp_path)["key_id"] == "cli-bbbbbbbbbbbb"
+
+    def test_second_login_checks_the_new_key_before_revoking_the_old_one(self, api):
+        assert login("--api-url", "https://app.test").exit_code == 0
+        api.requests.clear()
+        api.next_key = KEY_B
+        assert login("--api-url", "https://app.test").exit_code == 0
+        paths = api.paths()
+        assert paths.index("/auth/session") < paths.index("/auth/cli/logout")
+
+    def test_failed_session_check_never_revokes_the_old_key(self, api, tmp_path):
+        assert login("--api-url", "https://app.test").exit_code == 0
+        api.next_key = KEY_B
+        api.session_reply = httpx.Response(500)
+        result = login("--api-url", "https://app.test")
+        assert result.exit_code == 3
+        assert "/auth/cli/logout" not in api.paths()
+        assert (config_dir(tmp_path) / "cli-aaaaaaaaaaaa.agent-key").exists()
+        assert "cli-aaaaaaaaaaaa" in result.stderr
+
+    def test_unprintable_email_is_refused_before_saving(self, api, tmp_path):
+        body = issued(KEY_A)
+        body["email"] = "owner\x1b[2J@example.com"
+        api.token_replies = [httpx.Response(200, json=body)]
+        result = runner.invoke(cli_app, ["--json", "login", "--no-browser",
+                                         "--api-url", "https://app.test"])
+        assert result.exit_code == 3
+        assert json.loads(result.stdout)["error_code"] == "invalid_response"
+        assert "\x1b" not in result.stdout + result.stderr
+        assert not config_dir(tmp_path).exists()
+
+    @pytest.mark.parametrize("session", [
+        {"user_id": "google:1234\x1b[2J", "scopes": ["read"]},
+        {"user_id": ACTOR, "scopes": ["read\x1b[2J"]},
+        {"user_id": ACTOR, "scopes": [7]},
+    ])
+    def test_unprintable_session_values_are_refused(self, api, session):
+        api.session_reply = httpx.Response(200, json={**session, "auth_method": "agent_key"})
+        result = runner.invoke(cli_app, ["--json", "login", "--no-browser",
+                                         "--api-url", "https://app.test"])
+        assert result.exit_code == 3
+        assert json.loads(result.stdout)["error_code"] == "invalid_response"
+        assert "\x1b" not in result.stdout + result.stderr
+        assert "Signed in as" not in result.stderr
+
+    def test_rate_limited_poll_slows_down_and_polls_again(self, api, sleeps):
+        api.token_replies = [httpx.Response(429, json={"detail": "rate_limited"})]
+        result = login("--api-url", "https://app.test")
+        assert result.exit_code == 0, result.output
+        assert sleeps == pytest.approx([6.0, 12.0])
+
+    def test_network_error_while_polling_waits_and_polls_again(self, api, sleeps):
+        api.token_replies = [httpx.ConnectError("down")]
+        result = login("--api-url", "https://app.test")
+        assert result.exit_code == 0, result.output
+        assert sleeps == pytest.approx([6.0, 6.0])
+
+    @pytest.mark.parametrize("make_reply", [
+        lambda: httpx.ConnectError("down"),
+        lambda: httpx.Response(429, json={"detail": "rate_limited"}),
+    ])
+    def test_poll_retries_stop_at_the_deadline(self, api, monkeypatch, tmp_path, make_reply):
+        now = [0.0]
+        monkeypatch.setattr(auth_cmd, "time", types.SimpleNamespace(monotonic=lambda: now[0]))
+
+        def sleep(seconds):
+            now[0] += seconds
+
+        monkeypatch.setattr(auth_cmd, "_sleep", sleep)
+        polled_at: list[float] = []
+        timeouts: list[float] = []
+
+        def record(request):
+            if request.url.path == "/auth/cli/token":
+                polled_at.append(now[0])
+                timeouts.append(request.extensions["timeout"]["read"])
+            return api(request)
+
+        monkeypatch.setattr(auth_cmd, "_transport", httpx.MockTransport(record))
+        api.token_replies = [make_reply() for _ in range(500)]
+        result = runner.invoke(cli_app, ["--json", "login", "--no-browser",
+                                         "--api-url", "https://app.test"])
+        assert result.exit_code == 2
+        assert json.loads(result.stdout)["error_code"] == "expired_token"
+        assert api.token_replies  # it stopped at the deadline, not when the replies ran out
+        # The code expires 600 s after the start: no poll starts at or after that,
+        # and the last sleep ends at the deadline, not after it.
+        assert polled_at and max(polled_at) < 600
+        assert now[0] == pytest.approx(600)
+        # Each poll may wait for its answer only until the deadline.
+        for started_at, timeout in zip(polled_at, timeouts, strict=True):
+            assert timeout <= min(10.0, 600 - started_at) + 1e-9
+        assert not config_dir(tmp_path).exists()
+
+    def test_ctrl_c_after_the_key_is_saved_says_so(self, api, tmp_path):
+        api.session_reply = KeyboardInterrupt()
+        result = login("--api-url", "https://app.test")
+        assert result.exit_code == 130
+        key_file = config_dir(tmp_path) / "cli-aaaaaaaaaaaa.agent-key"
+        assert key_file.exists()
+        stderr = result.stderr.replace("\n", "")
+        assert "no files were written" not in stderr
+        assert str(key_file) in stderr
+        assert KEY_A not in stderr
+
+    def test_warns_when_the_api_url_env_is_another_origin(self, api, monkeypatch):
+        monkeypatch.setenv(API_URL_ENV, "https://other.test")
+        result = login("--api-url", "https://app.test")
+        assert result.exit_code == 0, result.output
+        assert "warning" in result.stderr.lower()
+        assert result.stderr.index("Signed in as") < result.stderr.index(API_URL_ENV)
+
+    def test_no_warning_when_the_api_url_env_is_the_same_origin(self, api, monkeypatch):
+        monkeypatch.setenv(API_URL_ENV, "https://APP.test:443/")
+        result = login("--api-url", "https://app.test")
+        assert result.exit_code == 0, result.output
+        assert API_URL_ENV not in result.stderr
+
+    def test_warns_when_the_user_sub_env_is_another_user(self, api, monkeypatch):
+        monkeypatch.setenv(USER_SUB_ENV, "google:9999")
+        result = login("--api-url", "https://app.test")
+        assert result.exit_code == 0, result.output
+        assert "warning" in result.stderr.lower()
+        assert result.stderr.index("Signed in as") < result.stderr.index(USER_SUB_ENV)
+
+    def test_no_warning_when_the_user_sub_env_is_the_same_user(self, api, monkeypatch):
+        monkeypatch.setenv(USER_SUB_ENV, ACTOR)
+        result = login("--api-url", "https://app.test")
+        assert result.exit_code == 0, result.output
+        assert USER_SUB_ENV not in result.stderr
+
+    def test_env_key_file_warns_and_login_checks_the_config_key(self, api, tmp_path, monkeypatch):
+        env_file = tmp_path / "env.agent-key"
+        env_file.write_text(ENV_KEY)
+        env_file.chmod(0o600)
+        monkeypatch.setenv(KEY_FILE_ENV, str(env_file))
+
+        result = login("--api-url", "https://app.test")
+        assert result.exit_code == 0, result.output
+        assert KEY_FILE_ENV in result.stderr
+        assert api.requests[-1].headers["authorization"] == f"Bearer {KEY_A}"
+
+        result = runner.invoke(cli_app, ["logout"])
+        assert result.exit_code == 0, result.output
+        logout = [r for r in api.requests if r.url.path == "/auth/cli/logout"]
+        assert [r.headers["authorization"] for r in logout] == [f"Bearer {KEY_A}"]
+        assert api.sent_with(ENV_KEY) == []
+
+
+# ---------------------------------------------------------------------------
+# logout
+# ---------------------------------------------------------------------------
+
+
+class TestLogout:
+    @pytest.mark.parametrize("reply", [
+        httpx.Response(204),
+        httpx.Response(401, json={"detail": "invalid_agent_credential"}),
+    ])
+    def test_revoked_or_already_revoked_removes_the_key(self, api, tmp_path, reply):
+        key_file = write_login_config(tmp_path)
+        api.logout_reply = reply
+        result = runner.invoke(cli_app, ["--json", "logout"])
+        assert result.exit_code == 0, result.output
+        assert api.requests[0].headers["authorization"] == f"Bearer {KEY_A}"
+        assert not key_file.exists()
+        assert read_config(tmp_path) == {"api_url": "https://app.test", "user_sub": ACTOR}
+        assert json.loads(result.stdout)["key_id"] == "cli-aaaaaaaaaaaa"
+        assert KEY_A not in result.stdout + result.stderr
+
+    def test_network_error_keeps_the_files_and_exits_4(self, api, tmp_path):
+        key_file = write_login_config(tmp_path)
+        api.logout_reply = httpx.ConnectError("down")
+        result = runner.invoke(cli_app, ["logout"])
+        assert result.exit_code == 4
+        assert key_file.exists()
+        assert read_config(tmp_path)["key_id"] == "cli-aaaaaaaaaaaa"
+
+    def test_force_removes_the_files_and_warns(self, api, tmp_path):
+        key_file = write_login_config(tmp_path)
+        api.logout_reply = httpx.ConnectError("down")
+        result = runner.invoke(cli_app, ["logout", "--force"])
+        assert result.exit_code == 0, result.output
+        assert "warning" in result.stderr.lower()
+        assert not key_file.exists()
+        assert "key_id" not in read_config(tmp_path)
+
+    def test_logout_sends_the_key_only_to_the_config_origin(self, api, tmp_path, monkeypatch):
+        write_login_config(tmp_path, api_url="https://a.test")
+        monkeypatch.setenv(API_URL_ENV, "https://evil.test")
+        assert runner.invoke(cli_app, ["logout"]).exit_code == 0
+        assert {r.url.host for r in api.requests} == {"a.test"}
+
+    def test_not_signed_in_is_a_no_op(self, api):
+        result = runner.invoke(cli_app, ["logout"])
+        assert result.exit_code == 0, result.output
+        assert api.requests == []
+
+    def test_key_file_outside_the_config_folder_is_never_deleted(self, api, tmp_path):
+        outside = tmp_path / "elsewhere.agent-key"
+        outside.write_text(KEY_A)
+        outside.chmod(0o600)
+        cli_config.save(cli_config.CliConfig(api_url="https://app.test", user_sub=ACTOR,
+                                             key_id="cli-aaaaaaaaaaaa", key_file=str(outside)))
+        assert runner.invoke(cli_app, ["logout"]).exit_code == 0
+        assert outside.exists()
+        assert "key_file" not in read_config(tmp_path)
+
+
+# ---------------------------------------------------------------------------
+# keys list / keys revoke
+# ---------------------------------------------------------------------------
+
+
+class TestKeys:
+    def test_list_json(self, api, tmp_path):
+        write_login_config(tmp_path)
+        result = runner.invoke(cli_app, ["--json", "keys", "list"])
+        assert result.exit_code == 0, result.output
+        assert json.loads(result.stdout) == {"keys": api.keys}
+        assert api.requests[0].headers["authorization"] == f"Bearer {KEY_A}"
+
+    def test_list_human(self, api, tmp_path):
+        write_login_config(tmp_path)
+        result = runner.invoke(cli_app, ["keys", "list"])
+        assert result.exit_code == 0, result.output
+        assert "cli-aaaaaaaaaaaa" in result.stderr
+
+    def test_revoke_with_a_read_key_names_the_manage_page(self, api, tmp_path):
+        write_login_config(tmp_path)
+        api.delete_reply = httpx.Response(403, json={"detail": "missing_scope"})
+        result = runner.invoke(cli_app, ["--json", "keys", "revoke", "cli-cccccccccccc"])
+        assert result.exit_code == 3
+        envelope = json.loads(result.stdout)
+        assert envelope["error_code"] == "missing_scope"
+        assert "https://app.test/auth/cli/keys/manage" in envelope["error_message"]
+
+    def test_revoke_of_the_login_key_hints_logout(self, api, tmp_path):
+        write_login_config(tmp_path)
+        result = runner.invoke(cli_app, ["keys", "revoke", "cli-aaaaaaaaaaaa"])
+        assert result.exit_code == 0, result.output
+        assert api.requests[0].method == "DELETE"
+        assert api.requests[0].url.path == "/auth/cli/keys/cli-aaaaaaaaaaaa"
+        assert f"{APP} logout" in result.stderr
+
+    def test_revoke_rejects_a_malformed_id_without_a_request(self, api, tmp_path):
+        write_login_config(tmp_path)
+        result = runner.invoke(cli_app, ["--json", "keys", "revoke", "../../api/items"])
+        assert result.exit_code == 1
+        assert api.requests == []
+
+
+# ---------------------------------------------------------------------------
+# Data commands: key source order and origin binding
+# ---------------------------------------------------------------------------
+
+
+class TestKeySource:
+    def test_config_only_sends_the_config_key_and_actor(self, api, tmp_path):
+        write_login_config(tmp_path)
+        result = runner.invoke(cli_app, ["--json", "items", "list"])
+        assert result.exit_code == 0, result.output
+        sent = api.requests[0]
+        assert sent.url.host == "app.test"
+        assert sent.headers["authorization"] == f"Bearer {KEY_A}"
+        assert sent.headers[ACTOR_HEADER] == ACTOR
+
+    def test_get_client_reads_the_config(self, tmp_path):
+        write_login_config(tmp_path)
+        built = client_mod.get_client()
+        assert built.base_url == "https://app.test"
+        assert built.actor_sub == ACTOR
+        assert built.token_manager.get_token() == KEY_A
+
+    def test_missing_env_key_file_never_falls_back(self, api, tmp_path, monkeypatch):
+        write_login_config(tmp_path)
+        monkeypatch.setenv(KEY_FILE_ENV, str(tmp_path / "missing.agent-key"))
+        monkeypatch.setenv(KEY_ENV, ENV_KEY)
+        result = runner.invoke(cli_app, ["--json", "items", "list"])
+        assert result.exit_code == 5
+        assert KEY_FILE_ENV in json.loads(result.stdout)["error_message"]
+        assert api.requests == []
+
+    def test_env_key_wins_over_the_config_key(self, api, tmp_path, monkeypatch):
+        write_login_config(tmp_path)
+        monkeypatch.setenv(KEY_ENV, ENV_KEY)
+        assert runner.invoke(cli_app, ["--json", "items", "list"]).exit_code == 0
+        assert api.requests[0].headers["authorization"] == f"Bearer {ENV_KEY}"
+
+    def test_env_user_sub_overrides_the_config(self, api, tmp_path, monkeypatch):
+        write_login_config(tmp_path)
+        monkeypatch.setenv(USER_SUB_ENV, "google:9999")
+        assert runner.invoke(cli_app, ["--json", "items", "list"]).exit_code == 0
+        assert api.requests[0].headers[ACTOR_HEADER] == "google:9999"
+
+    def test_readable_config_key_file_is_refused(self, api, tmp_path):
+        write_login_config(tmp_path, key_mode=0o644)
+        result = runner.invoke(cli_app, ["--json", "items", "list"])
+        assert result.exit_code == 5
+        assert KEY_A not in result.stdout
+        assert api.requests == []
+
+    @pytest.mark.parametrize("args", [["items", "list"], ["keys", "list"],
+                                      ["keys", "revoke", "cli-aaaaaaaaaaaa"]])
+    def test_config_key_never_goes_to_another_origin(self, api, tmp_path, monkeypatch, args):
+        write_login_config(tmp_path, api_url="https://a.onrender.com")
+        monkeypatch.setenv(API_URL_ENV, "https://evil.example")
+        result = runner.invoke(cli_app, ["--json", *args])
+        assert result.exit_code == 5
+        assert json.loads(result.stdout)["error_code"] == "api_url_mismatch"
+        assert api.requests == []
+
+    def test_same_origin_with_another_path_is_accepted(self, api, tmp_path, monkeypatch):
+        write_login_config(tmp_path, api_url="https://a.onrender.com")
+        monkeypatch.setenv(API_URL_ENV, "https://A.onrender.com:443/")
+        assert runner.invoke(cli_app, ["--json", "items", "list"]).exit_code == 0
+        assert api.requests[0].headers["authorization"] == f"Bearer {KEY_A}"
+
+    def test_no_key_names_login_and_the_config_path(self, tmp_path, monkeypatch):
+        monkeypatch.setenv(API_URL_ENV, "https://app.test")
+        monkeypatch.setenv(USER_SUB_ENV, ACTOR)
+        with pytest.raises(client_mod.{{ python_package_name.replace('_', ' ').title().replace(' ', '') }}ClientError) as exc:
+            client_mod.get_client()
+        assert exc.value.exit_code == 5
+        assert f"{APP} login" in exc.value.message
+        assert str(cli_config.config_path()) in exc.value.message
+
+
+class TestWhoamiAndAgentContext:
+    def test_whoami_reads_the_config_user_sub(self, tmp_path):
+        write_login_config(tmp_path)
+        result = runner.invoke(cli_app, ["--json", "example", "whoami"])
+        assert result.exit_code == 0, result.output
+        assert json.loads(result.stdout) == {"actor_sub": ACTOR}
+
+    def test_whoami_env_overrides_the_config(self, tmp_path, monkeypatch):
+        write_login_config(tmp_path)
+        monkeypatch.setenv(USER_SUB_ENV, "google:9999")
+        result = runner.invoke(cli_app, ["--json", "example", "whoami"])
+        assert json.loads(result.stdout) == {"actor_sub": "google:9999"}
+
+    def test_agent_context_lists_the_login_commands(self):
+        result = runner.invoke(cli_app, ["agent-context", "--json"])
+        assert result.exit_code == 0, result.output
+        envelope = json.loads(result.stdout)
+        names = {command["name"] for command in envelope["commands"]}
+        assert {"login", "logout", "keys list", "keys revoke"} <= names
+        assert f"{APP} login" in envelope["auth"]["description"]
+        assert "config.toml" in envelope["auth"]["description"]

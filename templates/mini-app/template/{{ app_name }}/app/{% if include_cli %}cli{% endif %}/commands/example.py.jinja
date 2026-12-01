@@ -5,7 +5,7 @@ for each new command.
 
 Two example commands:
 - ``{{ app_name }} example ping`` — calls ``GET /health`` and renders the result.
-- ``{{ app_name }} example whoami`` — echoes the actor sub from the env.
+- ``{{ app_name }} example whoami`` — echoes the actor sub from the {% if auth_provider == 'google' and include_backend %}env or the config file.{% else %}env.{% endif %}
 
 Both honour the global ``--json`` flag from the root callback (read via
 ``ctx.obj["json"]``), so calling either with ``--json`` emits a single JSON
@@ -14,11 +14,11 @@ line on stdout, exactly as agents and `jq` expect.
 
 from __future__ import annotations
 
-import os
+{% if not (auth_provider == 'google' and include_backend) %}import os
 
-import typer
+{% endif %}import typer
 
-from app.cli.client import get_client, {{ python_package_name.replace('_', ' ').title().replace(' ', '') }}ClientError
+from app.cli.client import get_client, {% if auth_provider == 'google' and include_backend %}resolve_actor_sub, {% endif %}{{ python_package_name.replace('_', ' ').title().replace(' ', '') }}ClientError
 from app.cli.output import console, render_json
 
 
@@ -70,13 +70,23 @@ def whoami(
 ) -> None:
     """Echo the actor sub the CLI will send as {{ 'X-' + app_name.replace('-', '_').upper() + '-Actor-Sub' }}.
 
-    Reads `{{ app_name.replace('-', '_').upper() }}_USER_SUB` from the
+{% if auth_provider == 'google' and include_backend %}    Reads `{{ app_name.replace('-', '_').upper() }}_USER_SUB`, else the
+    user_sub that `{{ app_name }} login` saved in the config file. It sends
+    no request, so it works before the server is reachable.
+    """
+    use_json = json_output or (ctx.obj or {}).get("json", False)
+    try:
+        actor_sub = resolve_actor_sub()
+    except {{ python_package_name.replace('_', ' ').title().replace(' ', '') }}ClientError as exc:
+        console.print(f"[red]error:[/red] {exc.message}")
+        raise typer.Exit(code=exc.exit_code) from exc
+{% else %}    Reads `{{ app_name.replace('-', '_').upper() }}_USER_SUB` from the
     environment (no Logto round-trip), so this is a useful smoke test
     before the server is reachable.
     """
     use_json = json_output or (ctx.obj or {}).get("json", False)
     actor_sub = os.environ.get("{{ app_name.replace('-', '_').upper() }}_USER_SUB", "")
-    payload = {"actor_sub": actor_sub}
+{% endif %}    payload = {"actor_sub": actor_sub}
 
     if use_json:
         render_json(payload)

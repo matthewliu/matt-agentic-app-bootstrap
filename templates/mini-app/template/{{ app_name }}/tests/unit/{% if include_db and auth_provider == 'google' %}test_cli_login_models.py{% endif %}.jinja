@@ -1,0 +1,92 @@
+"""The agent_keys and cli_login_requests tables: constraints and the migration."""
+
+import sqlite3
+from datetime import UTC, datetime, timedelta
+
+import pytest
+from alembic.autogenerate import compare_metadata
+from alembic.config import main as alembic_main
+from alembic.migration import MigrationContext
+from sqlalchemy import create_engine
+from sqlalchemy.exc import IntegrityError
+
+from app.db.models import AgentKey, Base, CliLoginRequest
+
+ALEMBIC_INI = "app/db/migrations/alembic.ini"
+LOGIN_TABLES = {"agent_keys", "cli_login_requests"}
+
+
+def _key(key_id: str, digest: str) -> AgentKey:
+    return AgentKey(
+        key_id=key_id, secret_sha256=digest, actor="google:1", email="a@example.com",
+        name="laptop", scopes="read", expires_at=datetime.now(UTC) + timedelta(days=1),
+        created_via="cli-login",
+    )
+
+
+def _login_request(device_digest: str, user_digest: str) -> CliLoginRequest:
+    return CliLoginRequest(
+        device_code_sha256=device_digest, user_code_sha256=user_digest,
+        requested_scopes="read", requester_ip_hmac="c" * 64,
+        expires_at=datetime.now(UTC) + timedelta(minutes=10),
+    )
+
+
+async def test_key_ids_are_unique(db_session):
+    db_session.add(_key("cli-aaaaaaaaaaaa", "a" * 64))
+    await db_session.commit()
+    db_session.add(_key("cli-aaaaaaaaaaaa", "b" * 64))
+    with pytest.raises(IntegrityError):
+        await db_session.commit()
+
+
+async def test_key_hashes_are_unique(db_session):
+    db_session.add(_key("cli-aaaaaaaaaaaa", "a" * 64))
+    await db_session.commit()
+    db_session.add(_key("cli-bbbbbbbbbbbb", "a" * 64))
+    with pytest.raises(IntegrityError):
+        await db_session.commit()
+
+
+async def test_user_code_hashes_are_unique(db_session):
+    db_session.add(_login_request("1" * 64, "u" * 64))
+    await db_session.commit()
+    db_session.add(_login_request("2" * 64, "u" * 64))
+    with pytest.raises(IntegrityError):
+        await db_session.commit()
+
+
+async def test_device_code_hashes_are_unique(db_session):
+    db_session.add(_login_request("1" * 64, "u" * 64))
+    await db_session.commit()
+    db_session.add(_login_request("1" * 64, "v" * 64))
+    with pytest.raises(IntegrityError):
+        await db_session.commit()
+
+
+async def test_new_login_request_defaults(db_session):
+    row = _login_request("1" * 64, "u" * 64)
+    db_session.add(row)
+    await db_session.commit()
+    await db_session.refresh(row)
+    assert row.status == "pending"
+    assert row.interval_seconds == 5
+    assert row.created_at is not None
+
+
+def test_migration_matches_the_models_and_downgrades(tmp_path, monkeypatch):
+    db = tmp_path / "m.db"
+    monkeypatch.setenv("DATABASE_URL", f"sqlite+aiosqlite:///{db}")
+    alembic_main(argv=["-c", ALEMBIC_INI, "upgrade", "head"])
+
+    engine = create_engine(f"sqlite:///{db}")
+    with engine.connect() as conn:
+        context = MigrationContext.configure(conn, opts={"compare_type": True})
+        drift = compare_metadata(context, Base.metadata)
+    engine.dispose()
+    assert drift == []
+
+    alembic_main(argv=["-c", ALEMBIC_INI, "downgrade", "base"])
+    tables = {r[0] for r in sqlite3.connect(db).execute("select name from sqlite_master")}
+    assert not tables & LOGIN_TABLES
+    assert "user_profiles" not in tables

@@ -1,0 +1,52 @@
+"""Agent keys stored in the app database (the keys that `login` issues).
+
+app/auth/agent_keys.py decides whether a key is accepted. This module only
+reads and updates the `agent_keys` rows.
+"""
+
+from datetime import UTC, datetime, timedelta
+
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.auth.agent_keys import StoredKey
+from app.db.models import AgentKey
+
+# `last_used_at` is written at most this often per key, so most requests do
+# not write to the database.
+LAST_USED_WRITE_INTERVAL = timedelta(minutes=5)
+
+
+def as_utc(value: datetime | None) -> datetime | None:
+    """An aware UTC datetime. SQLite returns naive values, which are UTC."""
+    if value is None:
+        return None
+    if value.tzinfo is None:
+        return value.replace(tzinfo=UTC)
+    return value.astimezone(UTC)
+
+
+async def find_key(db: AsyncSession, key_id: str) -> StoredKey | None:
+    row = await db.get(AgentKey, key_id)
+    if row is None:
+        return None
+    return StoredKey(
+        id=row.key_id,
+        sha256=row.secret_sha256,
+        actor=row.actor,
+        email=row.email,
+        scopes=frozenset(row.scopes.split()),
+        expires=as_utc(row.expires_at),
+        revoked=row.revoked_at is not None,
+    )
+
+
+async def record_use(db: AsyncSession, key_id: str, now: datetime) -> None:
+    """Set `last_used_at` to `now` unless it was set less than 5 minutes ago."""
+    row = await db.get(AgentKey, key_id)
+    if row is None:
+        return
+    last = as_utc(row.last_used_at)
+    if last is not None and now - last < LAST_USED_WRITE_INTERVAL:
+        return
+    row.last_used_at = now
+    await db.commit()

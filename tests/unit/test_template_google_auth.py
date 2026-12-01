@@ -14,10 +14,21 @@ from tests.conftest import COPIER_BIN, TEMPLATE_DIR
 
 GOOGLE_ONLY = [
     "app/auth/agent_keys.py",
+    "app/auth/key_store.py",
+    "app/db/migrations/versions/002_cli_login.py",
+    "tests/unit/test_cli_login_models.py",
     "app/routes/auth.py",
+    "app/routes/cli_login.py",
+    "app/services/cli_login_service.py",
+    "app/routes/cli_pages.py",
+    "app/cli/config.py",
+    "app/cli/commands/auth.py",
     "tests/google_fake.py",
     "tests/integration/test_google_auth.py",
     "tests/integration/test_agent_keys.py",
+    "tests/integration/test_cli_login.py",
+    "tests/integration/test_cli_pages.py",
+    "tests/unit/test_cli_login_client.py",
     "frontend/src/auth.tsx",
     "frontend/src/__tests__/LoginPage.test.tsx",
 ]
@@ -89,6 +100,8 @@ class TestGoogleRender:
                     "AGENT_CREDENTIALS"):
             assert env[key] == {"key": key, "sync": False}
         assert env["SESSION_SECRET"] == {"key": "SESSION_SECRET", "generateValue": True}
+        # The `login` rate limits read the client IP from this header on Render.
+        assert env["CLIENT_IP_HEADER"] == {"key": "CLIENT_IP_HEADER", "value": "cf-connecting-ip"}
         assert env["DATABASE_URL"]["fromDatabase"]["property"] == "connectionString"
 
     def test_env_example_has_no_logto_and_no_values(self, google_app):
@@ -107,6 +120,8 @@ class TestLogtoStaysLegacy:
             assert (logto_app / path).exists(), path
         for path in GOOGLE_ONLY:
             assert not (logto_app / path).exists(), path
+        models = (logto_app / "app/db/models.py").read_text()
+        assert "class AgentKey" not in models and "class CliLoginRequest" not in models
         pkg = json.loads((logto_app / "frontend/package.json").read_text())
         assert "@logto/react" in pkg["dependencies"]
         assert (logto_app / "mobile").is_dir()

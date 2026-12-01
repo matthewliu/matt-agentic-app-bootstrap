@@ -1,0 +1,450 @@
+"""Browser pages for `login` from the CLI: approve a login, and manage keys.
+
+GET  /auth/cli/approve              a form to type the code from the terminal
+POST /auth/cli/approve              `action` is `lookup`, `approve`, or `deny`
+GET  /auth/cli/keys/manage          the signed-in person's keys
+POST /auth/cli/keys/manage/revoke   revoke one of them
+
+The pages are plain HTML made here, so they work with or without the React
+frontend. They need a signed-in person on the allowlist; an Authorization
+header gets 400. Rules that keep a login safe:
+
+* The approval page ignores any code in the URL. The person types the code,
+  so a link from somebody else cannot fill it in.
+* Approve and deny send the typed code again, never a row ID, and the server
+  looks it up again. Wrong codes are capped per person. A code that is
+  already decided or has expired is not a wrong code.
+* Every form carries the session's CSRF token in a hidden field
+  (`check_form_csrf` in app/auth/middleware.py).
+* Text that the terminal sent (key name, device name) is HTML-escaped and
+  shown in a block labeled "reported by the device, not verified".
+* The approval page shows this app's own address (from APP_BASE_URL) in large
+  type and asks the person to compare it with the `--api-url` in the terminal
+  command. A server check cannot see a relay through another address, so
+  this comparison is the only check that stops one.
+
+app/services/cli_login_service.py has the login rules and writes the audit lines.
+"""
+
+import html
+from datetime import UTC, datetime
+from urllib.parse import parse_qs, urlsplit
+
+from fastapi import APIRouter, Depends, HTTPException, Request
+from fastapi.responses import HTMLResponse, RedirectResponse, Response
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.auth import middleware as auth
+from app.db.engine import get_db
+from app.services import cli_login_service as service
+
+router = APIRouter(prefix="/auth/cli", tags=["auth"], include_in_schema=False)
+
+APPROVE_PATH = "/auth/cli/approve"
+MANAGE_PATH = "/auth/cli/keys/manage"
+REVOKE_PATH = "/auth/cli/keys/manage/revoke"
+# Sent with every page. `same-origin`, not `no-referrer`: with `no-referrer`,
+# browsers send `Origin: null` on the page's own form posts, and the CSRF
+# check refuses that. The page URLs hold no codes, so nothing leaks.
+PAGE_HEADERS = {
+    "Content-Security-Policy": (
+        "default-src 'none'; style-src 'unsafe-inline'; form-action 'self'; "
+        "frame-ancestors 'none'"
+    ),
+    "X-Frame-Options": "DENY",
+    "Referrer-Policy": "same-origin",
+    "Cache-Control": "no-store",
+}
+# The forms hold a few short fields. A larger body is not one of them.
+MAX_FORM_BYTES = 4096
+MAX_FORM_FIELDS = 10
+
+# CSS system colors only, so the pages follow the browser's light or dark
+# mode and add no design values next to frontend/src/design/tokens.ts.
+STYLE = """
+:root { color-scheme: light dark; }
+body { margin: 0; padding: 1.5rem 1rem; background: Canvas; color: CanvasText;
+  font-family: system-ui, sans-serif; line-height: 1.5; }
+main { max-width: 36rem; margin: 0 auto; }
+h1 { font-size: 1.5rem; margin: 0 0 1rem; }
+h2 { font-size: 1.1rem; margin: 0 0 0.5rem; }
+code { font-size: 1.1em; overflow-wrap: anywhere; }
+dl { display: grid; grid-template-columns: max-content 1fr; gap: 0.25rem 1rem; margin: 0; }
+dt { font-weight: 600; }
+dd { margin: 0; overflow-wrap: anywhere; }
+label { display: block; margin: 0 0 0.25rem; }
+input[type=text] { box-sizing: border-box; width: 100%; max-width: 16rem; padding: 0.5rem;
+  font: inherit; font-size: 1.4rem; letter-spacing: 0.1em; text-transform: uppercase;
+  background: Field; color: FieldText; border: 1px solid ButtonBorder; border-radius: 0.4rem; }
+.check { display: flex; gap: 0.5rem; align-items: flex-start; }
+.check input { margin-top: 0.35rem; }
+.actions { display: flex; flex-wrap: wrap; gap: 0.75rem; margin-top: 1rem; }
+.button { min-width: 8rem; padding: 0.6rem 1.2rem; font: inherit; cursor: pointer;
+  background: ButtonFace; color: ButtonText; border: 1px solid ButtonBorder;
+  border-radius: 0.4rem; }
+.device, .key { margin: 1rem 0; padding: 0.75rem 1rem; border-radius: 0.5rem; }
+.device { border: 2px dashed GrayText; }
+.key { border: 1px solid GrayText; }
+.warning, .error, .notice { padding-left: 0.75rem; border-left: 4px solid CanvasText; }
+.muted { color: GrayText; }
+.address { margin: 1rem 0; padding: 0.75rem 1rem; border: 2px solid CanvasText;
+  border-radius: 0.5rem; }
+.app-address { margin: 0.25rem 0; font-size: 1.6rem; font-weight: 700;
+  overflow-wrap: anywhere; }
+"""
+
+
+# ---------------------------------------------------------------------------
+# HTML
+# ---------------------------------------------------------------------------
+
+
+def _e(value: object) -> str:
+    return html.escape(str(value), quote=True)
+
+
+def _page(status: int, title: str, body: str) -> HTMLResponse:
+    document = (
+        '<!doctype html>\n<html lang="en"><head><meta charset="utf-8">'
+        '<meta name="viewport" content="width=device-width, initial-scale=1">'
+        f"<title>{_e(title)} - {_e(auth.APP_SLUG)}</title><style>{STYLE}</style></head>"
+        f"<body><main><h1>{_e(title)}</h1>{body}</main></body></html>\n"
+    )
+    return HTMLResponse(document, status_code=status, headers=PAGE_HEADERS)
+
+
+def _message(status: int, title: str, text: str, *, sign_in_path: str | None = None) -> Response:
+    body = f"<p>{_e(text)}</p>"
+    if sign_in_path is not None:
+        body += f'<p><a href="/auth/login?next={_e(sign_in_path)}">Sign in</a></p>'
+    return _page(status, title, body)
+
+
+def _sign_in_redirect(path: str) -> Response:
+    return RedirectResponse(f"/auth/login?next={path}", status_code=302, headers=PAGE_HEADERS)
+
+
+def _ago(seconds: float) -> str:
+    minutes = int(seconds // 60)
+    if minutes < 1:
+        return "less than a minute ago"
+    return "1 minute ago" if minutes == 1 else f"{minutes} minutes ago"
+
+
+def _minutes_left(seconds: float) -> str:
+    minutes = int(-(-seconds // 60))
+    if minutes <= 1:
+        return "less than a minute"
+    return f"{minutes} minutes"
+
+
+def _scope_text(scopes: list[str]) -> str:
+    return "Read and change your data" if "write" in scopes else "Read your data"
+
+
+def _hidden(name: str, value: str) -> str:
+    return f'<input type="hidden" name="{name}" value="{_e(value)}">'
+
+
+def _address() -> str:
+    """The block that shows this app's address, for the person to compare.
+
+    The pages run only when sign-in is configured, so `base_url()` is set.
+    The address is the host, and the port when the URL has one.
+    """
+    parts = urlsplit(auth.base_url())
+    host = parts.netloc
+    # Show the address in the same form the CLI prints: no default port.
+    default = {"https": ":443", "http": ":80"}.get(parts.scheme)
+    if default and host.endswith(default):
+        host = host[: -len(default)]
+    return (
+        '<section class="address"><p>This page is at</p>'
+        f'<p class="app-address">{_e(host)}</p>'
+        "<p>Check that this address is the one in your terminal command "
+        "(<code>--api-url</code>). If it is not, do not approve.</p></section>"
+    )
+
+
+def _code_form(csrf: str, *, status: int = 200, error: str | None = None) -> Response:
+    body = ""
+    if error is not None:
+        body += f'<p class="error" role="alert">{_e(error)}</p>'
+    body += (
+        "<p>Your terminal shows a code like <code>BCDF-GHJK</code>. "
+        "Type it here to see the login request.</p>"
+        + _address()
+        + f'<form method="post" action="{APPROVE_PATH}">'
+        + _hidden("action", "lookup")
+        + _hidden("csrf_token", csrf)
+        + '<label for="user_code">Code from your terminal</label>'
+        '<input type="text" id="user_code" name="user_code" value="" autocomplete="off" '
+        'autocapitalize="characters" spellcheck="false" maxlength="64" required autofocus>'
+        '<div class="actions"><button class="button" type="submit">Continue</button></div>'
+        "</form>"
+        '<p class="muted">See or revoke your keys on the '
+        f'<a href="{MANAGE_PATH}">keys page</a>.</p>'
+    )
+    return _page(status, "Approve a command-line login", body)
+
+
+def _details(found: service.PendingLogin, csrf: str, email: str) -> Response:
+    now = datetime.now(UTC)
+    asks_write = "write" in found.requested_scopes
+    if asks_write:
+        scope_choice = (
+            '<p class="check"><input type="checkbox" id="write" name="write" value="1">'
+            '<label for="write">Also let this key change your data (write). '
+            "Leave this box empty to let it only read.</label></p>"
+        )
+    else:
+        scope_choice = "<p>The key can only read your data.</p>"
+    body = (
+        '<p class="warning"><strong>Approve only if you started this login in your own '
+        "terminal in the last few minutes and the code matches.</strong> "
+        "If somebody sent you a link or a code, choose Deny.</p>"
+        + _address()
+        + "<dl>"
+        f"<dt>Code</dt><dd><code>{_e(found.user_code)}</code></dd>"
+        f"<dt>Asks to</dt><dd>{_e(_scope_text(found.requested_scopes))}</dd>"
+        f"<dt>Acts as</dt><dd>you ({_e(email)})</dd>"
+        "</dl>"
+        f"<p>Requested {_ago((now - found.created_at).total_seconds())}. "
+        f"The request ends in {_minutes_left((found.expires_at - now).total_seconds())}.</p>"
+        '<section class="device"><h2>Reported by the device, not verified</h2>'
+        "<p>The terminal sent these names. Any terminal can send any name.</p><dl>"
+        f"<dt>Key name</dt><dd>{_e(found.key_name or '(not given)')}</dd>"
+        f"<dt>Device name</dt><dd>{_e(found.client_name or '(not given)')}</dd>"
+        "</dl></section>"
+        f'<form method="post" action="{APPROVE_PATH}">'
+        + _hidden("user_code", found.user_code)
+        + _hidden("csrf_token", csrf)
+        + scope_choice
+        + '<div class="actions">'
+        '<button class="button" name="action" value="approve" type="submit">Approve</button>'
+        '<button class="button" name="action" value="deny" type="submit">Deny</button>'
+        "</div></form>"
+    )
+    return _page(200, "Approve a command-line login", body)
+
+
+def _manage_page(keys: list[dict], csrf: str, *, status: int = 200,
+                 notice: str = "") -> Response:
+    body = ""
+    if notice:
+        body += f'<p class="notice" role="status">{notice}</p>'
+    body += (
+        "<p>These keys let the command-line tool and agents act as you. Revoke a key that "
+        "you do not use or do not recognize, for example after you lose a laptop. "
+        "A revoked key stops working at once.</p>"
+        '<p class="muted">Key names and device names come from the device that asked for '
+        "the key. They are not verified.</p>"
+    )
+    if not keys:
+        body += "<p>You have no keys.</p>"
+    for key in keys:
+        body += (
+            f'<section class="key"><h2>{_e(key["name"])}</h2><dl>'
+            f'<dt>Key ID</dt><dd><code>{_e(key["key_id"])}</code></dd>'
+            f'<dt>Device name</dt><dd>{_e(key["client_name"] or "(not given)")}</dd>'
+            f'<dt>Can</dt><dd>{_e(_scope_text(key["scopes"]))}</dd>'
+            f'<dt>Created</dt><dd>{_e(key["created_at"] or "(not recorded)")}</dd>'
+            f'<dt>Last used</dt><dd>{_e(key["last_used_at"] or "Never")}</dd>'
+            f'<dt>Expires</dt><dd>{_e(key["expires_at"] or "Does not expire")}</dd>'
+            "</dl>"
+        )
+        if key["created_via"] == "env":
+            body += (
+                "<p>The app operator set this key in <code>AGENT_CREDENTIALS</code>. "
+                "Only the operator can remove it.</p>"
+            )
+        else:
+            body += (
+                f'<form method="post" action="{REVOKE_PATH}">'
+                + _hidden("csrf_token", csrf)
+                + _hidden("key_id", key["key_id"])
+                + '<div class="actions">'
+                '<button class="button" type="submit">Revoke</button></div></form>'
+            )
+        body += "</section>"
+    body += f'<p><a href="{APPROVE_PATH}">Approve a new login</a></p>'
+    return _page(status, "Your command-line keys", body)
+
+
+# ---------------------------------------------------------------------------
+# Request checks
+# ---------------------------------------------------------------------------
+
+
+SIGN_IN_MESSAGES = {
+    "not_authenticated": ("Sign in first", "You are not signed in."),
+    "session_expired": ("Sign in again", "Your session ended. Sign in again, then start "
+                        "over on this page."),
+    "not_allowed": ("Account not allowed", "This Google account is not allowed to use this "
+                    "app. Sign in with an allowed account, or ask the app owner to add yours."),
+}
+
+
+def _person(request: Request, path: str) -> dict | Response:
+    """The signed-in person's claims, or the page to send instead.
+
+    A GET without a session goes to sign-in and comes back here. A POST, an
+    expired session, or a removed email gets a page with a sign-in link.
+    """
+    try:
+        auth.require_configured()
+    except HTTPException:
+        return _message(503, "Sign-in is not set up",
+                        "The app owner has not finished setting up Google sign-in.")
+    if request.headers.get("authorization") is not None:
+        return _message(400, "Open this page in a browser",
+                        "This page is for people who sign in with Google. Agents use the "
+                        "JSON API with their key.")
+    try:
+        return auth.session_claims(request, check_csrf=False)
+    except HTTPException as exc:
+        if exc.detail == "not_authenticated" and request.method == "GET":
+            return _sign_in_redirect(path)
+        title, text = SIGN_IN_MESSAGES.get(exc.detail, SIGN_IN_MESSAGES["not_authenticated"])
+        return _message(exc.status_code, title, text, sign_in_path=path)
+
+
+async def _read_form(request: Request) -> dict[str, str] | None:
+    """The URL-encoded form fields (first value of each), or None if unreadable."""
+    body = b""
+    async for chunk in request.stream():
+        body += chunk
+        if len(body) > MAX_FORM_BYTES:
+            return None
+    try:
+        fields = parse_qs(body.decode("utf-8"), keep_blank_values=True,
+                          max_num_fields=MAX_FORM_FIELDS)
+    except (UnicodeDecodeError, ValueError):
+        return None
+    return {name: values[0] for name, values in fields.items()}
+
+
+async def _checked_form(request: Request, claims: dict, path: str) -> dict[str, str] | Response:
+    form = await _read_form(request)
+    if form is None:
+        return _message(400, "Form not readable", "Go back and try again.")
+    try:
+        auth.check_form_csrf(request, form.get("csrf_token"), sub=claims["sub"])
+    except HTTPException:
+        return _message(403, "Form refused",
+                        "This form did not come from this page, or it is out of date. "
+                        "Open the page again and try again.", sign_in_path=path)
+    return form
+
+
+def _csrf(request: Request) -> str:
+    return request.session[auth.SESSION_CSRF]
+
+
+# ---------------------------------------------------------------------------
+# Routes
+# ---------------------------------------------------------------------------
+
+
+@router.get("/approve")
+async def approve_page(request: Request):
+    """The code entry form. A `user_code` in the URL is ignored on purpose."""
+    claims = _person(request, APPROVE_PATH)
+    if isinstance(claims, Response):
+        return claims
+    return _code_form(_csrf(request))
+
+
+@router.post("/approve")
+async def approve_action(request: Request, db: AsyncSession = Depends(get_db)):
+    """Look up, approve, or deny a login by the code that the person typed."""
+    claims = _person(request, APPROVE_PATH)
+    if isinstance(claims, Response):
+        return claims
+    form = await _checked_form(request, claims, APPROVE_PATH)
+    if isinstance(form, Response):
+        return form
+    person = claims["sub"]
+    csrf = _csrf(request)
+    # Take one wrong-code attempt before the first lookup awaits, so requests
+    # sent at the same time cannot all pass the check. Every answer except
+    # "unknown code" gives the attempt back.
+    reservation = service.wrong_code_limiter.reserve(person)
+    if reservation is None:
+        auth.log_decision(auth_method="session", sub=person, decision="429:too_many_wrong_codes")
+        return _message(429, "Too many wrong codes",
+                        "Wait 10 minutes, then try again with the code from your terminal.")
+
+    action = form.get("action", "")
+    typed = form.get("user_code", "")
+    answer: Response | None = None
+    if action == "lookup":
+        found = await service.find_pending(db, typed)
+        if found is not None:
+            answer = _details(found, csrf, claims["email"])
+    elif action == "approve":
+        if await service.approve(db, typed, approver_sub=person, approver_email=claims["email"],
+                                 grant_write=form.get("write") == "1"):
+            answer = _page(200, "Approved",
+                           "<p>Go back to your terminal. It gets its key in a few seconds and "
+                           "finishes the login.</p>"
+                           f'<p>You can revoke the key at any time on the '
+                           f'<a href="{MANAGE_PATH}">keys page</a>.</p>')
+    elif action == "deny":
+        if await service.deny(db, typed, approver_sub=person):
+            answer = _page(200, "Denied",
+                           "<p>No key was made. You can close this page.</p>"
+                           "<p>If you did not start this login, somebody else did. "
+                           "Do not type codes that other people send you.</p>")
+    else:
+        answer = _message(400, "Unknown action", "Go back and try again.")
+    if answer is None and await service.is_known_code(db, typed):
+        auth.log_decision(auth_method="session", sub=person, decision="409:cli_code_not_pending")
+        answer = _message(409, "Login already decided",
+                          "That code was already approved or denied, or its 10 minutes ran "
+                          "out. Nothing changed. Go back to your terminal. If the login did "
+                          "not finish there, start it again to get a new code.")
+    if answer is not None:
+        service.wrong_code_limiter.release(person, reservation)
+        return answer
+
+    auth.log_decision(auth_method="session", sub=person, decision="404:cli_code_not_found")
+    return _code_form(
+        csrf, status=404,
+        error="No login is waiting for that code. Check the code in your terminal and type "
+              "it again. A code works once, for 10 minutes.",
+    )
+
+
+@router.get("/keys/manage")
+async def manage_page(request: Request, db: AsyncSession = Depends(get_db)):
+    """The signed-in person's keys, each with a Revoke button."""
+    claims = _person(request, MANAGE_PATH)
+    if isinstance(claims, Response):
+        return claims
+    return _manage_page(await service.list_keys(db, claims["sub"]), _csrf(request))
+
+
+@router.post("/keys/manage/revoke")
+async def manage_revoke(request: Request, db: AsyncSession = Depends(get_db)):
+    """Revoke one of the signed-in person's keys, then show the list again."""
+    claims = _person(request, MANAGE_PATH)
+    if isinstance(claims, Response):
+        return claims
+    form = await _checked_form(request, claims, MANAGE_PATH)
+    if isinstance(form, Response):
+        return form
+    key_id = form.get("key_id", "")
+    result = await service.revoke_key(db, claims["sub"], key_id)
+    if result == "revoked":
+        status = 200
+        notice = f"Revoked key <code>{_e(key_id)}</code>. It stops working at once."
+    elif result == "key_managed_by_env":
+        status = 409
+        notice = ("The app operator set that key in <code>AGENT_CREDENTIALS</code>. "
+                  "Only the operator can remove it.")
+    else:
+        status = 404
+        notice = "None of your keys has that ID."
+    keys = await service.list_keys(db, claims["sub"])
+    return _manage_page(keys, _csrf(request), status=status, notice=notice)

@@ -136,7 +136,24 @@ Restart the backend after you change `.env`.
 
 1. Open the app at the exact `APP_BASE_URL` address. On Render, open the service URL.
 2. Click **Sign in with Google**. Select an account in `AUTH_ALLOWED_EMAILS`.
-3. Open `/auth/session`, for example `https://my-app.onrender.com/auth/session`. It shows your `user_id`, for example `google:1234567890`. You need this value to make an [agent key](google-auth-setup-guide.md#machine-access-agent-keys).
+3. Open `/auth/session`, for example `https://my-app.onrender.com/auth/session`. It shows your `user_id`, for example `google:1234567890`.
+
+## Step 8: Connect the CLI and the MCP server
+
+The app's CLI and MCP server use an [agent key](google-auth-setup-guide.md#machine-access-agent-keys), not your Google sign-in. Get one with `login`. Run it in the app folder, on the computer where you use the CLI:
+
+```bash
+my-app login --api-url https://my-app.onrender.com    # add --write to ask for write access
+```
+
+1. The CLI shows a code and opens the approval page in the browser. Use `--no-browser` on a computer with no browser, and open the page yourself.
+2. Type the code from your terminal on the page. Never type a code that somebody else sent you.
+3. Check the request and click **Approve**. Tick the write box only if you want the key to change data.
+4. The terminal prints your user ID and the key scopes. The CLI and the MCP server now work with no env vars. Restart a running MCP server.
+
+No Render edit is necessary. To see or revoke your keys, run `my-app keys list`, or open `/auth/cli/keys/manage` in the browser. `my-app logout` revokes the key of this computer.
+
+If `login` cannot work, the operator can make an env key instead. This is the break-glass path, a manual path for an emergency. See "Env keys" in the [Google auth design guide](google-auth-setup-guide.md#env-keys-the-break-glass-path).
 
 ## When sign-in fails
 
@@ -163,9 +180,10 @@ The generated app's `README.md` has the full table of failure responses, includi
 - [ ] `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, and `AUTH_ALLOWED_EMAILS` set on Render.
 - [ ] The same settings, plus `SESSION_SECRET` and `APP_BASE_URL`, set in the local `.env`.
 - [ ] Sign-in works, and `/auth/session` shows your `user_id`.
+- [ ] `my-app login` works, and `my-app items list` runs with no env vars.
 
 ## Keep it safe
 
 - Use one Google client for each app. A shared client lets one app's ID tokens pass another app's audience check.
 - To rotate the secret: add a new secret in the Google client, set it on Render, then disable the old secret.
-- To remove a person: remove the email from `AUTH_ALLOWED_EMAILS`, and remove every `AGENT_CREDENTIALS` entry for that person. The allowlist does not apply to agent keys.
+- To remove a person: remove the email from `AUTH_ALLOWED_EMAILS`. This also stops the person's login keys. Then remove every `AGENT_CREDENTIALS` entry for that person. The allowlist does not apply to env keys.
