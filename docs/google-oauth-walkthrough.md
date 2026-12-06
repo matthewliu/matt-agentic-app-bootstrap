@@ -11,7 +11,7 @@ You register your app with Google. Google gives you two values:
 - The **client ID**. It names your app at Google. It is not secret.
 - The **client secret**. Only your app's backend knows it. Never put it in Git, in the frontend, or in a chat.
 
-You also tell Google one or more **redirect URIs**. A redirect URI is the address of your app that Google sends the browser back to after sign-in. For every app from `agentic-core` it ends in `/auth/callback`.
+You also tell Google one or more **redirect URIs**. A redirect URI is the address of your app that Google sends the browser back to after sign-in. For every app from `agentic-app-bootstrap` it ends in `/auth/callback`.
 
 ![How Google sign-in works: the browser asks the app backend to sign in, the backend sends the browser to Google, Google sends it back with a code, the backend trades the code for an ID token, checks the token and the email allowlist, and sets a session cookie.](diagrams/google-sign-in-sequence.svg)
 
@@ -28,13 +28,26 @@ Google needs the exact address of your app. Render gives the address only after 
 3. Do the Google steps below with that URL.
 4. Put the values into Render.
 
-For work on your computer only, skip steps 1 and 2. Use `http://localhost:8000` as the address.
+For local development, skip steps 1 and 2. Use `http://localhost:5173` with the Vite frontend or `http://localhost:8000` with the backend alone.
 
 ## Before you start
 
 - A Google account. A personal Gmail account works.
 - The app's address, for example `https://my-app.onrender.com`, or `http://localhost:8000` on your computer.
 - The list of email addresses that may sign in.
+
+## Use a browser agent
+
+Give the agent the app name, service URL, support email, and intended audience. Use a browser signed in to the correct Google Cloud account. The agent can open the project and help you set up Branding and Audience. It can also fill in the Web application client form.
+
+1. Check the selected Google Cloud project and the redirect URI.
+2. Take over browser control before you click **Create**.
+3. Copy the client ID.
+4. Copy the secret or download the client JSON while Google shows it. Keep the file outside the project folder. See [Google's web server OAuth guide](https://developers.google.com/identity/protocols/oauth2/web-server).
+5. Enter the secret yourself in the [app's runtime settings](#step-6-put-the-values-in-the-app).
+6. Close any tabs that show the secret before you return browser control. The agent can then help check the service and sign-in flow.
+
+For a backend you run from Herdr, use the app's gitignored `.env` with the development client. The production backend reads its secret from the Render service's **Environment** page. Keep both secrets out of agent chat and terminal transcripts.
 
 ## Step 1: Create a Google Cloud project
 
@@ -44,7 +57,7 @@ For work on your computer only, skip steps 1 and 2. Use `http://localhost:8000` 
 4. Type a project name, for example `my-app`. Click **Create**.
 5. Make sure that the project picker shows the new project.
 
-Use one project for each app. Then the clients, secrets, and settings of two apps never mix.
+Use a separate project for each app. For a public release, use separate projects for testing and production.
 
 ## Step 2: Set the branding
 
@@ -52,20 +65,19 @@ Use one project for each app. Then the clients, secrets, and settings of two app
 2. Type the **App name**. People see this name on the Google sign-in page.
 3. Select the **User support email**.
 4. Type your email under **Developer contact information**.
-5. Do not upload a logo. A logo can make Google ask for a brand verification review before the app can go live.
+5. Set the brand details you want people to see. Google verifies public branding before it shows the app name or logo.
 6. Click **Save** (or **Create**).
 
 ## Step 3: Choose the audience
 
 1. Open **Google Auth Platform** > **Audience**.
-2. Set **User type** to **External**. Select **Internal** only if every user is in your own Google Workspace organization.
-3. Choose the publishing status:
-   - **In production**: click **Publish app**. Any Google account can reach the sign-in page. Your app still lets in only the emails in `AUTH_ALLOWED_EMAILS`. The app asks only for `openid` and `email`, so Google does not require verification.
-   - **Testing**: keep this status and add each person under **Test users**. Google blocks every other account with an "access blocked" page.
+2. Choose **Internal** if every user is in your Google Workspace or Cloud Identity organization. The Google Cloud project must belong to that organization. Use this setting for internal apps and for early testing with your team.
+3. Choose **External** when someone outside the organization needs to sign in. Keep the test project in **Testing** while you validate the flow. If Google requires a test-user list for your scopes, add your testers under **Test users**.
+4. For a public release, configure the production project as **External**. Click **Publish app** when it is ready for public sign-in.
 
-In both cases, `AUTH_ALLOWED_EMAILS` decides who gets in. **Testing** adds a second list at Google, which you must keep the same as `AUTH_ALLOWED_EMAILS`.
+In every mode, the generated app permits only the email addresses in `AUTH_ALLOWED_EMAILS`. Keep this list limited to your testers during testing.
 
-You do not need to add scopes on the **Data access** page. The app asks for `openid email` when it starts sign-in.
+The starter asks for `openid email`. These basic sign-in scopes do not require sensitive-scope verification. For a public app, allow time for Google to verify the consent screen brand. If you add sensitive or restricted Google API permissions, submit them in **Verification Center** and wait for Google approval before using them in production. See [Google's OAuth verification rules](https://developers.google.com/identity/protocols/oauth2/production-readiness/overview).
 
 ## Step 4: Create the OAuth client
 
@@ -162,7 +174,7 @@ If `login` cannot work, the operator can make an env key instead. This is the br
 | "Sign-in is not configured" or 503 `auth_not_configured` | A required setting is missing or invalid. | Set `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, `AUTH_ALLOWED_EMAILS`, and `SESSION_SECRET` (32+ characters). On your computer, also set `APP_BASE_URL`. |
 | Google error `redirect_uri_mismatch` | The redirect URI at Google is not exactly `<APP_BASE_URL>/auth/callback`. | Fix the URI in the Google client. Check `http`/`https`, the port, and the end of the path. |
 | Google error `invalid_client` | The client ID or secret is wrong, or the secret is disabled. | Copy both values again from the same client. |
-| Google page "access blocked" or "has not completed the Google verification process" | The audience is **Testing** and this account is not a test user. | Add the test user, or publish the app. |
+| Google page "access blocked" or "has not completed the Google verification process" | The account is outside an Internal audience, or Google limits the requested scopes in Testing. | Check **Audience** and the scope requirements. Add the test account if Google requires it. |
 | Login page: "not on the list" | The email is not in `AUTH_ALLOWED_EMAILS`. | Add the email, then restart the service. |
 | Login page: email not verified | Google has not verified the account's email. | Verify the email in the Google account. |
 | Login page: "Sign-in did not finish" | The sign-in started on one address and ended on another, or a check failed. | Open the app at the exact `APP_BASE_URL` address, for example `localhost`, not `127.0.0.1`. Try again. |
@@ -174,7 +186,7 @@ The generated app's `README.md` has the full table of failure responses, includi
 
 - [ ] One Google Cloud project for this app.
 - [ ] Branding: app name and support email. No logo.
-- [ ] Audience: External. Published, or each person is a test user.
+- [ ] Audience: Internal for the organization, or External for outside accounts. For a public release, publish the production app and complete any required Google verification.
 - [ ] A **Web application** client for production, with `<service URL>/auth/callback`.
 - [ ] A second client for your computer, with `http://localhost:8000/auth/callback` or `http://localhost:5173/auth/callback`.
 - [ ] `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, and `AUTH_ALLOWED_EMAILS` set on Render.

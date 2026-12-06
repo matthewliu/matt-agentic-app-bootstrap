@@ -5,12 +5,10 @@ generated Google app's own test suite.
 """
 
 import json
-import subprocess
 
 import pytest
 import yaml
 
-from tests.conftest import COPIER_BIN, TEMPLATE_DIR
 
 GOOGLE_ONLY = [
     "app/auth/agent_keys.py",
@@ -46,7 +44,6 @@ def google_app(copier_copy):
     return copier_copy(
         app_name="gapp",
         include_frontend=True,
-        include_mobile=False,
         auth_provider="google",
         deploy_target="render",
     )
@@ -124,30 +121,12 @@ class TestLogtoStaysLegacy:
         assert "class AgentKey" not in models and "class CliLoginRequest" not in models
         pkg = json.loads((logto_app / "frontend/package.json").read_text())
         assert "@logto/react" in pkg["dependencies"]
-        assert (logto_app / "mobile").is_dir()
+        assert not (logto_app / "mobile").exists()
 
     def test_logto_render_app_keeps_the_503_lockout(self, copier_copy):
         app = copier_copy(app_name="lrender", deploy_target="render")
         assert (app / "tests/integration/test_auth_not_configured.py").is_file()
         assert "GOOGLE_CLIENT_ID" not in (app / "render.yaml").read_text()
-
-
-def test_google_rejects_a_mobile_app(tmp_path):
-    result = subprocess.run(
-        [
-            COPIER_BIN, "copy", str(TEMPLATE_DIR), str(tmp_path / "out"),
-            "--trust", "--skip-tasks", "--defaults",
-            "--data", "app_name=gmobile",
-            "--data", "auth_provider=google",
-            "--data", "include_frontend=true",
-            "--data", "include_mobile=true",
-        ],
-        capture_output=True,
-        text=True,
-        timeout=120,
-    )
-    assert result.returncode != 0
-    assert "not supported with Google sign-in" in result.stdout + result.stderr
 
 
 def test_google_default_has_no_mobile(copier_copy):
@@ -196,4 +175,4 @@ def test_logto_config_keeps_its_spacing(logto_app):
     """Pin the Logto blank lines. The shared-env comment left on purpose (PR a)."""
     config = (logto_app / "app" / "config.py").read_text()
     assert ':5432/lapp"\n\n    # Logto auth\n' in config
-    assert '    logto_native_app_id: str = ""\n\n    # CORS\n' in config
+    assert '    logto_m2m_agent_app_secret: str = ""\n\n    # CORS\n' in config

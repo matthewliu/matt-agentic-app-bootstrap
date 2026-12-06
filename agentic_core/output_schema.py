@@ -1,4 +1,4 @@
-"""Pydantic v2 models for the ``agentic-core create-app`` JSON contract.
+"""Pydantic v2 models for the ``agentic-app-bootstrap create-app`` JSON contract.
 
 Spec §R12 formalizes the create-app JSON envelopes as Pydantic models so
 that:
@@ -30,7 +30,7 @@ Schema versioning (R12):
     exists.
   - The CLI takes ``--api-version N`` (default 1). When N != 1, the CLI
     rejects with a clear error pointing at the changelog — bumping the
-    version requires agentic-core and its agent callers to
+    version requires agentic-app-bootstrap and its agent callers to
     coordinate. There is no "emit both shapes" mode (structurally
     impossible for a single JSON object).
 """
@@ -139,7 +139,7 @@ class FailureEnvelope(BaseModel):
 
 
 class ListAppsEntry(BaseModel):
-    """One sibling app's registry entry as emitted by ``agentic-core list-apps``.
+    """One sibling app's registry entry as emitted by ``agentic-app-bootstrap list-apps``.
 
     Built purely from the on-disk ``.bootstrap-state.json`` file — §R18
     forbids live status checks (no HTTP, no shelling out to ``gh`` / ``railway``).
@@ -164,10 +164,10 @@ class ListAppsEntry(BaseModel):
 
 
 class ListAppsEnvelope(BaseModel):
-    """§R18 registry-lister envelope for ``agentic-core list-apps``.
+    """§R18 registry-lister envelope for ``agentic-app-bootstrap list-apps``.
 
     Pure registry view — derived entirely from sibling-directory state files
-    next to the agentic-core repo. No live status calls. Empty ``apps`` list
+    next to the agentic-app-bootstrap repo. No live status calls. Empty ``apps`` list
     is a valid response (no siblings yet, or scan target missing).
     """
 

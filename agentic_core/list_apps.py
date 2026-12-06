@@ -1,7 +1,7 @@
-"""Registry lister for ``agentic-core list-apps`` (spec §R18).
+"""Registry lister for ``agentic-app-bootstrap list-apps`` (spec §R18).
 
 Pure read-only scan of sibling app directories: walks the parent dir of the
-agentic-core checkout, finds each subdirectory containing a
+agentic-app-bootstrap checkout, finds each subdirectory containing a
 ``.bootstrap-state.json`` file, parses it, and emits a structured registry.
 
 §R18 — NO live status checks
@@ -15,7 +15,7 @@ keeping ``list-apps`` offline-safe means:
   - There is exactly one truth (the on-disk state) — no "we said X but the
     API says Y" reconciliation problem.
 
-Operators (or a future ``agentic-core verify`` command) own live verification.
+Operators (or a future ``agentic-app-bootstrap verify`` command) own live verification.
 
 Robustness
 ----------
@@ -36,12 +36,12 @@ from agentic_core.bootstrap import state as state_mod
 from agentic_core.output_schema import ListAppsEntry, ListAppsEnvelope
 
 
-# Repo-relative resolver: agentic-core/ lives as a sibling alongside the apps,
+# Repo-relative resolver: agentic-app-bootstrap/ lives as a sibling alongside the apps,
 # so the parent of our package directory is the directory to scan. Wrapped in
 # a function so tests can monkeypatch a tmp_path target without touching the
 # real filesystem.
 def _resolve_sibling_root(override: Path | None = None) -> Path:
-    """Default scan root: the parent of the agentic-core checkout.
+    """Default scan root: the parent of the agentic-app-bootstrap checkout.
 
     ``override`` (typically from ``--root-dir``) wins when supplied. Otherwise
     we walk up two levels from this file: ``agentic_core/list_apps.py`` →

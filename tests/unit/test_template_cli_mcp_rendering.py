@@ -27,7 +27,6 @@ def render(tmp_path: Path, variant: str = "full", **extra) -> Path:
         "app_name": APP,
         "app_description": "CLI and MCP rendering test",
         "include_frontend": False,
-        "include_mobile": False,
         "github_user": "testuser",
         "logto_endpoint": "https://logto.example.com",
         "deploy_target": "render",

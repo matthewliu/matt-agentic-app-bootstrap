@@ -1,4 +1,5 @@
-import { Navigate, useSearchParams } from "react-router-dom";
+{% if include_backend %}import { usePageView } from "../analytics";
+{% endif %}import { Navigate, useSearchParams } from "react-router-dom";
 import { startSignIn, useAuth } from "../auth";
 import ThemeToggle from "../components/ThemeToggle";
 
@@ -15,7 +16,8 @@ export const SIGN_IN_ERRORS: Record<string, string> = {
 };
 
 export default function LoginPage() {
-  const { status, error } = useAuth();
+{% if include_backend %}  usePageView("/login");
+{% endif %}  const { status, error } = useAuth();
   const [params] = useSearchParams();
 
   if (status === "signed_in") {

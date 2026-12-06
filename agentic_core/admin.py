@@ -1,9 +1,9 @@
-"""``agentic-core admin`` subcommand group.
+"""``agentic-app-bootstrap admin`` subcommand group.
 
 One-time admin operations for operators. Today this hosts a single
 subcommand:
 
-  - ``agentic-core admin init-keystore`` — write the encrypted
+  - ``agentic-app-bootstrap admin init-keystore`` — write the encrypted
     ``agentic-core-admin`` keystore from a pasted M2M id + secret, then
     verify the round-trip by minting a Logto management token with the
     decrypted credential.

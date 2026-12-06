@@ -1,4 +1,4 @@
-"""Top-level Typer app for the ``agentic-core`` bootstrap CLI.
+"""Top-level Typer app for the ``agentic-app-bootstrap`` bootstrap CLI.
 
 Mirrors the per-app template pattern
 (``templates/mini-app/template/{{ app_name }}/app/cli/main.py.jinja``):
@@ -7,16 +7,16 @@ and subcommands registered directly on the root.
 
 Subcommands today:
 
-  - ``agentic-core --version`` — print the version, exit.
-  - ``agentic-core agent-context`` — emit the agent-context v1 envelope (stub today;
+  - ``agentic-app-bootstrap --version`` — print the version, exit.
+  - ``agentic-app-bootstrap agent-context`` — emit the agent-context v1 envelope (stub today;
     task #10 populates real Typer introspection).
-  - ``agentic-core create-app SLUG ...`` — scaffold + provision + deploy a
+  - ``agentic-app-bootstrap create-app SLUG ...`` — scaffold + provision + deploy a
     new mini-app (task #9). Wraps :func:`agentic_core.bootstrap.orchestrator.
     orchestrate_create_app` with R11 canonical flags, R12 schema versioning,
     R4 exit-code translation, and R2 stdout discipline.
-  - ``agentic-core admin init-keystore`` — write the encrypted Logto admin
+  - ``agentic-app-bootstrap admin init-keystore`` — write the encrypted Logto admin
     keystore (task #7).
-  - ``agentic-core list-apps`` — registry lister (task #10).
+  - ``agentic-app-bootstrap list-apps`` — registry lister (task #10).
 
 Stdout discipline (R2): the root callback stashes the ``--json`` boolean on
 ``ctx.obj``. Subcommands check it and route ALL human output via
@@ -75,7 +75,7 @@ def _from_command_line(ctx: typer.Context, name: str) -> bool:
 
 
 app = typer.Typer(
-    name="agentic-core",
+    name="agentic-app-bootstrap",
     help=(
         "Scaffold new apps with Google sign-in and Render by default. "
         "Use --json for machine-readable output."
@@ -90,7 +90,7 @@ app.add_typer(admin_app, name="admin")
 
 
 def _load_env_files() -> None:
-    """Load ``./.env`` so ``agentic-core`` works without the caller first
+    """Load ``./.env`` so ``agentic-app-bootstrap`` works without the caller first
     running ``set -a; source .env``.
 
     This function loads ``./.env`` only. Already-exported shell vars win:
@@ -107,7 +107,7 @@ def _load_env_files() -> None:
 def _version_callback(value: bool) -> None:
     if value:
         # Plain stdout for `--version`: matches the de-facto convention for
-        # tools used in shell pipelines (`agentic-core --version | awk ...`).
+        # tools used in shell pipelines (`agentic-app-bootstrap --version | awk ...`).
         # This is a special case — NOT JSON mode — so writing to stdout is
         # correct and expected.
         typer.echo(__version__)
@@ -135,10 +135,10 @@ def main(
         "--version",
         callback=_version_callback,
         is_eager=True,
-        help="Print the agentic-core version and exit.",
+        help="Print the agentic-app-bootstrap version and exit.",
     ),
 ) -> None:
-    """agentic-core — global flags.
+    """agentic-app-bootstrap — global flags.
 
     Subcommands (create-app, list-apps, admin ...) are mounted in later tasks.
     """
@@ -171,7 +171,7 @@ def agent_context_cmd(
     shape is stable so downstream parsers won't break when commands populate.
 
     Always JSON (machine-only). The ``--json`` flag is accepted both here and
-    on the root callback (``agentic-core --json agent-context``) for
+    on the root callback (``agentic-app-bootstrap --json agent-context``) for
     consistency with sibling subcommands; today both routes emit the same
     single JSON line on stdout.
     """
@@ -285,7 +285,7 @@ def create_app_cmd(  # noqa: PLR0913 — Typer params, not internal kwargs
         "--output-dir",
         help=(
             "Parent directory for the generated app (the app goes in "
-            "<output-dir>/<slug>). Default: the folder that holds the agentic-core checkout."
+            "<output-dir>/<slug>). Default: the folder that holds the bootstrap checkout."
         ),
     ),
     railway_workspace: str | None = typer.Option(
@@ -336,13 +336,10 @@ def create_app_cmd(  # noqa: PLR0913 — Typer params, not internal kwargs
     no_frontend: bool = typer.Option(
         False,
         "--no-frontend",
-        help="Skip React/RN frontend scaffold (`full` variant only) (R11).",
+        help="Skip React frontend scaffold (`full` variant only) (R11).",
     ),
-    no_mobile: bool = typer.Option(
-        False,
-        "--no-mobile",
-        help="Skip Expo mobile scaffold (`full` variant only) (R11).",
-    ),
+    # Older scripts can still pass this flag. No template generates mobile.
+    _no_mobile: bool = typer.Option(False, "--no-mobile", hidden=True),
     no_railway: bool = typer.Option(
         False, "--no-railway", help="Skip Railway provisioning (local dev) (R11)."
     ),
@@ -423,7 +420,7 @@ def create_app_cmd(  # noqa: PLR0913 — Typer params, not internal kwargs
             error_code="DEPRECATED_FLAG",
             error_message=(
                 "--no-logto has been removed. Use --no-auth instead. "
-                "See docs/SECURITY.md or run `agentic-core create-app --help` "
+                "See docs/SECURITY.md or run `agentic-app-bootstrap create-app --help` "
                 "for the current flag names."
             ),
             retryable=False,
@@ -461,7 +458,7 @@ def create_app_cmd(  # noqa: PLR0913 — Typer params, not internal kwargs
         raise typer.Exit(code=1)
 
     if api_version != CURRENT_SCHEMA_VERSION:
-        # R12: bumping requires agentic-core and its agent callers to
+        # R12: bumping requires agentic-app-bootstrap and its agent callers to
         # coordinate; we don't emit multi-version shapes.
         _emit_failure(
             json_mode=json_mode,
@@ -577,7 +574,6 @@ def create_app_cmd(  # noqa: PLR0913 — Typer params, not internal kwargs
 
     resolved_with_db = (with_db or variant != "static-dashboard") and not no_db
     resolved_with_frontend = not no_frontend
-    resolved_with_mobile = not no_mobile
     # The Render target skips the keystore and Logto (KTD11).
     resolved_with_logto = resolved_with_auth and selected_auth == "logto" and not is_render
     resolved_with_railway = not no_railway and not no_deploy and not is_render
@@ -586,7 +582,7 @@ def create_app_cmd(  # noqa: PLR0913 — Typer params, not internal kwargs
 
     # Populate os.environ from ./.env before preflight,
     # which reads RAILWAY_API_TOKEN straight off the environment. Without this
-    # a bare `agentic-core create-app` fails PREFLIGHT_ENV_MISSING even though
+    # a bare `agentic-app-bootstrap create-app` fails PREFLIGHT_ENV_MISSING even though
     # the token is sitting in .env. Exported shell vars still win.
     _load_env_files()
 
@@ -648,7 +644,6 @@ def create_app_cmd(  # noqa: PLR0913 — Typer params, not internal kwargs
             with_auth=resolved_with_auth,
             with_db=resolved_with_db,
             with_frontend=resolved_with_frontend,
-            with_mobile=resolved_with_mobile,
             with_railway=resolved_with_railway,
             with_logto=resolved_with_logto,
             with_github=resolved_with_github,
@@ -730,7 +725,7 @@ def create_app_cmd(  # noqa: PLR0913 — Typer params, not internal kwargs
         output.render_json(envelope_model.model_dump(mode="json"))
     else:
         # Pretty mode: a short summary on stderr (R2 keeps stdout clean
-        # even in pretty mode so `agentic-core create-app foo | jq .` would
+        # even in pretty mode so `agentic-app-bootstrap create-app foo | jq .` would
         # work were one ever tempted to do it).
         output.console.print(
             f"[green]Scaffolded[/green] [bold]{envelope_model.app_slug}[/bold] "
@@ -769,7 +764,7 @@ def list_apps_cmd(
         "--root-dir",
         help=(
             "Override the directory scanned for sibling apps. Defaults to the "
-            "parent of the agentic-core checkout. Useful for tests and "
+            "parent of the agentic-app-bootstrap checkout. Useful for tests and "
             "agent-sandbox setups that keep apps in a non-standard location."
         ),
     ),
@@ -778,14 +773,14 @@ def list_apps_cmd(
 
     Pure registry view — does NOT call Logto, GitHub, or Railway to verify
     resources still exist. Agents use this for fast inventory without burning
-    API quota. Operators (or a future ``agentic-core verify``) own live checks.
+    API quota. Operators (or a future ``agentic-app-bootstrap verify``) own live checks.
 
     Always emits JSON on stdout (machine-only today). The root ``--json`` flag
     is accepted but redundant; there is no pretty mode for ``list-apps``.
     """
     # ``json_mode`` is unused — list-apps is JSON-only today. We still honor
     # ``--json`` on the root callback (it's a no-op) so the surface is uniform
-    # with sibling subcommands and so callers building ``agentic-core --json X``
+    # with sibling subcommands and so callers building ``agentic-app-bootstrap --json X``
     # wrappers don't have to special-case this command.
     del ctx
     override = Path(root_dir).expanduser() if root_dir else None
@@ -814,7 +809,7 @@ def teardown_cmd(
         help=(
             "Override the directory scanned for the app's "
             "``.bootstrap-state.json``. Defaults to the parent of the "
-            "agentic-core checkout."
+            "agentic-app-bootstrap checkout."
         ),
     ),
 ) -> None:

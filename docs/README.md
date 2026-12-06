@@ -16,7 +16,7 @@ Start with the [README](../README.md). Then read only the guides that match your
 | Guide | Read it when |
 | --- | --- |
 | [google-auth-setup-guide.md](google-auth-setup-guide.md) | You need the design of Google sign-in and agent keys. |
-| [agent-manual.md](agent-manual.md) | An agent runs `agentic-core` or calls an app's CLI or MCP server. |
+| [agent-manual.md](agent-manual.md) | An agent runs `agentic-app-bootstrap` or calls an app's CLI or MCP server. |
 | [bootstrap-process-flow.md](bootstrap-process-flow.md) | You need each step that `create-app` runs, and how to resume a failed run. |
 | [SECURITY.md](SECURITY.md) | You change auth, credentials, or the bootstrap pipeline. |
 | [agent-auth-contract.md](agent-auth-contract.md) | You change how the generated CLI or MCP server authenticates, including `<app> login`. |
@@ -32,7 +32,7 @@ Logto and Railway are supported options, not the defaults. Read [choosing-option
 | --- | --- |
 | [logto-setup-guide.md](logto-setup-guide.md) | How to run your own Logto and connect an app to it. |
 | [solutions/integration-issues/railway-deploy-prefix-not-found-link-app-dir.md](solutions/integration-issues/railway-deploy-prefix-not-found-link-app-dir.md) | A solved Railway deploy failure. |
-| [lessons-mobile-deployment.md](lessons-mobile-deployment.md) | Lessons from the Expo mobile app (March 2026, Logto only). |
+| [lessons-mobile-deployment.md](lessons-mobile-deployment.md) | Historical notes from the retired Expo template (March 2026). |
 
 ## History
 

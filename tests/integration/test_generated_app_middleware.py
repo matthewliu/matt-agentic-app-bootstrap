@@ -185,7 +185,6 @@ def rendered_middleware(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
             "app_name": APP_NAME,
             "app_description": "Integration middleware test app",
             "include_frontend": False,
-            "include_mobile": False,
             "github_user": "testuser",
             "logto_endpoint": LOGTO_ENDPOINT,
             "with_auth": True,

@@ -1507,24 +1507,6 @@ def test_default_description_matches_the_copier_default():
     assert config["app_description"]["default"] == orchestrator.DEFAULT_APP_DESCRIPTION
 
 
-def test_no_mobile_is_forwarded_to_template(monkeypatch, tmp_path):
-    mocks = _patch_all(monkeypatch, tmp_path)
-
-    orchestrator.orchestrate_create_app(
-        slug="foo",
-        variant="full",
-        with_mobile=False,
-        with_railway=False,
-        with_github=False,
-        keystore_path=tmp_path / "admin.keystore.json",
-        output_dir=tmp_path / "out",
-        scaffolded_by="manual",
-    )
-
-    copier_data = mocks["render_template"].call_args.kwargs["data"]
-    assert copier_data["include_mobile"] is False
-
-
 def test_progress_reports_completed_and_long_running_steps(monkeypatch, tmp_path):
     _patch_all(monkeypatch, tmp_path)
     messages: list[str] = []
@@ -3103,23 +3085,19 @@ def test_default_arguments_keep_railway_envelope(monkeypatch, tmp_path):
 # ---------------------------------------------------------------------------
 
 
-def test_render_target_renders_google_sign_in_without_mobile(monkeypatch, tmp_path):
-    """Render apps get Google sign-in. Google has no mobile client yet, so the
-    mobile app is dropped even when mobile was requested."""
+def test_render_target_renders_google_sign_in(monkeypatch, tmp_path):
     mocks = _patch_all(monkeypatch, tmp_path, preflight_result=_RENDER_PREFLIGHT_OK)
-    _render_run(tmp_path, variant="full", with_mobile=True)
+    _render_run(tmp_path, variant="full")
 
     copier_data = mocks["render_template"].call_args.kwargs["data"]
     assert copier_data["auth_provider"] == "google"
-    assert copier_data["include_mobile"] is False
 
 
-def test_legacy_python_railway_default_keeps_logto_and_mobile(monkeypatch, tmp_path):
+def test_legacy_python_railway_default_keeps_logto(monkeypatch, tmp_path):
     mocks = _patch_all(monkeypatch, tmp_path)
     orchestrator.orchestrate_create_app(
         slug="foo",
         variant="full",
-        with_mobile=True,
         with_railway=False,
         with_github=False,
         keystore_path=tmp_path / "admin.keystore.json",
@@ -3129,7 +3107,6 @@ def test_legacy_python_railway_default_keeps_logto_and_mobile(monkeypatch, tmp_p
 
     copier_data = mocks["render_template"].call_args.kwargs["data"]
     assert copier_data["auth_provider"] == "logto"
-    assert copier_data["include_mobile"] is True
 
 
 def test_render_auth_block_names_settings_and_limitations(monkeypatch, tmp_path):
@@ -3144,7 +3121,7 @@ def test_render_auth_block_names_settings_and_limitations(monkeypatch, tmp_path)
         "GOOGLE_CLIENT_SECRET",
         "AUTH_ALLOWED_EMAILS",
     ]
-    assert any("mobile" in line.lower() for line in auth["limitations"])
+    assert any("agent key" in line for line in auth["limitations"])
     assert "/auth/callback" in auth["next_step"]
     # Names only: the block never carries a value for any setting.
     assert "=" not in json.dumps(auth)
@@ -3183,7 +3160,6 @@ def test_render_logto_renders_without_provisioning_credentials(monkeypatch, tmp_
         mocks[name].assert_not_called()
     data = mocks["render_template"].call_args.kwargs["data"]
     assert data["auth_provider"] == "logto"
-    assert data["include_mobile"] is False
 
 
 def test_resume_refuses_to_switch_auth_provider_before_preflight(monkeypatch, tmp_path):

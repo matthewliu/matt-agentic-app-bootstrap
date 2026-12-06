@@ -2,7 +2,8 @@ import { LogtoProvider } from "@logto/react";
 import { useMemo } from "react";
 import { BrowserRouter, Route, Routes } from "react-router-dom";
 import { getLogtoConfig } from "./config";
-import ProtectedLayout from "./components/Layout";
+{% if include_backend %}import { usePageView } from "./analytics";
+{% endif %}import ProtectedLayout from "./components/Layout";
 import CallbackPage from "./pages/CallbackPage";
 import LoginPage from "./pages/LoginPage";
 
@@ -48,7 +49,8 @@ function AuthNotConfigured({ missing }: { missing: string[] }) {
 }
 
 function WelcomePage() {
-  return (
+{% if include_backend %}  usePageView("/");
+{% endif %}  return (
     <div className="text-center py-16">
       <h2 className="font-heading text-3xl font-bold text-text-primary mb-4">
         Welcome to {{ app_name }}

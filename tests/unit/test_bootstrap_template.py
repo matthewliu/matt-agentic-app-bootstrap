@@ -116,7 +116,7 @@ class TestVariantDispatch:
 
 
 class TestDataForwarding:
-    """Opt-out flags (with_auth, with_db, with_frontend, with_mobile) must
+    """Opt-out flags (with_auth, with_db, with_frontend) must
     flow through to Copier so the template can conditionally include
     sections.
     """
@@ -131,7 +131,6 @@ class TestDataForwarding:
                     "with_auth": False,
                     "with_db": True,
                     "with_frontend": False,
-                    "with_mobile": False,
                 },
                 variant="lightweight-api",
             )
@@ -140,7 +139,6 @@ class TestDataForwarding:
             assert data["with_auth"] is False
             assert data["with_db"] is True
             assert data["with_frontend"] is False
-            assert data["with_mobile"] is False
 
     def test_paths_passed_as_strings(self, tmp_path: Path):
         # copier.run_copy expects src as str; output dir accepts Path|str.
@@ -193,7 +191,6 @@ class TestEndToEndRender:
                 "app_name": "smoke-test-app",
                 "app_description": "smoke",
                 "include_frontend": False,
-                "include_mobile": False,
                 "github_user": "testuser",
                 "logto_endpoint": "https://logto.example.com",
             },

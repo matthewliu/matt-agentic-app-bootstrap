@@ -2,15 +2,15 @@
 
 Spec §A3 + R10 matrix for what each variant SHIPS:
 
-| variant                              | app/ (FastAPI) | frontend/ | mobile/ | app/cli/ |
-|--------------------------------------|----------------|-----------|---------|----------|
-| full                                 | yes            | yes       | yes     | yes      |
-| lightweight-api                      | yes            | NO        | NO      | yes      |
-| static-dashboard, with_auth=true     | NO             | yes       | NO      | yes (R10)|
-| static-dashboard, with_auth=false    | NO             | yes       | NO      | NO       |
+| variant                              | app/ (FastAPI) | frontend/ | app/cli/ |
+|--------------------------------------|----------------|-----------|----------|
+| full                                 | yes            | yes       | yes      |
+| lightweight-api                      | yes            | NO        | yes      |
+| static-dashboard, with_auth=true     | NO             | yes       | yes (R10)|
+| static-dashboard, with_auth=false    | NO             | yes       | NO       |
 
 The conditional gates live in copier.yml's computed variables (`include_backend`,
-`include_frontend`, `include_mobile`, `include_cli`) which the template uses in
+`include_frontend`, `include_cli`) which the template uses in
 directory-name Jinja (`{% if include_backend %}app{% endif %}/`) per the
 pattern established by Task #11 for `app/cli/`.
 
@@ -38,18 +38,15 @@ def _render(
     with_auth: bool = True,
     app_name: str = "demo-app",
     include_frontend: bool | None = None,
-    include_mobile: bool | None = None,
 ) -> Path:
     """Render the template and return the path to the rendered app dir.
 
-    ``include_frontend`` / ``include_mobile`` default to the orchestrator's
+    ``include_frontend`` defaults to the orchestrator's
     derivation (``variant == 'full'``) when not overridden, mirroring how the
     real `create-app` command computes them from `variant`.
     """
     if include_frontend is None:
         include_frontend = variant == "full" or variant == "static-dashboard"
-    if include_mobile is None:
-        include_mobile = variant == "full"
 
     out = tmp_path / "out"
     out.mkdir(exist_ok=True)
@@ -60,7 +57,6 @@ def _render(
             "app_name": app_name,
             "app_description": "smoke",
             "include_frontend": include_frontend,
-            "include_mobile": include_mobile,
             "github_user": "testuser",
             "logto_endpoint": "https://logto.example.com",
             "with_auth": with_auth,
@@ -76,7 +72,7 @@ def _render(
 
 
 class TestFullVariant:
-    """AC: full variant renders app/, frontend/, mobile/ (current shape)."""
+    """AC: full variant renders app/ and frontend/."""
 
     def test_full_renders_app_main(self, tmp_path: Path):
         rendered = _render(tmp_path, variant="full")
@@ -95,11 +91,10 @@ class TestFullVariant:
             "full variant must render frontend/"
         )
 
-    def test_full_renders_mobile(self, tmp_path: Path):
+    def test_full_omits_retired_native_files(self, tmp_path: Path):
         rendered = _render(tmp_path, variant="full")
-        assert (rendered / "mobile" / "package.json").exists(), (
-            "full variant must render mobile/"
-        )
+        assert not (rendered / "mobile").exists()
+        assert not (rendered / ".easignore").exists()
 
 
 class TestLightweightApiVariant:

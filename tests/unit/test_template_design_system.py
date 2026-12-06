@@ -11,7 +11,6 @@ def google_app(copier_copy):
     return copier_copy(
         app_name="dapp",
         include_frontend=True,
-        include_mobile=False,
         auth_provider="google",
         deploy_target="render",
     )
@@ -60,7 +59,7 @@ def test_design_md_explains_tokens_themes_breakpoints_and_impeccable(google_app)
 
 
 def test_backend_only_app_has_no_design_md(copier_copy):
-    app = copier_copy(app_name="bapp", include_frontend=False, include_mobile=False)
+    app = copier_copy(app_name="bapp", include_frontend=False)
     assert not (app / "DESIGN.md").exists()
 
 

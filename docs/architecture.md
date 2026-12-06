@@ -1,6 +1,6 @@
 # Architecture: one API for people and agents
 
-This guide explains why each app from `agentic-core` has its shape, and how the parts fit together. For install steps and the basic terms, read the [beginner guide](beginner-guide.md) first.
+This guide explains why each app from `agentic-app-bootstrap` has its shape, and how the parts fit together. For install steps and the basic terms, read the [beginner guide](beginner-guide.md) first.
 
 ## Why this stack
 
@@ -81,9 +81,9 @@ To add a feature, follow [Add a feature for people and agents](beginner-guide.md
 
 ## What `create-app` does
 
-![What create-app does: agentic-core runs preflight, fills the template, validates render.yaml, creates the GitHub repo, and prints the result; then you apply the Blueprint, which creates paid resources, set the Google settings, and sign in.](diagrams/create-app-flow.svg)
+![What create-app does: agentic-app-bootstrap runs preflight, fills the template, validates render.yaml, creates the GitHub repo, and prints the result; then you apply the Blueprint, which creates paid resources, set the Google settings, and sign in.](diagrams/create-app-flow.svg)
 
-`agentic-core create-app` never creates a paid resource. Render creates the web service and the database only when you apply the Blueprint. See [bootstrap-process-flow.md](bootstrap-process-flow.md) for each step and how to resume a failed run.
+`agentic-app-bootstrap create-app` never creates a paid resource. Render creates the web service and the database only when you apply the Blueprint. See [bootstrap-process-flow.md](bootstrap-process-flow.md) for each step and how to resume a failed run.
 
 ## Security boundaries
 

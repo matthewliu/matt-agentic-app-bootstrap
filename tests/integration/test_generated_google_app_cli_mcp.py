@@ -66,7 +66,6 @@ def app_env(tmp_path_factory):
             "app_name": APP,
             "app_description": "Google CLI and MCP end-to-end",
             "include_frontend": False,
-            "include_mobile": False,
             "github_user": "testuser",
             "deploy_target": "render",
             "auth_provider": "google",

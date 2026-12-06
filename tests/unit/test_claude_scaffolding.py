@@ -52,7 +52,6 @@ class TestAgentsMd:
         result_dir = copier_copy(
             auth_provider=auth_provider,
             include_frontend=include_frontend,
-            include_mobile=False,
             deploy_target="render",
         )
         count = _line_count((result_dir / "AGENTS.md").read_text())

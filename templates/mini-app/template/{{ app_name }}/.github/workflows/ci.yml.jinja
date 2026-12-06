@@ -49,7 +49,7 @@ jobs:
           # with a committed pnpm-lock.yaml.
 
       - name: Install dependencies
-        # Must match the Dockerfile and mobile/eas.json: no committed pnpm-lock.yaml, and pnpm turns --frozen-lockfile ON by default when CI=true, so it must be disabled explicitly or the install dies with ERR_PNPM_NO_LOCKFILE. Commit a lockfile and flip these to --frozen-lockfile together.
+        # Must match the Dockerfile: no committed pnpm-lock.yaml, and pnpm turns --frozen-lockfile ON by default when CI=true, so it must be disabled explicitly or the install dies with ERR_PNPM_NO_LOCKFILE. Commit a lockfile and flip these to --frozen-lockfile together.
         run: pnpm install --no-frozen-lockfile
 
       - name: Run tests

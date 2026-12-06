@@ -6,9 +6,9 @@ New apps use Google sign-in by default. Choose Logto with `--auth-provider logto
 
 | How the app is made | `auth_provider` | Sign-in |
 |---|---|---|
-| `agentic-core create-app <name>` (Render, the default) | `google` | Google sign-in, agent keys for the CLI and MCP server |
-| `agentic-core create-app <name> --deploy-target railway` | `google` | Same sign-in, with manual settings on Railway |
-| `agentic-core create-app <name> --auth-provider logto` | `logto` | Manual setup on Render. Add `--deploy-target railway` for automated setup. |
+| `agentic-app-bootstrap create-app <name>` (Render, the default) | `google` | Google sign-in, agent keys for the CLI and MCP server |
+| `agentic-app-bootstrap create-app <name> --deploy-target railway` | `google` | Same sign-in, with manual settings on Railway |
+| `agentic-app-bootstrap create-app <name> --auth-provider logto` | `logto` | Manual setup on Render. Add `--deploy-target railway` for automated setup. |
 | `copier update` on an app made before this change | `logto` | Unchanged. The Copier default stays `logto`. |
 
 The provider flags apply to new apps. They do not migrate a deployed app.
@@ -88,7 +88,7 @@ The `create-app --json` result for a Google app with a backend has an `auth` blo
 
 ## Not supported yet
 
-- A mobile app with Google sign-in. A Google-mode app has no `mobile/` folder, and Copier rejects `include_mobile=true` with `auth_provider=google`.
+- A native iOS or Android app. The generated React frontend supports mobile browsers.
 - A Google Workspace domain allowlist (the `hd` claim).
 - Revoking one session. Removing the email from the allowlist ends that person's browser access at the next request after the service restarts. Rotating `SESSION_SECRET` ends all sessions.
 - Revoking env keys through the allowlist. An env key has no email. To end a person's access, also remove every `AGENT_CREDENTIALS` entry whose `actor` is that person. Login keys stop when the email leaves the allowlist.

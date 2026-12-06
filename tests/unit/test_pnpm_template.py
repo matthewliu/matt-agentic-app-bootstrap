@@ -50,23 +50,13 @@ class TestPnpmWorkspace:
         result_dir = copier_copy(include_frontend=True)
         assert (result_dir / "pnpm-workspace.yaml").exists()
 
-    def test_workspace_includes_mobile(self, copier_copy):
-        """When include_mobile=true, workspace includes mobile."""
+    def test_workspace_ignores_old_mobile_choice(self, copier_copy):
+        """An old Copier answer must not bring back the mobile workspace."""
         result_dir = copier_copy(include_frontend=True, include_mobile=True)
         with open(result_dir / "pnpm-workspace.yaml") as f:
             ws = yaml.safe_load(f)
-        assert "mobile" in ws["packages"]
-        assert "frontend" in ws["packages"]
-        assert "shared" in ws["packages"]
-
-    def test_workspace_excludes_mobile_when_disabled(self, copier_copy):
-        """When include_mobile=false, workspace does NOT include mobile."""
-        result_dir = copier_copy(include_frontend=True, include_mobile=False)
-        with open(result_dir / "pnpm-workspace.yaml") as f:
-            ws = yaml.safe_load(f)
-        assert "mobile" not in ws["packages"]
-        assert "frontend" in ws["packages"]
-        assert "shared" in ws["packages"]
+        assert ws["packages"] == ["frontend", "shared"]
+        assert not (result_dir / "mobile").exists()
 
     def test_no_pnpm_workspace_when_no_frontend(self, copier_copy):
         """When include_frontend=false, no pnpm-workspace.yaml generated."""

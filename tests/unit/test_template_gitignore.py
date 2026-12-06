@@ -50,7 +50,6 @@ def _render(tmp_path: Path, **overrides) -> Path:
         "app_name": "gitignore-test",
         "app_description": "test",
         "include_frontend": False,
-        "include_mobile": False,
         "github_user": "testuser",
         "logto_endpoint": "https://logto.example.com",
         **overrides,

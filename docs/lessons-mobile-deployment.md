@@ -1,8 +1,8 @@
 # Lessons from Mobile Deployment (Expo + EAS)
 
-> **Legacy record (March 2026).** The Expo mobile app works only with Logto sign-in. New apps use Google sign-in and have no mobile app yet. See [README.md](README.md) for current guides.
+> **Legacy record (March 2026).** These notes describe a retired Logto and Expo template. See [README.md](README.md) for current guides.
 
-> Hard-won lessons from deploying an Expo/React Native mobile app alongside a Python/FastAPI backend. Sourced from two early apps (2026-03-19 and 2026-03-20), plus cross-project memory consolidation (2026-03-20). These should inform the agentic-core template's mobile scaffold and bootstrap script.
+> Hard-won lessons from deploying an Expo/React Native mobile app alongside a Python/FastAPI backend. Sourced from two early apps (2026-03-19 and 2026-03-20), plus cross-project memory consolidation (2026-03-20). The examples refer to the SDK and tools used in those apps.
 
 ---
 

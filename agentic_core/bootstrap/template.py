@@ -6,7 +6,7 @@ The subprocess path takes ~600ms of Python startup per call; the in-process
 path is sub-100ms and shares the test runner's Python interpreter (so test
 fixtures don't have to re-resolve the venv binary).
 
-This module is the single seam between ``agentic-core create-app`` and
+This module is the single seam between ``agentic-app-bootstrap create-app`` and
 Copier. The orchestrator (#8) calls :func:`render_template`; the variant
 name + opt-out flags flow through Copier's ``data`` dict so the template's
 Jinja conditionals can branch on them.
@@ -47,7 +47,7 @@ def render_template(
             ``template/{{ app_name }}/`` into ``output_dir/{{ app_name }}/``.
         data: Copier variables matching keys declared in ``copier.yml``
             (currently ``app_name``, ``app_description``,
-            ``python_package_name``, ``include_frontend``, ``include_mobile``,
+            ``python_package_name``, ``include_frontend``,
             ``github_user``, ``platform_domain``, ``logto_endpoint``). The
             ``variant`` arg is merged into this dict under the ``variant``
             key so the template can branch on it via Jinja. Future opt-out

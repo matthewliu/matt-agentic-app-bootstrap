@@ -59,7 +59,7 @@
 </head>
 <body>
   <div class="frame">
-    <p class="eyebrow">Architecture · agentic-core</p>
+    <p class="eyebrow">Architecture · agentic-app-bootstrap</p>
     <h1>One API for people and agents</h1>
 
     <div class="diagram-container">

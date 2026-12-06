@@ -1,6 +1,6 @@
 # Mirror of templates/mini-app/template/{{ app_name }}/app/cli/output.py.jinja — keep in sync.
 # When editing one, edit the other. Re-extract to shared package in v2 (see R16).
-"""Output rendering for the ``agentic-core`` CLI — pretty (default) or JSON.
+"""Output rendering for the ``agentic-app-bootstrap`` CLI — pretty (default) or JSON.
 
 Two output modes, enforced by the global ``--json`` flag on the root Typer
 callback:

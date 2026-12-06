@@ -1,6 +1,7 @@
 import { BrowserRouter, Route, Routes } from "react-router-dom";
 import { AuthProvider, useAuth } from "./auth";
-import ProtectedLayout from "./components/Layout";
+{% if include_backend %}import { usePageView } from "./analytics";
+{% endif %}import ProtectedLayout from "./components/Layout";
 import ThemeToggle from "./components/ThemeToggle";
 import LoginPage from "./pages/LoginPage";
 
@@ -54,7 +55,8 @@ function AuthNotConfigured() {
 }
 
 function WelcomePage() {
-  return (
+{% if include_backend %}  usePageView("/");
+{% endif %}  return (
     <div className="text-center py-16">
       <h2 className="font-heading text-3xl font-bold text-text-primary mb-4">
         Welcome to {{ app_name }}

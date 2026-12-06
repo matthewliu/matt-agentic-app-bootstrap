@@ -16,7 +16,7 @@ export async function apiFetch<T>(
 
   if (!baseUrl) {
     throw new Error(
-      'baseUrl is required for apiFetch. Set EXPO_PUBLIC_API_BASE_URL (mobile) or use the proxy (web).'
+      'baseUrl is required for apiFetch. Set baseUrl or use the Vite proxy.'
     );
   }
 
