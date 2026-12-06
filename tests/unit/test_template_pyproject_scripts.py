@@ -41,7 +41,6 @@ def _render(
             "app_name": app_name,
             "app_description": "smoke",
             "include_frontend": False,
-            "include_mobile": False,
             "github_user": "testuser",
             "logto_endpoint": "https://logto.example.com",
             "with_auth": with_auth,

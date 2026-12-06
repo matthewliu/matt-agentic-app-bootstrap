@@ -124,7 +124,7 @@
         <rect x="524" y="224" width="28" height="12" rx="2" fill="none" stroke="rgba(79,70,229,0.50)" stroke-width="0.8"/>
         <text x="538" y="233" fill="#4f46e5" font-size="7" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" text-anchor="middle" letter-spacing="0.08em">API</text>
         <text x="616" y="258" fill="#18181b" font-size="12" font-weight="600" font-family="'Figtree', system-ui, sans-serif" text-anchor="middle">FastAPI (uvicorn)</text>
-        <text x="616" y="273" fill="#52525b" font-size="9" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" text-anchor="middle">uvicorn app.main:app --reload</text>
+        <text x="616" y="273" fill="#52525b" font-size="9" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" text-anchor="middle">Run the command in README</text>
         <text x="616" y="285" fill="#52525b" font-size="9" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" text-anchor="middle">.venv · :8000</text>
 
         <!-- .env file (config, optional style) -->

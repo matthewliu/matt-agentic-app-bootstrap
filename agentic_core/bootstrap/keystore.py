@@ -3,8 +3,8 @@
 Encrypts/decrypts the ``agentic-core-admin`` Logto Management API credential
 (``LOGTO_M2M_APP_ID`` + ``LOGTO_M2M_APP_SECRET``) using the eth-account v3
 JSON envelope (scrypt + AES-128-CTR), a standard and widely used keystore
-format. Used by ``agentic-core create-app`` to load
-the admin credential at scaffold time and by ``agentic-core admin
+format. Used by ``agentic-app-bootstrap create-app`` to load
+the admin credential at scaffold time and by ``agentic-app-bootstrap admin
 init-keystore`` (task #7) to write it once.
 
 Spec invariants enforced here:
@@ -319,7 +319,7 @@ def read_passphrase(fd: int | None) -> str:
             raw = raw[:-1]
         return raw
 
-    return getpass.getpass("agentic-core admin keystore passphrase: ")
+    return getpass.getpass("agentic-app-bootstrap admin keystore passphrase: ")
 
 
 # ---------------------------------------------------------------------------

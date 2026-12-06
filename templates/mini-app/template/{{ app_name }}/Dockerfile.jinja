@@ -25,7 +25,7 @@ COPY frontend/package.json frontend/
 COPY shared/package.json shared/
 
 # Install dependencies. Keep this flag identical in .github/workflows/ci.yml
-# and mobile/eas.json: no committed pnpm-lock.yaml, and pnpm turns --frozen-lockfile ON by default when CI=true, so it must be disabled explicitly or the install dies with ERR_PNPM_NO_LOCKFILE. Commit a lockfile and flip these to --frozen-lockfile together.
+# for CI: no committed pnpm-lock.yaml, and pnpm turns --frozen-lockfile ON by default when CI=true, so it must be disabled explicitly or the install dies with ERR_PNPM_NO_LOCKFILE. Commit a lockfile and flip these to --frozen-lockfile together.
 RUN pnpm install --no-frozen-lockfile
 
 # Copy source files
@@ -65,4 +65,4 @@ RUN addgroup --system app && adduser --system --ingroup app app
 USER app
 
 EXPOSE 8080
-CMD uvicorn app.main:app --host 0.0.0.0 --port ${PORT:-8080}
+CMD uvicorn app.main:app --no-access-log --host 0.0.0.0 --port ${PORT:-8080}

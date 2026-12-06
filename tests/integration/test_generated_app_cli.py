@@ -72,7 +72,6 @@ def rendered_app_dir(tmp_path_factory: pytest.TempPathFactory) -> Path:
             "app_name": APP_NAME,
             "app_description": APP_DESCRIPTION,
             "include_frontend": False,
-            "include_mobile": False,
             "github_user": "testuser",
             "logto_endpoint": "https://logto.example.com",
             "with_auth": True,

@@ -1,4 +1,4 @@
-# Agentic Bootstrap (`agentic-core`)
+# Agentic App Bootstrap (`agentic-app-bootstrap`)
 
 @AGENTS.md
 

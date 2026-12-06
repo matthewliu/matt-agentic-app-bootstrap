@@ -1,6 +1,6 @@
 # Bootstrap Process Flow
 
-This is the operator reference for the Python `agentic-core create-app` pipeline.
+This is the operator reference for the Python `agentic-app-bootstrap create-app` pipeline.
 
 ## Render target (default since 2026-11-05)
 
@@ -20,28 +20,26 @@ The operator applies the Blueprint from that link or from New > Blueprint in the
 
 Sign-in and hosting are independent choices. With `--deploy-target railway` alone, the app uses Google sign-in and the pipeline skips step 3. Add `--auth-provider logto` for the automated Logto setup.
 
-For command examples, see the [README](../README.md#useful-options). Run `agentic-core create-app --help` for every flag.
+For command examples, see the [README](../README.md#useful-options). Run `agentic-app-bootstrap create-app --help` for every flag.
 
 ## Running a Bootstrap
 
-Run the CLI from `agentic-core`; all directory-scoped provider operations are
+Run the CLI from `agentic-app-bootstrap`; all directory-scoped provider operations are
 executed against the new app directory internally.
 
 ```bash
-.venv/bin/agentic-core create-app my-sample-app \
-  --description "Sample app" \
-  --no-mobile
+.venv/bin/agentic-app-bootstrap create-app my-sample-app \
+  --description "Sample app"
 ```
 
 The target is a sibling directory:
 
 ```text
-<folder that holds agentic-core>/my-sample-app/
+<folder that holds agentic-app-bootstrap>/my-sample-app/
 ```
 
-`--no-frontend` and `--no-mobile` independently control the optional web and
-Expo projects for the `full` variant. The description is normalized to one
-line before it reaches GitHub metadata or generated TOML.
+`--no-frontend` skips the web frontend for the `full` variant. The CLI puts the
+description on one line before it writes GitHub metadata or generated TOML.
 
 ## Progress Output
 
@@ -50,7 +48,7 @@ additional status before operations that may take noticeable time. A normal
 run resembles:
 
 ```text
-agentic-core admin keystore passphrase:
+agentic-app-bootstrap admin keystore passphrase:
 ✓ Admin keystore unlocked
 ✓ Logto resources provisioned
 ✓ GitHub repository ready
@@ -79,7 +77,7 @@ skipped. Silence after the passphrase is not expected: unlocking the keystore
 produces the first checkmark, and later long-running Git/Railway operations
 announce themselves before waiting.
 
-`agentic-core --json create-app ...` deliberately suppresses these human lines
+`agentic-app-bootstrap --json create-app ...` deliberately suppresses these human lines
 and writes exactly one machine-readable JSON envelope to stdout.
 
 ### Proving the output contract
@@ -147,7 +145,7 @@ per-app Actions secrets. Adoption is name-specific and safe for resume.
 Railway links are directory-scoped. Every Railway command receives the target
 app directory as its working directory, including project creation. Therefore:
 
-- `agentic-core` itself is never linked to an app project.
+- `agentic-app-bootstrap` itself is never linked to an app project.
 - `railway init` links the new sibling app directory.
 - A later app cannot inherit the previous app's Railway project.
 - An existing link is adopted only when its project name matches the app slug;
@@ -161,8 +159,7 @@ and updates Logto redirect URIs.
 ### 6. Render the application
 
 Copier renders the selected variant into the already-created app directory.
-Feature flags are passed explicitly, so `--no-mobile` and `--no-frontend` affect
-the generated tree instead of being accepted and ignored.
+For the `full` variant, Copier skips the web frontend when the CLI receives `--no-frontend`.
 
 ### 7. Commit and push over HTTPS
 
@@ -206,9 +203,8 @@ The failure message identifies the checkpoint, a stable error code, whether the
 failure is retryable, and the state path. For a retryable failure:
 
 ```bash
-.venv/bin/agentic-core create-app my-sample-app \
-  --resume \
-  --no-mobile
+.venv/bin/agentic-app-bootstrap create-app my-sample-app \
+  --resume
 ```
 
 Use the same variant and feature flags as the original command. Completed
@@ -217,7 +213,7 @@ provider steps are skipped; only unfinished work is retried.
 For exact Railway argv, cwd, exit codes, stdout, and stderr:
 
 ```bash
-AGENTIC_CORE_DEBUG=1 .venv/bin/agentic-core create-app <app-name> ...
+AGENTIC_CORE_DEBUG=1 .venv/bin/agentic-app-bootstrap create-app <app-name> ...
 ```
 
 This is the first diagnostic to use for Railway CLI integration failures.

@@ -1,6 +1,6 @@
 # Beginner guide: the tools and ideas behind each app
 
-This guide is for people who are new to coding. It explains the tools that every app from `agentic-core` uses, and how to install them. Your coding agent can read this guide to explain a concept to you. For example, ask your agent: "Read `docs/beginner-guide.md` and explain what a virtual environment is."
+This guide is for people who are new to coding. It explains the tools that every app from `agentic-app-bootstrap` uses, and how to install them. Your coding agent can read this guide to explain a concept to you. For example, ask your agent: "Read `docs/beginner-guide.md` and explain what a virtual environment is."
 
 You do not have to read the whole guide. Use the table of contents and read the part you need.
 
@@ -36,7 +36,7 @@ Install each tool once. The commands are for macOS with [Homebrew](https://brew.
 
 | Tool | What it does | macOS | Ubuntu | Check |
 | --- | --- | --- | --- | --- |
-| Python 3.12 or newer | Runs `agentic-core` and the app backend | `brew install python@3.12` | `sudo apt install python3 python3-venv` (Ubuntu 24.04 has 3.12) | `python3 --version` |
+| Python 3.12 or newer | Runs `agentic-app-bootstrap` and the app backend | `brew install python@3.12` | `sudo apt install python3 python3-venv` (Ubuntu 24.04 has 3.12) | `python3 --version` |
 | Git | Keeps the history of your code | `brew install git` | `sudo apt install git` | `git --version` |
 | Node.js 22 or newer | Builds and runs the web app | `brew install node@22` | See [nodejs.org](https://nodejs.org/en/download) | `node --version` |
 | pnpm 10 | Installs the web app packages | `npm install -g pnpm@10` | `npm install -g pnpm@10` | `pnpm --version` |
@@ -117,7 +117,7 @@ Terminal 1, the backend:
 cp .env.example .env              # once; then edit .env
 docker compose up -d db           # start Postgres
 .venv/bin/my-app-migrate          # create the tables
-.venv/bin/uvicorn app.main:app --reload
+.venv/bin/uvicorn app.main:app --reload --no-access-log
 ```
 
 Terminal 2, the web app:

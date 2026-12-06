@@ -1,5 +1,5 @@
 <!-- diagram-design-profile
-name: Agentic Bootstrap starter
+name: Agentic App Bootstrap starter
 slug: agentic-app
 source-url: none
 created: 2026-11-11
@@ -10,7 +10,7 @@ notes: Matches the generated app tokens.ts; system fonts for GitHub
 
 **The single source of truth for colors, typography, and tokens.** Every diagram draws from this — not from hex values inlined in other reference files. If you want to change the visual skin of Diagram Design, change this file.
 
-This skin is the Agentic Bootstrap starter style — zinc paper and ink, indigo accent, matched to the generated app's design tokens. Font stacks: titles `'Urbanist', system-ui, sans-serif`; names `'Figtree', system-ui, sans-serif`; technical labels `ui-monospace, SFMono-Regular, Menlo, monospace`. Font source is `system`, because GitHub does not load web fonts inside SVG images. It's designed to look good out of the box; swap these values (or run [`onboarding.md`](onboarding.md)) and every new diagram inherits the new skin without touching any type-specific logic.
+This skin is the Agentic App Bootstrap starter style — zinc paper and ink, indigo accent, matched to the generated app's design tokens. Font stacks: titles `'Urbanist', system-ui, sans-serif`; names `'Figtree', system-ui, sans-serif`; technical labels `ui-monospace, SFMono-Regular, Menlo, monospace`. Font source is `system`, because GitHub does not load web fonts inside SVG images. It's designed to look good out of the box; swap these values (or run [`onboarding.md`](onboarding.md)) and every new diagram inherits the new skin without touching any type-specific logic.
 
 To generate your own from a website URL, see [`onboarding.md`](onboarding.md).
 
@@ -36,7 +36,7 @@ Every token is referred to by **semantic role**, not by its hex value. Type refe
 | `accent-tint` | Fill for accent-bordered boxes | `rgba(79,70,229,0.08)` | `rgba(129,140,248,0.10)` |
 | `link` | HTTP/API calls, external arrows | `#2563eb` (app info) | `#60a5fa` |
 
-> **Brand palette source:** this skin maps the Agentic Bootstrap starter app tokens (`frontend/src/design/tokens.ts` in each generated app): zinc neutrals and an indigo accent. The dark `accent` is `#818cf8`, not the app's dark accent `#5b5bf0`, because `#5b5bf0` is about 3.4:1 as text on `#0a0a0f`. `ink-strong` is white in light mode (the app's `accent-contrast`) and near-black in dark mode, to clear 4.5:1 on the 0.85 accent fill.
+> **Brand palette source:** this skin maps the Agentic App Bootstrap starter app tokens (`frontend/src/design/tokens.ts` in each generated app): zinc neutrals and an indigo accent. The dark `accent` is `#818cf8`, not the app's dark accent `#5b5bf0`, because `#5b5bf0` is about 3.4:1 as text on `#0a0a0f`. `ink-strong` is white in light mode (the app's `accent-contrast`) and near-black in dark mode, to clear 4.5:1 on the 0.85 accent fill.
 
 ### Contrast contract
 

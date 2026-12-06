@@ -317,12 +317,13 @@ class TestUserProfileTemplate:
         content = (result_dir / "app" / "main.py").read_text()
         assert "X-Timezone" in content
 
-    def test_main_has_generic_500_handler(self, copier_copy):
-        """main.py has a generic 500 exception handler."""
+    def test_backend_only_app_includes_request_logging(self, copier_copy):
+        """The app installs request logging and renders its implementation."""
         result_dir = copier_copy(include_frontend=False)
         content = (result_dir / "app" / "main.py").read_text()
-        assert "generic_exception_handler" in content
-        assert "Internal server error" in content
+        assert "app.add_middleware(RequestLoggingMiddleware)" in content
+        assert (result_dir / "app" / "request_logging.py").is_file()
+        assert not (result_dir / "app" / "routes" / "analytics.py").exists()
 
 
 class TestFrontendScaffold:

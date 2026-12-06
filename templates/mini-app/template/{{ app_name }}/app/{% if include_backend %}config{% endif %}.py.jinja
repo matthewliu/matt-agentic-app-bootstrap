@@ -12,7 +12,10 @@ class Settings(BaseSettings):
 
     app_name: str = "{{ app_name }}"
     app_version: str = "0.1.0"
-
+{% if include_frontend %}
+    umami_website_id: str = ""
+    umami_send_url: str = "https://gateway.umami.is/api/send"
+{% endif %}
     # Database
     database_url: str = "postgresql+asyncpg://localhost:5432/{{ python_package_name }}"
 
@@ -28,9 +31,6 @@ class Settings(BaseSettings):
     # Logto M2M agent credentials (for agent-to-app access via client_credentials grant)
     logto_m2m_agent_app_id: str = ""
     logto_m2m_agent_app_secret: str = ""
-
-    # Logto native app ID (for mobile apps — update redirect URIs in Logto before use)
-    logto_native_app_id: str = ""
 
 {% endif %}    # CORS
     cors_origins: str = "http://localhost:3000,http://localhost:5173"

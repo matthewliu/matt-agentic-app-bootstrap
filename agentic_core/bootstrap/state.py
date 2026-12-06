@@ -2,7 +2,7 @@
 
 This module is **security-critical** (spec §R8). It persists checkpoint
 markers and resource IDs (Logto app IDs, GitHub repo URLs, Railway project
-IDs) so that ``agentic-core create-app --resume`` can pick up where a
+IDs) so that ``agentic-app-bootstrap create-app --resume`` can pick up where a
 previous run left off. It MUST NOT persist secrets:
 
 - M2M client secrets stay in process memory only.

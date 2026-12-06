@@ -1,90 +1,50 @@
-# Agentic Bootstrap (`agentic-core`)
+# Agentic App Bootstrap
 
-`agentic-core` creates a new web app for you with one command. People use each app in a browser. AI agents use the same app through its CLI and its MCP server, with the same rules.
+Bootstrap a web app with built-in access for people and AI agents. One command generates FastAPI, Postgres, and an optional React frontend. The web app, command-line interface (CLI), and Model Context Protocol (MCP) server all use the same API.
 
-## Why this exists
+The default command validates `render.yaml`, the Render Blueprint, and pushes the scaffold to a private GitHub repo. Apply the Blueprint in Render to deploy the app for the first time. Set up Google sign-in to unlock protected routes.
 
-If an app has only web pages, an agent must scrape the pages or connect to the database directly. This repo starts every app with one typed API and three ways in:
+## Quick start on your computer
 
-- a **web app** for people,
-- a **CLI** for scripts and agents,
-- an **MCP server** that gives AI agents a list of tools.
+Use Git and Python 3.12 or newer to create the scaffold. Start Docker to run Postgres. Install Node.js 22 or newer and pnpm if you want the web frontend. On Windows, run these commands in [WSL](https://learn.microsoft.com/windows/wsl/install). The [beginner guide](docs/beginner-guide.md#install-the-tools) has setup steps.
 
-All three call the same FastAPI API. Only the API reads and writes the database. So sign-in, per-user data, and input checks are the same for a person and for an agent.
-
-![One API for people and agents: a person uses the web app, an AI agent uses the CLI or the MCP server, and all three call one FastAPI API that alone reads and writes Postgres.](docs/diagrams/one-api-three-doors.svg)
-
-Every new app gets:
-
-- A Python FastAPI backend with a typed, documented API (`/docs`)
-- An optional `/llms.txt` file for public apps. It is off by default and lists only the routes and pages you mark as public.
-- A React web frontend with light mode, dark mode, and responsive layouts
-- A CLI and an MCP server that call the API. The MCP server offers read tools only, until you turn on writes.
-- Google sign-in for people, and agent keys for AI agents
-- Its own Postgres database, plus a `compose.yaml` file that runs Postgres on your computer
-- Tests, a linter, and GitHub Actions CI
-- A `render.yaml` file that deploys the app on [Render](https://render.com)
-- `AGENTS.md` (the guide every coding agent reads; `CLAUDE.md` imports it), and `PRODUCT.md` (what the app is for), so coding agents follow the same rules. An app with a web frontend also gets `DESIGN.md` (its look)
-
-This repo is not an app. It holds the app template (`templates/mini-app/`) and the `agentic-core` command that fills it in.
-
-**New to coding?** Read the [beginner guide](docs/beginner-guide.md) first. It explains Python, virtual environments, Postgres, FastAPI, and the other tools, and how to install them. Your coding agent can read it too, to explain a concept to you.
-
-## Before you start
-
-You need these tools on your computer. The [beginner guide](docs/beginner-guide.md#install-the-tools) has the install commands. Ask your coding agent to install any that are missing.
-
-These steps work on macOS and Linux. On Windows, use [WSL](https://learn.microsoft.com/windows/wsl/install) and run every command inside it.
-
-| Tool | Why | Check |
-| --- | --- | --- |
-| Python 3.12 or newer | Runs `agentic-core` and the app backend | `python3 --version` |
-| Git | Saves your code | `git --version` |
-| Node.js 22 or newer and pnpm | Runs the web frontend | `node --version` and `pnpm --version` |
-| Docker | Runs Postgres on your computer | `docker compose version` |
-| GitHub CLI, logged in | Creates the app's GitHub repo | `gh auth status` |
-| Render CLI, logged in (optional) | Checks the deploy file before you deploy | `render whoami` |
-
-The commands below use `python3`. If `python3 --version` shows a version older than 3.12, install a newer Python. Then use its command, for example `python3.12`, in place of `python3`. [uv](https://docs.astral.sh/uv/) also works: `uv venv --python 3.12 --seed .venv`.
-
-## Install
-
-Clone this repo into the folder that will hold your apps. New apps go next to it. The clone command names the folder `agentic-core`; the rest of this guide uses that name.
+### Install once
 
 ```bash
 mkdir -p ~/Apps && cd ~/Apps
-git clone https://github.com/matthewliu/matt-agentic-app-bootstrap.git agentic-core
-cd agentic-core
+git clone https://github.com/matthewliu/matt-agentic-app-bootstrap.git agentic-app-bootstrap
+cd agentic-app-bootstrap
 python3 -m venv .venv
 .venv/bin/pip install -e .
 ```
 
-## Create your first app on your computer
+If you already installed this tool, pull the new code and run `.venv/bin/pip install -e .` again to install the new command. The old `agentic-core` command still works.
 
-This command makes the app folder only. It does not create a GitHub repo or call Render.
+If `python3` points to an older version, use `python3.12` or run `uv venv --python 3.12 --seed .venv`.
+
+### Create an app
 
 ```bash
-.venv/bin/agentic-core create-app my-first-app --description "My first app" --no-github --no-deploy
+.venv/bin/agentic-app-bootstrap create-app my-first-app --no-github --no-deploy
 ```
 
-The app is now in `~/Apps/my-first-app`. Set it up and start the backend:
+The command writes the scaffold to `~/Apps/my-first-app` and skips GitHub and Render calls. Add `--no-frontend` if you only need the API, CLI, and MCP server.
+
+### Run the app
 
 ```bash
 cd ../my-first-app
 python3 -m venv .venv
-.venv/bin/pip install -e ".[dev]"
-.venv/bin/pytest
+.venv/bin/pip install -e '.[dev]'
 cp .env.example .env
-docker compose up -d db
+docker compose up -d --wait db
 .venv/bin/my-first-app-migrate
-.venv/bin/uvicorn app.main:app --reload
+.venv/bin/uvicorn app.main:app --reload --no-access-log
 ```
 
-- `.venv/bin/pytest` runs the tests. They need no database.
-- `docker compose up -d db` starts Postgres on your computer. `.env` already has the matching `DATABASE_URL`.
-- `.venv/bin/my-first-app-migrate` creates the database tables.
+If port 5432 is in use, choose another host port in `compose.yaml` and set the same port in `DATABASE_URL` in `.env`.
 
-Open http://localhost:8000/docs to see the API. In a second terminal, start the web frontend:
+Open http://localhost:8000/docs to see the API. If you included the web frontend, start it in a second terminal.
 
 ```bash
 cd ~/Apps/my-first-app
@@ -92,57 +52,136 @@ pnpm install
 pnpm -C frontend dev
 ```
 
-Open http://localhost:5173. The app shows "Sign-in is not configured" until you set up Google sign-in. This is expected. The app gives no data to anyone until sign-in works. Follow the [Google sign-in walkthrough](docs/google-oauth-walkthrough.md).
+Open http://localhost:5173. The app shows "Sign-in is not configured" until you set up Google sign-in. The `/health` route works before sign-in. Protected routes return 503 `auth_not_configured`. For sign-in through Vite, set `APP_BASE_URL` to `http://localhost:5173` and register `http://localhost:5173/auth/callback` with Google. See the [Google sign-in walkthrough](docs/google-oauth-walkthrough.md).
 
 ![Run an app on your computer: the browser opens the Vite dev server on port 5173, which forwards /api and /auth to FastAPI on port 8000, which uses Postgres in Docker on port 5432 and reads settings from the .env file.](docs/diagrams/local-dev-setup.svg)
 
-Read the new app's `README.md` next. It tells you how to run, test, and deploy that app.
+Run `.venv/bin/pytest` from the generated app folder to test the backend. Run `pnpm -C frontend test` to test the web frontend. The generated app's README has the commands for your app.
+
+Once the web starter runs, [set up your design workflow](#change-how-an-app-looks).
 
 ## Create an app with GitHub and Render
 
-When you are ready to share the app, run the command without `--no-github` and `--no-deploy`. Open a new terminal, or stop a running server with Ctrl+C, then go back to the `agentic-core` folder:
+For a new hosted app, sign in to the GitHub and Render CLIs first. Run `gh auth status` and `render whoami` to check your logins. Choose a new app name and run the command from the bootstrap checkout.
 
 ```bash
-cd ~/Apps/agentic-core
-.venv/bin/agentic-core create-app my-app --description "What the app does"
+cd ~/Apps/agentic-app-bootstrap
+.venv/bin/agentic-app-bootstrap create-app my-app --description "What the app does"
 ```
 
-![What create-app does: agentic-core runs preflight, fills the template, validates render.yaml, creates the GitHub repo, and prints the result; then you apply the Blueprint, which creates paid resources, set the Google settings, and sign in.](docs/diagrams/create-app-flow.svg)
+![What create-app does: agentic-app-bootstrap runs preflight, fills the template, validates render.yaml, creates the GitHub repo, and prints the result; then you apply the Blueprint, which creates paid resources, set the Google settings, and sign in.](docs/diagrams/create-app-flow.svg)
 
-This command:
+1. The command checks your GitHub and Render logins.
+2. It creates the app folder and `render.yaml`.
+3. It asks Render to validate `render.yaml`.
+4. It creates a private GitHub repo and pushes the code. To use an organization, run `GITHUB_USER=my-org .venv/bin/agentic-app-bootstrap create-app my-app --description "..."`.
+5. It prints a link to set up the Blueprint in Render.
 
-1. Checks that the GitHub CLI and the Render CLI are logged in.
-2. Creates the app folder and `render.yaml`.
-3. Asks Render to check `render.yaml`. This creates nothing on Render.
-4. Creates a private GitHub repo under the account that the GitHub CLI is logged in to, and pushes the code. To use another account or an organization, put `GITHUB_USER` on the same line: `GITHUB_USER=my-org .venv/bin/agentic-core create-app my-app --description "..."`.
-5. Prints a link that deploys the app on Render.
+### Start the first deploy in Render
 
-The command does not create anything that costs money. You start the deploy when you open the link and apply the Blueprint in Render. That step creates a web service (about $7 per month) and a Postgres database (about $6 per month). Check the total in the Render dashboard before you confirm.
+1. Open the link from `create-app`, or select the repo under **New > Blueprint** in Render. If Render cannot see the repo, grant the Render GitHub App access to it.
+2. Select the branch that contains `render.yaml`, usually `main`.
+3. Review the web service, Postgres database, and cost.
+4. Click **Deploy Blueprint** to start the first deploy.
+5. Copy the service URL from Render.
 
-After the first deploy, set up Google sign-in. Sign-in stays locked until you set `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, and `AUTH_ALLOWED_EMAILS` on Render. The [Google sign-in walkthrough](docs/google-oauth-walkthrough.md) gives every step in Google Cloud Console.
+The Blueprint sets later code deploys to run after CI passes.
+
+<details>
+<summary>See the Render dashboard</summary>
+
+![Render New menu with Blueprint selected](https://render.com/docs-assets/a858645e26837a5428b4dc43d8d288dc386b09d30f959ecbf3df1aea33bfd1f7/new-blueprint.png)
+
+![Render reviews one database and one web service above the Deploy Blueprint button](https://render.com/docs-assets/601e037b80bab14242751b17d712652c286f26c6de01c3f7245f1d0afda83fd9/yaml-sync.png)
+
+Screenshots from the [Render Blueprint guide](https://render.com/docs/infrastructure-as-code).
+
+</details>
+
+To deploy a scaffold you already created locally, push it to GitHub first. See the [Render Blueprint guide](https://render.com/docs/infrastructure-as-code) and [GitHub connection guide](https://render.com/docs/git-provider).
+
+### Set up Google sign-in
+
+Choose the **Audience** in **Google Auth Platform**.
+
+- **Internal** is for people in your Google Workspace or Cloud Identity organization. Use it for internal apps and for early testing with your team when the Google Cloud project belongs to that organization.
+- **External** is for apps that need to sign in people outside your organization. Use **Testing** while you test. Keep `AUTH_ALLOWED_EMAILS` limited to your testers. Set the production project to **External** and publish it when you are ready.
+
+Plan time for Google review before a public launch. Google verifies the consent screen branding before it shows your app name or logo. Google also requires approval for sensitive or restricted permissions. The starter requests only `openid email`. Those permissions do not need sensitive-scope approval. See [Google's OAuth verification rules](https://developers.google.com/identity/protocols/oauth2/production-readiness/overview).
+
+1. Set **Branding** and **Audience** in **Google Auth Platform**.
+2. Under **Clients**, create a **Web application** client with the service URL followed by `/auth/callback` as its authorized redirect URI.
+3. Set `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, and `AUTH_ALLOWED_EMAILS` on the Render service's **Environment** page.
+4. Sign in at the service URL.
+5. Open `/auth/session` to check that the app recognizes you.
+
+A browser agent can prepare the forms with your permission. Take over before Google shows the client secret. The [Google sign-in walkthrough](docs/google-oauth-walkthrough.md#use-a-browser-agent) has the handoff steps and the settings for local development.
+
+<details>
+<summary>See Google Cloud Console and Render settings</summary>
+
+![Google Auth Platform Branding form with app name and support email fields](https://codelabs.developers.google.com/static/google-workspace-mcp-antigravity-ge/img/oauth-consent-screen.png)
+
+![Google Auth Platform Audience page with the user type and Make external button](https://codelabs.developers.google.com/static/google-workspace-mcp-antigravity-ge/img/audience-screen.png)
+
+![Google OAuth client form with the Authorized redirect URIs field](https://codelabs.developers.google.com/static/google-workspace-mcp-antigravity/img/oauth_client.png)
+
+The Google screenshots show example values. Enter your own app name, support email, and redirect URI. Screenshots from [Google's branding and audience guide](https://codelabs.developers.google.com/google-workspace-mcp-antigravity-ge) and [Google's OAuth client example](https://codelabs.developers.google.com/google-workspace-mcp-antigravity).
+
+![Render service Environment page with variable values hidden and an Edit button](https://render.com/docs-assets/bfa2c8f8594e356d1f5b657c3ec3bd98238d7fc71634dea157a8679907bd6e00/env-vars-dashboard.png)
+
+Screenshot from the [Render environment variables guide](https://render.com/docs/configure-environment-variables).
+
+</details>
+
+## What the scaffold includes
+
+| Area | What the default app includes |
+| --- | --- |
+| API | FastAPI, typed requests and responses, a health route, and interactive OpenAPI docs at `/docs`. The sample Items API lets each signed-in user list, create, edit, and delete their own items. |
+| Database | One Postgres database per app, SQLAlchemy, and Alembic migrations. Use Docker Compose for the local database. |
+| Web | React, Vite, TypeScript, and Tailwind CSS. The scaffold includes sign-in and welcome screens, light and dark modes, and responsive layouts. |
+| Sign-in | Google sign-in with an email allowlist and signed session cookies. Each app has its own credentials. |
+| Agent access | An app-specific CLI with JSON output and an MCP server that runs locally over standard input and output. Both call the API with scoped agent keys in Google mode. |
+| Deploy and checks | A Dockerfile, a Render Blueprint, backend and frontend tests, lint checks, and GitHub Actions CI. |
+| Project guides | `AGENTS.md` for coding agents and `PRODUCT.md` for product scope. Apps with a frontend also get `DESIGN.md` and one design-token file. |
+
+![One API for people and agents: a person uses the web app, an AI agent uses the CLI or the MCP server, and all three call one FastAPI API that alone reads and writes Postgres.](docs/diagrams/one-api-three-doors.svg)
+
+### Public API discovery
+
+FastAPI apps include `/llms.txt` and `/llms-openapi.json`. Both return 404 until you set `LLMS_TXT_PUBLIC_URL`. The app then serves them only on that host. Follow the generated README to list public pages and mark public API routes. The standard schema at `/openapi.json` still includes protected routes.
+
+### Backend logs and Umami analytics
+
+**Backend logs are on by default.** Start the backend in a Herdr terminal with the [local setup command](#run-the-app). Call `curl -i http://localhost:8000/health` from a second terminal. Copy `X-Request-ID` from the response and find that ID in the backend terminal's JSON logs. On Render, use the service's **Logs** page. The logs include status and duration. They leave out raw URLs, credentials, and request bodies.
+
+**Umami page views are opt-in.** Create a website in Umami and set its public ID as `UMAMI_WEBSITE_ID` in the generated app's gitignored `.env` for local runs or in Render's **Environment** settings for production. For self-hosted Umami, also set `UMAMI_SEND_URL` to its HTTPS `/api/send` URL. Restart the backend. Open the sign-in screen and check **Realtime** in Umami. The generated README has more setup details.
 
 ## Let agents use your app
 
-Each app has its own CLI (`my-app`) and MCP server (`my-app-mcp`). Both call the app's API with an **agent key**. An agent key acts for one person and reads only, unless you allow writes.
+Each Google-mode app with a FastAPI backend has its own CLI (`my-app`) and MCP server (`my-app-mcp`). Both call the app's API with an **agent key** tied to one person. A key has read access by default.
 
-1. In the app folder, run `my-app login --api-url https://my-app.onrender.com`. Add `--write` to ask for write access.
-2. The CLI shows a code and opens the approval page. Sign in with Google, type the code, and click **Approve**.
-3. The CLI saves the key in `~/.config/my-app/`. The CLI and the MCP server now work with no env vars.
+1. In the app folder, run `.venv/bin/my-app login --api-url https://my-app.onrender.com` after Google sign-in is set up. Add `--write` to ask for write access.
+2. Open the approval page that the CLI shows. Sign in with Google. Type the code shown in your terminal. Click **Approve**.
+3. The CLI saves the key in `~/.config/my-app/` by default. The MCP server reads the same config.
 
-No Render edit and no redeploy are necessary. `my-app keys list` shows your keys, and `my-app logout` revokes the key of this computer. You can also revoke keys in the browser at `/auth/cli/keys/manage`.
+The API checks the key's scope. The MCP server exposes read tools by default. To add create and update tools, approve a write key. Set `MY_APP_MCP_ALLOW_WRITES=true` where the MCP server runs. Delete is available in the CLI and requires `--yes`.
 
-If `login` cannot work, the operator can make a key by hand. This break-glass path is a manual path for an emergency. Run `.venv/bin/python -m app.auth.agent_keys new --id my-laptop --actor <user_id> --out my-laptop.agent-key` in the app folder, add the printed entry to `AGENT_CREDENTIALS` on the server, and point the CLI at the key file. The [Google auth design guide](docs/google-auth-setup-guide.md#env-keys-the-break-glass-path) has the details.
+`my-app keys list` shows your keys. `my-app logout` revokes the key on the server and removes it from this computer. Use `/auth/cli/keys/manage` to list and revoke keys in the browser.
 
-The app's `README.md`, section "CLI and MCP Server", has the exact settings and the command that adds the MCP server to Claude Code. [architecture.md](docs/architecture.md) explains why the API, the CLI, and the MCP server share one set of rules.
+For a machine that cannot use browser approval, the operator can make a key by hand. Run `.venv/bin/python -m app.auth.agent_keys new --id my-laptop --actor <user_id> --out my-laptop.agent-key` in the app folder. Add the printed entry to `AGENT_CREDENTIALS` on the server. Point the CLI at the key file. See the [Google auth design guide](docs/google-auth-setup-guide.md#env-keys-the-break-glass-path).
+
+The "CLI and MCP Server" section of the generated README has the command to add the MCP server to Claude Code.
 
 ## Sign-in and hosting options
 
-The defaults are **Google sign-in** and **Render**. Both choices are separate, and other options still work:
+Choose the sign-in provider and hosting provider independently. Google sign-in and Render are the defaults.
 
 | Choice | Default | Other option | When to use the other option |
 | --- | --- | --- | --- |
-| Sign-in | Google | Logto (`--auth-provider logto`) | You need the mobile app, or one login across many apps. You must host Logto yourself. |
-| Hosting | Render | Railway (`--deploy-target railway`) | You already use Railway. **Risky:** Railway reported an incident in October 2026 in which customer environment variables were decrypted, and this path creates paid Railway resources without a confirm step. |
+| Sign-in | Google | Logto (`--auth-provider logto`) | You need one login across many apps. You must host Logto yourself. |
+| Hosting | Render | Railway (`--deploy-target railway`) | You already use Railway. The CLI can create paid Railway resources without asking for confirmation. See the [hosting trade-offs](docs/choosing-options.md#hosting-render-or-railway). |
 
 Read [choosing-options.md](docs/choosing-options.md) before you choose an option other than the default. The setup steps are in [Other options: Logto and Railway](#other-options-logto-and-railway).
 
@@ -150,53 +189,99 @@ Read [choosing-options.md](docs/choosing-options.md) before you choose an option
 
 | Option | Effect |
 | --- | --- |
-| `--description "..."` | One-line description. Default: `A mini-app`. |
+| `--description "..."` | One-line description. The default is `A mini-app`. |
 | `--no-github` | Do not create a GitHub repo. |
 | `--no-deploy` | Do not call Render. `render.yaml` is still created. |
-| `--output-dir PATH` | Create the app in another folder. Default: the folder that holds `agentic-core`. |
+| `--output-dir PATH` | Choose the parent folder for the generated app. The default is the folder that holds `agentic-app-bootstrap`. |
 | `--no-frontend` | Backend only. No web frontend and no `DESIGN.md`. |
-| `--variant lightweight-api` | A smaller backend-only app. |
+| `--variant lightweight-api` | Generate FastAPI, Postgres, the app CLI, and MCP without a frontend. |
 | `--auth-provider logto` | Use Logto for sign-in. See [choosing-options.md](docs/choosing-options.md). |
 | `--deploy-target railway` | Deploy on Railway. See the risks in [choosing-options.md](docs/choosing-options.md). |
 | `--dry-run` | Show the plan. Make no changes. |
 | `--preflight` | Check your logins and tools. Make no changes. |
+| `--resume` | Continue a partial run from `.bootstrap-state.json`. |
 | `--json` | Print one JSON result for agents and scripts. Put it before `create-app`. |
 
-Run `.venv/bin/agentic-core create-app --help` for every option.
+Run `.venv/bin/agentic-app-bootstrap create-app --help` for every option.
+
+### Known limits
+
+- `--variant static-dashboard` generates neither a frontend nor the FastAPI entry point that the default Dockerfile needs. Use the default variant for a web app.
+- `--no-db` removes the database package that FastAPI imports at startup. Keep Postgres enabled for backend apps.
+- Omit explicit default ports in `APP_BASE_URL`, such as `:443` for HTTPS. They can break Google sign-in and CLI key approval.
+
+### Other bootstrap commands
+
+| Command | Effect |
+| --- | --- |
+| `agentic-app-bootstrap list-apps` | Read the local bootstrap registry and print JSON. |
+| `agentic-app-bootstrap agent-context` | Print the bootstrap CLI's commands and options as JSON. |
+| `agentic-app-bootstrap admin init-keystore` | Store the Logto admin credential in an encrypted file. |
+| `agentic-app-bootstrap teardown <name>` | Delete the app's recorded Railway and Logto resources after confirmation. Manage Render resources in Render. |
 
 ## Change how an app looks
 
-Each app has one design-token file: `frontend/src/design/tokens.ts`. It holds the colors for light mode and dark mode, the fonts, spacing, corner radii, shadows, motion, and the phone, tablet, and desktop breakpoints. Edit that file to change the look of the whole app. The app's `DESIGN.md` gives the rules. Use the `/impeccable` skill to choose your own visual direction.
+The starter runs in desktop and mobile browsers.
+
+Open the generated app folder in your coding agent. Set up the [Impeccable skill](https://impeccable.style/docs/).
+
+1. Run `$impeccable init` in the agent. Update `PRODUCT.md` with who will use the app and what they need to do.
+2. Run `$impeccable shape <screen>` to plan the first screen. Agree on the visual direction with the agent. Record that direction in the starter `DESIGN.md`.
+3. Ask the agent to apply the design to the React frontend. Keep shared design values such as colors, fonts, and spacing in `frontend/src/design/tokens.ts`.
+4. Open the Vite dev URL in a browser. Check light and dark mode at desktop and phone widths.
+
+<details>
+<summary>See the generated frontend</summary>
+
+| Sign-in in dark mode | Welcome in light mode |
+| --- | --- |
+| ![Default Google sign-in screen in dark mode](docs/screenshots/sign-in-dark.png) | ![Default signed-in welcome screen in light mode](docs/screenshots/welcome-light.png) |
+
+[Setup screen before Google is configured](docs/screenshots/setup-light.png) · [Welcome screen at phone width in dark mode](docs/screenshots/welcome-mobile-dark.png)
+
+These are local captures of the generated app. The welcome screens use a sample user.
+
+</details>
+
+## Add an AI provider
+
+Choose the provider and SDK for your app. Run the SDK in FastAPI so the browser, CLI, and MCP server use the app's existing API.
+
+1. Add the provider's variable name to the generated app's `.env.example`. Leave its value empty.
+2. Set the real key in the backend process environment. For local work, use the app's gitignored `.env`. On Render, use the web service's **Environment** page.
+3. Read the key from backend settings. If your local SDK reads the process environment directly, start Uvicorn with `--env-file .env`.
+
+Keep keys out of Git, frontend code, logs, and agent chat. An agent can prepare the variable name and code. The operator adds the value to the backend environment.
 
 ## For agents
 
 - Any coding agent that can run shell commands works: Claude Code, Codex, Grok, Muse, Antigravity, and others.
-- Agents run `agentic-core --json create-app <name> --scaffolded-by agent` and read one JSON result.
+- Agents run `agentic-app-bootstrap --json create-app <name> --scaffolded-by agent` and read one JSON result.
 - Every app has its own CLI and MCP server. With Google sign-in they use agent keys, never Google tokens.
 - To explain a concept to a person who is new to coding, use the [beginner guide](docs/beginner-guide.md).
 - See the [agent manual](docs/agent-manual.md).
-- `agentic-core` and the apps it creates no longer load `~/.agentic-apps.env`. If you have that file, move the values you still need into `.env` in this checkout (for the CLI) or into each app's own `.env`. Then delete the old file.
+- `agentic-app-bootstrap` and the apps it creates no longer load `~/.agentic-apps.env`. If you have that file, move the values you still need into `.env` in this checkout (for the CLI) or into each app's own `.env`. Then delete the old file.
 - An app made before `AGENTS.md` became the guide can have edited rules in `CLAUDE.md`. After `copier update`, `CLAUDE.md` has conflict markers. Move the app's own rules into `AGENTS.md`. Then make `CLAUDE.md` the new short file: the title, `@AGENTS.md`, and one note. `AGENTS.md` keeps any lines that you added to it.
 
 ## Other options: Logto and Railway
 
-Google sign-in on Render is the default because it is the simplest. It keeps no API tokens on your computer: `gh` and `render` keep their own logins, and the Google sign-in settings go on the Render service.
+The default bootstrap uses your existing `gh` and `render` logins. Put the production Google sign-in settings on the Render service.
 
-[Logto](https://logto.io) is an open-source sign-in service that you host yourself. Use it when you want one sign-in for all your apps, or when you need the Expo mobile app. `create-app` sets up Logto automatically only with the Railway target. On Render, you register the Logto app by hand. Logto needs more setup:
+[Logto](https://logto.io) is an open-source sign-in service that you host yourself. Use it when you want one account across several apps. With Railway, `create-app` registers the app using your Logto admin credentials. With Render, register the app in Logto yourself. Then configure the generated app with its own Logto credentials.
 
 1. Deploy your own Logto instance. See the [Logto docs](https://docs.logto.io).
-2. In the Logto Admin Console, create a Machine-to-Machine app with the "Logto Management API access" role. `agentic-core` uses it to create each app's sign-in resources.
+2. In the Logto Admin Console, create a Machine-to-Machine app with the "Logto Management API access" role. `agentic-app-bootstrap` uses it to create each app's sign-in resources.
 3. Copy `.env.example` to `.env`. Fill in the Logto section.
 4. Store the Machine-to-Machine secret in an encrypted file. Then delete `LOGTO_M2M_APP_SECRET` from `.env`. Keep `LOGTO_M2M_APP_ID`:
 
    ```bash
-   .venv/bin/agentic-core admin init-keystore
+   .venv/bin/agentic-app-bootstrap admin init-keystore
    ```
 
 5. Create the app. Use your own domain for the API identifiers (`https://<app>.<domain>/api`):
 
    ```bash
-   .venv/bin/agentic-core create-app my-app --deploy-target railway --auth-provider logto \
+   .venv/bin/agentic-app-bootstrap create-app my-app --deploy-target railway --auth-provider logto \
      --platform-domain your-domain.example --railway-workspace "your workspace"
    ```
 
@@ -212,7 +297,7 @@ The Railway target also needs `railway login` and a `RAILWAY_API_TOKEN` in `.env
 | [choosing-options.md](docs/choosing-options.md) | You consider Logto or Railway. |
 | [docs/README.md](docs/README.md) | You need every other guide. |
 
-## Work on `agentic-core` itself
+## Work on `agentic-app-bootstrap` itself
 
 ```bash
 .venv/bin/pip install -e ".[dev]"
@@ -220,7 +305,7 @@ The Railway target also needs `railway login` and a `RAILWAY_API_TOKEN` in `.env
 .venv/bin/ruff check .
 ```
 
-- `agentic_core/`: the `agentic-core` command (Typer)
+- `agentic_core/`: the `agentic-app-bootstrap` command (Typer)
 - `templates/mini-app/`: the Copier template for new apps
 - `tests/`: template, bootstrap, and integration tests
 - `docs/`: guides. Start at [docs/README.md](docs/README.md).

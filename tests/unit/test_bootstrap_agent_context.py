@@ -38,6 +38,7 @@ class TestAgentContextEnvelope:
     def test_generate_returns_tool_name(self):
         env = agent_context.generate(cli.app, version=__version__)
         assert env["tool"] == "agentic-core"
+        assert env["cli"]["name"] == "agentic-app-bootstrap"
 
     def test_generate_returns_version(self):
         env = agent_context.generate(cli.app, version=__version__)

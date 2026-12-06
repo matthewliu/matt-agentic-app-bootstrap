@@ -1,0 +1,79 @@
+import json
+import logging
+import sys
+from pathlib import Path
+from time import perf_counter
+from traceback import StackSummary, walk_tb
+from uuid import uuid4
+
+from starlette.datastructures import MutableHeaders
+from starlette.responses import JSONResponse
+from starlette.types import ASGIApp, Message, Receive, Scope, Send
+
+logger = logging.getLogger(__name__)
+if not logger.handlers:
+    logger.addHandler(logging.StreamHandler(sys.stdout))
+logger.setLevel(logging.INFO)
+logger.propagate = False
+
+HTTP_METHODS = {"GET", "HEAD", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"}
+
+
+class RequestLoggingMiddleware:
+    def __init__(self, app: ASGIApp):
+        self.app = app
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        if scope["type"] != "http":
+            await self.app(scope, receive, send)
+            return
+
+        request_id = uuid4().hex
+        started = perf_counter()
+        status: int | None = None
+        error_type: str | None = None
+        frames: list[dict[str, str | int | None]] = []
+
+        async def send_response(message: Message) -> None:
+            nonlocal status
+            if message["type"] == "http.response.start":
+                status = message["status"]
+                MutableHeaders(scope=message)["X-Request-ID"] = request_id
+            await send(message)
+
+        try:
+            await self.app(scope, receive, send_response)
+        except Exception as exc:
+            error_type = type(exc).__name__
+            summary = StackSummary.extract(walk_tb(exc.__traceback__), limit=-4, lookup_lines=False)
+            frames = [
+                {"file": Path(frame.filename).name, "line": frame.lineno}
+                for frame in summary
+            ]
+            if status is not None:
+                # End a broken stream without passing exception text to the server log.
+                raise RuntimeError("HTTP response failed after it started") from None
+            response = JSONResponse(
+                {"detail": "Internal server error"},
+                status_code=500,
+            )
+            try:
+                await response(scope, receive, send_response)
+            except Exception:
+                raise RuntimeError("HTTP error response failed to send") from None
+        finally:
+            if status is not None:
+                method = scope["method"]
+                event = {
+                    "type": "http_request",
+                    "request_id": request_id,
+                    "method": method if method in HTTP_METHODS else "OTHER",
+                    "route": getattr(scope.get("route"), "path", None),
+                    "status": status,
+                    "duration_ms": round((perf_counter() - started) * 1000, 2),
+                }
+                if error_type is not None:
+                    event["error_type"] = error_type
+                    event["frames"] = frames
+                level = logging.ERROR if error_type is not None or status >= 500 else logging.INFO
+                logger.log(level, json.dumps(event))

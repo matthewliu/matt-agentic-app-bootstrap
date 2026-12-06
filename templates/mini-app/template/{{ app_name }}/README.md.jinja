@@ -26,7 +26,7 @@ docker compose up -d db
 {{ app_name }}-migrate
 {% endif %}
 # Run the development server
-uvicorn app.main:app --reload
+uvicorn app.main:app --reload --no-access-log
 ```
 
 The API is now running at [http://localhost:8000](http://localhost:8000).
@@ -52,6 +52,31 @@ Both routes are off by default and return 404. To turn them on, set `LLMS_TXT_PU
 - **No `llms-full.txt`.** The template has no long public text to expand into a second file.
 - **A static `frontend/public/llms.txt` is not served.** The backend route takes `/llms.txt` first and returns 404 while the setting is empty.
 - `/openapi.json`, `/docs`, and `/redoc` are a separate matter. They list every route, including protected ones, and they are public today. llms.txt does not link to them.
+
+{% endif %}{% if include_backend %}## Backend logs
+
+The app writes one JSON log line for each HTTP response. It records the method, route template, status, duration, and a server-generated request ID. A route template looks like `/items/{id}`. This log does not include the actual item ID, query string, request body, or credentials.
+
+Copy `X-Request-ID` from a response. Search for that ID in the {% if deploy_target == 'render' %}Render service's **Logs** page{% else %}Railway service logs{% endif %} or the local terminal. The error log includes the exception type and up to four file names and line numbers. The app returns a generic error message to the caller. Use `--no-access-log` when you start Uvicorn so its separate access log does not print raw URLs.
+
+{% if include_frontend %}## Umami web analytics
+
+The app sends no analytics until you set `UMAMI_WEBSITE_ID`. Create one website for this app in Umami. Copy its website ID. A website ID is public.
+
+1. Set `UMAMI_WEBSITE_ID` {% if deploy_target == 'render' %}on the Render service's **Environment** page{% else %}in the Railway service's **Variables** tab{% endif %}. For local development, use the app's `.env`.
+2. For self-hosted Umami, set `UMAMI_SEND_URL` to your instance's HTTPS `/api/send` URL. Umami Cloud uses `https://gateway.umami.is/api/send` by default.
+3. Finish configuring sign-in for the web app.
+4. Open the sign-in page. Check **Realtime** in Umami for a page view.
+
+The app tracks the sign-in screen and the signed-in welcome screen. To add a screen, use `usePageView` in `frontend/src/analytics.ts` with a fixed label. It sends the hostname and route. It leaves out query strings, fragments, referrers, and user IDs. Umami receives the browser's connection details. Keep the list limited to routes that contain no personal data. Self-hosted collectors must allow browser requests from your app's origin. See the [Umami data collection guide](https://docs.umami.is/docs/api/sending-stats).
+
+{% endif %}## Add an AI provider
+
+Install the SDK for the model your app uses. Call the SDK from the FastAPI backend. Add the provider's environment variable name to `.env.example` with an empty value.
+
+Set the real key in the backend process environment. Use this app's gitignored `.env` for local development. {% if deploy_target == 'render' %}Use **Environment** on the Render service in production.{% else %}Use **Variables** on the Railway service in production.{% endif %} To read the key through `settings`, add a `SecretStr` field to `app/config.py`. If the SDK reads the process environment directly during local development, add `--env-file .env` to the Uvicorn command.
+
+Keep AI keys out of Git, frontend and mobile bundles, logs, and agent chat. The agent can prepare the code and setting name. The operator adds the real value.
 
 {% endif %}## Development
 
@@ -238,8 +263,6 @@ Do not turn on SQL logging in production. Keep `echo=False` in `app/db/engine.py
 | 403 `missing_actor_sub_header` / `actor_mismatch` | The actor header is missing, or it names a different person than the key. | Send the key's own actor. |
 | 403 `missing_scope` | A read-only key tried to write. | Run `{{ app_name }} login --write`, or create a break-glass key with `--write`. |
 | 429 `rate_limited` / `too_many_pending_requests` | Too many `login` attempts from one address, or too many open logins. | Wait a few minutes, then run `login` again. |
-
-This app has no mobile app. Google sign-in for the Expo app is not built yet.
 {% endif %}
 ## Deployment
 {% if deploy_target == 'render' %}
@@ -377,9 +400,9 @@ JSON
 
 {% endif %}## Per-App Token Isolation
 
-This app inherits the eight per-app isolation invariants from `agentic-core`'s
+This app inherits the eight per-app isolation invariants from `agentic-app-bootstrap`'s
 `docs/SECURITY.md`. They are day-1 architectural constraints, not aspirational
-goals — Track C tests in `agentic-core` enforce them mechanically. The labels
+goals — Track C tests in `agentic-app-bootstrap` enforce them mechanically. The labels
 below match the canonical spec; grep for "Invariant N" to cross-reference.
 
 {% if auth_provider == 'google' %}- **Invariant 1 — Per-app agent credentials.** Agent keys exist only in this app: in its own database (keys from `login`) and in its `AGENT_CREDENTIALS` (break-glass keys). Both hold hashes only. Each key acts for one person, and a key from another app never matches.

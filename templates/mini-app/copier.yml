@@ -60,12 +60,6 @@ auth_provider:
     - "logto"
   help: "Sign-in provider — google (Google sign-in, new default) or logto (legacy)."
 
-include_mobile:
-  type: bool
-  default: "{{ include_frontend and auth_provider != 'google' }}"
-  help: "Include Expo React Native mobile app (requires frontend; not available with Google sign-in yet)"
-  validator: "{% if include_mobile and not include_frontend %}Mobile requires frontend (include_frontend must be true){% elif include_mobile and auth_provider == 'google' %}Mobile is not supported with Google sign-in yet (set include_mobile to false){% endif %}"
-
 github_user:
   type: str
   default: ""
@@ -115,7 +109,7 @@ variant:
     - "full"
     - "lightweight-api"
     - "static-dashboard"
-  help: "Template variant — full (FastAPI+frontend+mobile), lightweight-api (FastAPI only), or static-dashboard."
+  help: "Template variant — full (FastAPI+frontend), lightweight-api (FastAPI only), or static-dashboard."
 
 with_auth:
   type: bool

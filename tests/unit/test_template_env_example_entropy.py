@@ -40,7 +40,6 @@ def _render(tmp_path: Path, *, app_name: str, **overrides) -> Path:
         "app_name": app_name,
         "app_description": "entropy test",
         "include_frontend": False,
-        "include_mobile": False,
         "github_user": "testuser",
         "logto_endpoint": "https://logto.example.com",
         **overrides,

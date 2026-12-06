@@ -145,7 +145,7 @@ class TestCreateAppFlags:
         assert seen["progress"] is None
         assert json.loads(result.stdout)["status"] == "success"
 
-    def test_no_mobile_reaches_orchestrator(self, runner, monkeypatch):
+    def test_legacy_no_mobile_flag_still_works(self, runner, monkeypatch):
         seen: dict[str, object] = {}
 
         def _spy(slug, **kwargs):
@@ -168,7 +168,7 @@ class TestCreateAppFlags:
         )
 
         assert result.exit_code == 0
-        assert seen["with_mobile"] is False
+        assert "with_mobile" not in seen
         assert callable(seen["progress"])
 
     def test_manual_run_has_no_built_in_workspace(
@@ -237,14 +237,13 @@ class TestCreateAppFlags:
         assert seen["railway_workspace"] == "Configured workspace"
 
     def test_help_lists_canonical_r11_flags(self, runner):
-        """--help must show every R11-canonical flag name."""
+        """Help lists the active flags and hides the retired mobile flag."""
         result = runner.invoke(cli.app, ["create-app", "--help"])
         assert result.exit_code == 0
         for flag in (
             "--no-auth",
             "--no-db",
             "--no-frontend",
-            "--no-mobile",
             "--no-railway",
             "--no-github",
             "--with-auth",
@@ -256,6 +255,7 @@ class TestCreateAppFlags:
             assert flag in plain(result.stdout), (
                 f"{flag} missing from --help output"
             )
+        assert "--no-mobile" not in plain(result.stdout)
 
     def test_old_no_logto_flag_is_rejected_with_migration_hint(self, runner):
         """R11: --no-logto removed; reject with a hint suggesting --no-auth."""

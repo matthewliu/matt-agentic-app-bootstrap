@@ -70,7 +70,7 @@ def test_repo_docs_use_no_mermaid():
     ],
 )
 def test_generated_app_gets_the_right_diagrams_and_links(copier_copy, data, expected):
-    app = copier_copy(app_name="diag-app", include_mobile=False, **data)
+    app = copier_copy(app_name="diag-app", **data)
     diagrams = app / "docs" / "diagrams"
     shipped = {p.stem for p in diagrams.glob("*.svg")} if diagrams.exists() else set()
     assert shipped == expected

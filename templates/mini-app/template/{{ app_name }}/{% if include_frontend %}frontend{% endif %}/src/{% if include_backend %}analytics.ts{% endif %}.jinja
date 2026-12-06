@@ -1,0 +1,45 @@
+import { useEffect, useRef } from "react";
+
+type AnalyticsConfig = { website_id: string; send_url: string };
+// Keep these labels static. Never send a path with an item ID or user data.
+type Page = "/" | "/login";
+let configRequest: Promise<AnalyticsConfig | null> | undefined;
+
+async function trackPageView(page: Page) {
+  if (navigator.doNotTrack === "1" || ("globalPrivacyControl" in navigator
+      && navigator.globalPrivacyControl === true)) return;
+
+  configRequest ??= fetch("/api/analytics/config", {
+    credentials: "omit",
+    referrerPolicy: "no-referrer",
+  }).then(response => response.ok ? response.json() : null).catch(() => null);
+
+  const config = await configRequest;
+  if (!config?.website_id || !config.send_url) return;
+
+  await fetch(config.send_url, {
+    method: "POST",
+    credentials: "omit",
+    referrerPolicy: "no-referrer",
+    redirect: "error",
+    keepalive: true,
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      type: "event",
+      payload: {
+        website: config.website_id,
+        hostname: window.location.hostname,
+        url: page,
+      },
+    }),
+  }).catch(() => { /* A blocked tracker must not affect the app. */ });
+}
+
+export function usePageView(page: Page) {
+  const tracked = useRef(false);
+  useEffect(() => {
+    if (tracked.current) return;
+    tracked.current = true;
+    void trackPageView(page);
+  }, [page]);
+}

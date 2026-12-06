@@ -5,9 +5,8 @@ from contextlib import asynccontextmanager
 from pathlib import Path
 {% endif %}
 
-from fastapi import FastAPI, Request
+from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import JSONResponse
 {% if auth_provider == 'google' %}from starlette.middleware.sessions import SessionMiddleware
 {% endif %}{% if include_frontend %}
 from fastapi.staticfiles import StaticFiles
@@ -16,7 +15,9 @@ from fastapi.staticfiles import StaticFiles
 {% if auth_provider == 'google' %}from app.auth.middleware import session_middleware_kwargs
 {% endif %}from app.config import settings
 from app.db.engine import engine
-{% if auth_provider == 'google' %}from app.routes import auth, cli_login, cli_pages, health, items, llms_txt
+from app.request_logging import RequestLoggingMiddleware
+{% if include_frontend %}from app.routes import analytics
+{% endif %}{% if auth_provider == 'google' %}from app.routes import auth, cli_login, cli_pages, health, items, llms_txt
 {% else %}from app.routes import health, items, llms_txt
 {% endif %}
 
@@ -67,10 +68,7 @@ app.add_middleware(
 app.add_middleware(SessionMiddleware, **session_middleware_kwargs())
 {% endif %}
 
-@app.exception_handler(Exception)
-async def generic_exception_handler(request: Request, exc: Exception):
-    """Return sanitized 500 errors — never expose stack traces or ORM details."""
-    return JSONResponse(status_code=500, content={"detail": "Internal server error"})
+app.add_middleware(RequestLoggingMiddleware)
 
 # Routers
 app.include_router(health.router)
@@ -82,7 +80,7 @@ app.include_router(cli_login.router)
 {% endif %}app.include_router(items.router, prefix="/api")
 # GET /llms.txt: off (404) until LLMS_TXT_PUBLIC_URL is set.
 app.include_router(llms_txt.router)
-{% if include_frontend %}
+{% if include_frontend %}app.include_router(analytics.router, prefix="/api")
 
 # WARNING: All API routers must be included BEFORE this catch-all.
 # Routes registered after this point will be silently shadowed.

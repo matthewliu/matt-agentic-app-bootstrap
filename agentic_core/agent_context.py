@@ -3,12 +3,12 @@
 # When editing the ``generate`` / ``_command_info`` / ``_split_params`` / ``_option_flag``
 # implementation here, edit the template's twin (and vice versa). The module-level
 # constants ``AUTH_INFO`` and ``ERROR_CODES`` legitimately differ between the two
-# sides because the auth contract is inherently per-tool — ``agentic-core`` is the
+# sides because the auth contract is inherently per-tool — ``agentic-app-bootstrap`` is the
 # bootstrap admin CLI, generated apps are per-app Logto M2M. Re-extract to a
 # shared package in v2 (see R16).
 """Agent-context introspection — emit the v1 envelope from a Typer app.
 
-Coding agents read ``agentic-core agent-context --json`` once per session to
+Coding agents read ``agentic-app-bootstrap agent-context --json`` once per session to
 discover every command, arg, option, and exit-code contract — without
 hard-coding command names in agent prompts.
 
@@ -92,7 +92,7 @@ SLUG_GLOSSARY: dict[str, str] = {
 
 
 # R1 passphrase transport contract: agents read this to know how to hand the
-# keystore passphrase to ``agentic-core create-app``. Two paths are supported,
+# keystore passphrase to ``agentic-app-bootstrap create-app``. Two paths are supported,
 # and the env-var path was explicitly removed in the spec review because env
 # is readable via ``/proc/<pid>/environ`` for the scaffold's lifetime.
 PASSPHRASE_TRANSPORT_INFO: str = (
@@ -112,8 +112,8 @@ KEYSTORE_PATH_RESOLUTION: list[str] = [
 ]
 
 
-# Auth metadata for ``agentic-core`` itself. Unlike the per-app template (which
-# describes per-app Logto M2M + actor-sub header), ``agentic-core`` is the
+# Auth metadata for ``agentic-app-bootstrap`` itself. Unlike the per-app template (which
+# describes per-app Logto M2M + actor-sub header), ``agentic-app-bootstrap`` is the
 # *bootstrap admin* CLI: it uses the ``agentic-core-admin`` Logto M2M
 # application against the Logto Management API to create/delete per-app Logto
 # applications, and decrypts long-lived operator credentials from the local
@@ -121,7 +121,7 @@ KEYSTORE_PATH_RESOLUTION: list[str] = [
 # can check it against the code for drift.
 AUTH_INFO: dict[str, Any] = {
     "description": (
-        "Bootstrap admin. ``agentic-core`` mints a Logto Management API token "
+        "Bootstrap admin. ``agentic-app-bootstrap`` mints a Logto Management API token "
         "with the ``agentic-core-admin`` M2M application (credentials in "
         "``LOGTO_M2M_APP_ID``/``LOGTO_M2M_APP_SECRET`` against "
         "``LOGTO_ENDPOINT``) to provision per-app Logto applications, API "
@@ -130,7 +130,7 @@ AUTH_INFO: dict[str, Any] = {
         "admin keystore (resolved per R7 — see ``keystore_path_resolution``). "
         "The keystore passphrase is read per R1 — see "
         "``passphrase_transport``. No per-app actor-sub header applies — "
-        "``agentic-core`` does not call generated apps' runtime APIs."
+        "``agentic-app-bootstrap`` does not call generated apps' runtime APIs."
     ),
     "audit_log": None,
     "passphrase_transport": PASSPHRASE_TRANSPORT_INFO,
@@ -168,10 +168,10 @@ def generate(app: typer.Typer, version: str) -> dict[str, Any]:
 
     return {
         "schema_version": 1,
-        "tool": "agentic-core",
+        "tool": "agentic-core",  # Stable identifier in schema version 1.
         "version": version,
         "cli": {
-            "name": app.info.name or "agentic-core",
+            "name": app.info.name or "agentic-app-bootstrap",
             "version": version,
             "description": description,
         },

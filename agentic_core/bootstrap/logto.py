@@ -1,4 +1,4 @@
-"""Logto Management API client for agentic-core bootstrap.
+"""Logto Management API client for agentic-app-bootstrap bootstrap.
 
 Ported from ``scripts/register-logto-app.py`` with three R6 hardening
 additions over the original shell-companion script:

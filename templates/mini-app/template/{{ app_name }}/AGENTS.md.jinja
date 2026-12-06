@@ -19,12 +19,10 @@ This file is the project guide for every coding agent. `CLAUDE.md` imports it, s
 - **Auth:** {% if auth_provider == 'google' %}Google sign-in (server-side OpenID Connect with Authlib) and a signed session cookie for people; agent keys for the CLI and MCP server{% else %}Logto JWT middleware (ES384, JWKS caching){% endif %}
 - **Database:** PostgreSQL (production), SQLite/aiosqlite (testing)
 {% if include_frontend %}- **Frontend:** Vite + React + TypeScript + Tailwind CSS + shadcn/ui. Read `DESIGN.md` before UI work; all design values live in `frontend/src/design/tokens.ts`.
-{% endif %}{% if include_mobile %}- **Mobile:** Expo SDK 52 + React Native + Expo Router + @logto/rn
-- **Monorepo:** pnpm workspaces (frontend, mobile, shared)
 {% endif %}
 ## Commands
 ```bash
-uvicorn app.main:app --reload      # Backend dev server
+uvicorn app.main:app --reload --no-access-log      # Backend dev server
 pytest                              # Run tests
 ruff check .                        # Lint
 {% if include_db %}docker compose up -d db && {{ app_name }}-migrate  # Local Postgres, then alembic migrations (reads .env)
@@ -32,9 +30,6 @@ ruff check .                        # Lint
 cd frontend && pnpm test            # Frontend tests
 cd frontend && npx tsc --noEmit     # Type-check (MUST pass before deploy)
 npx shadcn@latest add button card input badge dialog dropdown-menu  # Add UI components
-{% endif %}{% if include_mobile %}npx expo start                       # Mobile dev server (from mobile/)
-npx expo start --clear               # Mobile dev (after changing EXPO_PUBLIC_* vars)
-eas build --profile preview --platform ios  # Build for device testing (install eas-cli first: npm i -g eas-cli)
 {% endif %}```
 
 ## Architecture
@@ -48,8 +43,6 @@ eas build --profile preview --platform ios  # Build for device testing (install 
 | `app/config.py` | Pydantic Settings (env vars / .env) |
 {% if include_cli %}| `app/cli/`{% if include_backend %}, `app/mcp_server/`{% endif %} | Per-app CLI{% if include_backend %} and stdio MCP server (`{{ app_name }}-mcp`){% endif %}. `cli/operations.py` holds the shared typed operations; `cli/client.py` is the only HTTP client |
 {% endif %}{% if include_frontend %}| `frontend/` | Vite + React SPA with {% if auth_provider == 'google' %}Google sign-in through the backend (`src/auth.tsx`){% else %}Logto auth{% endif %} |
-{% endif %}{% if include_mobile %}| `mobile/` | Expo + React Native mobile app |
-| `shared/` | Shared TS types + API client (peerDeps for react) |
 {% endif %}
 ## Key Patterns
 - **Auth:** Routes use `Depends(get_or_create_user_profile)` for user context. `require_scope()` exists but is not wired — **TODO: add scope enforcement before production**
@@ -67,7 +60,7 @@ eas build --profile preview --platform ios  # Build for device testing (install 
 - `render.yaml` is a Render Blueprint. It is the only deploy definition. Do not create services by hand. First deploy: open `https://render.com/deploy?repo=<github-url>`, or use New > Blueprint in the dashboard. If no deploy starts, start one manual deploy.
 - A `render.yaml` change merged to `main` syncs to the live services. Deploys wait for CI (`autoDeployTrigger: checksPass`).
 {% if include_db %}- Migrations run as the pre-deploy command (`{{ app_name }}-migrate`, which runs `alembic upgrade head` with no arguments; Render drops pre-deploy arguments on Docker services). The database accepts no external connections (`ipAllowList: []`). For manual database work, use the service Shell tab or `render ssh`.
-{% endif %}{% if include_backend %}- {% if auth_provider == 'google' %}Sign-in uses Google. Until `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, and `AUTH_ALLOWED_EMAILS` are set on the service, protected routes return 503 `auth_not_configured`. Render generates `SESSION_SECRET`. `/health` returns 200. Setup steps: README, section "Google sign-in".{% else %}Auth is not configured. Protected routes return 503 `auth_not_configured` until a follow-up `agentic-core` auth command provisions Logto. `/health` returns 200.{% endif %}
+{% endif %}{% if include_backend %}- {% if auth_provider == 'google' %}Sign-in uses Google. Until `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, and `AUTH_ALLOWED_EMAILS` are set on the service, protected routes return 503 `auth_not_configured`. Render generates `SESSION_SECRET`. `/health` returns 200. Setup steps: README, section "Google sign-in".{% else %}Auth is not configured. Protected routes return 503 `auth_not_configured` until a follow-up `agentic-app-bootstrap` auth command provisions Logto. `/health` returns 200.{% endif %}
 {% endif %}- Never add CLI-only secrets to `render.yaml`. Render passes every service env var to the Docker build.
 {% endif %}{% if include_frontend %}{% if deploy_target == 'railway' %}
 ## Deployment (Railway)
@@ -96,21 +89,6 @@ If Railway blocks a deploy for a CVE:
 {% endif %}
 ### Type sync contract
 When you add a field to a backend Pydantic model, update three places: `app/models/`, the TypeScript interface (`shared/types/api.ts` in a monorepo, else `frontend/src/types/`), and the frontend test fixtures that use it. The Dockerfile `tsc` step catches a missed interface or fixture, but only after a wasted deploy. It does not catch a missed Pydantic field.
-{% endif %}{% if include_mobile %}
-## Mobile Development Process
-
-Before implementing ANY mobile screen, open the corresponding web page and match every visual detail.
-
-- `EXPO_PUBLIC_*` vars are in `eas.json` env blocks and `mobile/.env` — NOT {{ 'Render' if deploy_target == 'render' else 'Railway' }} env vars
-- After changing `EXPO_PUBLIC_*` vars, restart Metro with `npx expo start --clear`
-- Use `@expo/vector-icons/Ionicons` for icons (not SVG components)
-- Do NOT add `react-native-svg`, `react-native-keyboard-controller`, or `expo-dev-client`
-
-### If EAS Build Fails
-- **Apple developer account:** Must be configured in EAS (run `eas credentials`)
-- **Bundle ID conflict:** If `com.agenticapps.{{ app_name | lower | replace('-', '') | replace('_', '') }}` is taken, change in `app.json`
-- **Missing EXPO_PUBLIC_* values:** Check `eas.json` env blocks — placeholders must be replaced with real values
-- **pnpm resolution error:** Run `pnpm install` from monorepo root to regenerate lockfile
 {% endif %}
 ## Environment Variables
 See `.env.example`. Key ones:
@@ -126,23 +104,22 @@ See `.env.example`. Key ones:
 {% endif %}- `CORS_ORIGINS` — Comma-separated allowed origins{% if deploy_target == 'render' %}. Leave it unset on Render: the app then allows only `RENDER_EXTERNAL_URL`{% endif %}
 {% if include_frontend and auth_provider == 'logto' %}- `VITE_LOGTO_APP_ID` / `VITE_LOGTO_ENDPOINT` / `VITE_LOGTO_API_RESOURCE` — Frontend auth (in `frontend/.env`)
 {% endif %}
-## Agentic Core (Sibling Repo)
+## Agentic App Bootstrap (Sibling Repo)
 
-This app was bootstrapped from the `agentic-core` checkout that created it (by default the sibling folder `../agentic-core/`). That repo holds:
-- **Bootstrap CLI** (`agentic-core create-app`) — the tool that created this app
-{% if auth_provider == 'google' %}- **Resume** — re-run `agentic-core create-app <slug> --resume` from the `agentic-core` checkout (the folder with its `.env`) to pick up where a previous run left off
-{% else %}- **Logto Management API client** (`agentic_core/bootstrap/logto.py`) — can be invoked from Python to re-register or update this app's Logto config; or re-run `agentic-core create-app <slug> --resume` from the `agentic-core` checkout (the folder with its `.env`) to pick up where a previous run left off
-{% endif %}- **Deployment lessons** (`docs/lessons-mobile-deployment.md`) — 24 hard-won lessons from prior apps. Read this before debugging deploy issues.
-{% if deploy_target == 'render' and auth_provider == 'google' %}- **No shared credentials** — the app reads only its own `.env` and the process environment. Keep secrets in this app's `.env` or on the Render service.
-{% elif deploy_target == 'render' %}- **Platform credentials** — `LOGTO_ENDPOINT`, `LOGTO_M2M_APP_ID`, and `PLATFORM_DOMAIN` belong to `agentic-core`, not to this app: keep them in the `.env` of the `agentic-core` checkout and run it from there. The Logto admin secret lives only in the encrypted keystore. Do NOT copy any of them into this repo's `.env`. `app/config.py` reads only this app's `.env` and the process environment.
+This app was bootstrapped from the `agentic-app-bootstrap` checkout that created it (by default the sibling folder `../agentic-app-bootstrap/`). That repo holds:
+- **Bootstrap CLI** (`agentic-app-bootstrap create-app`) — the tool that created this app
+{% if auth_provider == 'google' %}- **Resume** — re-run `agentic-app-bootstrap create-app <slug> --resume` from the `agentic-app-bootstrap` checkout (the folder with its `.env`) to pick up where a previous run left off
+{% else %}- **Logto Management API client** (`agentic_core/bootstrap/logto.py`) — can be invoked from Python to re-register or update this app's Logto config; or re-run `agentic-app-bootstrap create-app <slug> --resume` from the `agentic-app-bootstrap` checkout (the folder with its `.env`) to pick up where a previous run left off
+{% endif %}{% if deploy_target == 'render' and auth_provider == 'google' %}- **No shared credentials** — the app reads only its own `.env` and the process environment. Keep secrets in this app's `.env` or on the Render service.
+{% elif deploy_target == 'render' %}- **Platform credentials** — `LOGTO_ENDPOINT`, `LOGTO_M2M_APP_ID`, and `PLATFORM_DOMAIN` belong to `agentic-app-bootstrap`, not to this app: keep them in the `.env` of the `agentic-app-bootstrap` checkout and run it from there. The Logto admin secret lives only in the encrypted keystore. Do NOT copy any of them into this repo's `.env`. `app/config.py` reads only this app's `.env` and the process environment.
 {% elif auth_provider == 'google' %}- **No shared credentials** — the app reads only its own `.env` and the process environment. Keep secrets in this app's `.env` or on the Railway service.
 {% else %}
 ### Platform Credentials
 
-The Logto Management API and Railway API credentials belong to `agentic-core`, not to this app. Keep them in the `.env` of the `agentic-core` checkout and run `agentic-core` from there, or export them in your shell. Do NOT copy them into this repo's `.env`.
+The Logto Management API and Railway API credentials belong to `agentic-app-bootstrap`, not to this app. Keep them in the `.env` of the `agentic-app-bootstrap` checkout and run `agentic-app-bootstrap` from there, or export them in your shell. Do NOT copy them into this repo's `.env`.
 
-Credentials that `agentic-core` uses:
-- `LOGTO_ENDPOINT` / `LOGTO_M2M_APP_ID` / `PLATFORM_DOMAIN` — Logto Management API (create/delete apps, manage roles, scopes, API resources). `LOGTO_M2M_APP_SECRET` is needed only once, for `agentic-core admin init-keystore`; delete it from `.env` and the shell after that command
+Credentials that `agentic-app-bootstrap` uses:
+- `LOGTO_ENDPOINT` / `LOGTO_M2M_APP_ID` / `PLATFORM_DOMAIN` — Logto Management API (create/delete apps, manage roles, scopes, API resources). `LOGTO_M2M_APP_SECRET` is needed only once, for `agentic-app-bootstrap admin init-keystore`; delete it from `.env` and the shell after that command
 - `RAILWAY_API_TOKEN` — Railway API (manage services, env vars, deployments)
 
 `app/config.py` reads this app's `.env` and the process environment via pydantic-settings. No manual `load_dotenv` needed for app code — just use `from app.config import settings`.

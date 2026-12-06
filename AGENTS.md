@@ -1,6 +1,6 @@
-# Agentic Bootstrap (`agentic-core`)
+# Agentic App Bootstrap (`agentic-app-bootstrap`)
 
-`agentic-core` is a Python CLI and a Copier template. One command creates a new FastAPI app with Google sign-in, a React frontend, a CLI, an MCP server, tests, CI, and a Render Blueprint. This repo is not a deployable app. Read `README.md` for the user view and `PRODUCT.md` for scope.
+`agentic-app-bootstrap` is a Python CLI and a Copier template. One command creates a new FastAPI app with Google sign-in, a React frontend, a CLI, an MCP server, tests, CI, and a Render Blueprint. This repo is not a deployable app. Read `README.md` for the user view and `PRODUCT.md` for scope.
 
 This file is the project guide for every coding agent. `CLAUDE.md` imports it (`@AGENTS.md`), so add rules here, not there.
 
@@ -21,11 +21,11 @@ python3 -m venv .venv && .venv/bin/pip install -e ".[dev]"     # needs 3.12+; el
 .venv/bin/python -m pytest tests/unit -q                         # faster, no app installs
 .venv/bin/ruff check .                                           # lint
 
-.venv/bin/agentic-core create-app <name> --no-github --no-deploy # local app only
-.venv/bin/agentic-core create-app <name> --description "..."     # GitHub repo + validated render.yaml
-.venv/bin/agentic-core create-app <name> --dry-run               # plan only, no changes
-.venv/bin/agentic-core create-app <name> --preflight             # check logins and tools only
-.venv/bin/agentic-core --json create-app <name> --scaffolded-by agent
+.venv/bin/agentic-app-bootstrap create-app <name> --no-github --no-deploy # local app only
+.venv/bin/agentic-app-bootstrap create-app <name> --description "..."     # GitHub repo + validated render.yaml
+.venv/bin/agentic-app-bootstrap create-app <name> --dry-run               # plan only, no changes
+.venv/bin/agentic-app-bootstrap create-app <name> --preflight             # check logins and tools only
+.venv/bin/agentic-app-bootstrap --json create-app <name> --scaffolded-by agent
 ```
 
 ## Defaults
@@ -33,7 +33,7 @@ python3 -m venv .venv && .venv/bin/pip install -e ".[dev]"     # needs 3.12+; el
 | Choice | Default | Other option |
 | --- | --- | --- |
 | Hosting | Render: one `render.yaml` Blueprint per app. The person applies it; the CLI creates no paid resource. | `--deploy-target railway` (risky; creates paid resources itself) |
-| Sign-in | Google OpenID Connect, server-side, signed HttpOnly session cookie, `AUTH_ALLOWED_EMAILS` allowlist | `--auth-provider logto` (supported; self-hosted Logto; needed for the mobile app) |
+| Sign-in | Google OpenID Connect, server-side, signed HttpOnly session cookie, `AUTH_ALLOWED_EMAILS` allowlist | `--auth-provider logto` (supported; self-hosted Logto) |
 | Agent auth | Per-app agent keys (`agk.<id>.<secret>`). A person runs `<app> login` and approves in the browser; the key hash goes in the app's `agent_keys` table. `AGENT_CREDENTIALS` holds break-glass and headless keys. | Logto M2M client credentials |
 | Data | One Postgres per app | — |
 | Design | One token file per app: `frontend/src/design/tokens.ts`, explained in the app's `DESIGN.md` | — |
@@ -54,7 +54,7 @@ Render became the default on 2026-11-05 after Railway's October 2026 environment
 - **Keep Logto output byte-identical when you change template auth.** Gate Google-only text with inline Jinja (`{% if auth_provider == 'google' %}line\n{% endif %}`). Copier does not trim block tags, so a tag on its own line adds a blank line to Logto apps.
 - **The deploy target comes from command-line flags only.** A `RAILWAY_WORKSPACE` value in `.env` never selects Railway. `--no-railway` or `--railway-workspace` on the command line still select Railway, so existing agent scripts keep working.
 - **The Copier default for `auth_provider` stays `logto`.** The CLI passes `google`. This stops `copier update` from changing old apps.
-- **`AGENTS.md` is the agent guide, here and in generated apps. `CLAUDE.md` only imports it.** Codex and Muse read `AGENTS.md` first, and Muse ignores `CLAUDE.md` when both exist, so a rule kept only in `CLAUDE.md` reaches Claude alone. Generated `AGENTS.md` for a Render app without mobile must stay under 100 lines. `tests/unit/test_claude_scaffolding.py` checks that shape for both sign-in options, with and without a frontend. Railway apps with a frontend and Logto apps with mobile are over the limit; those options are due for removal.
+- **`AGENTS.md` is the agent guide, here and in generated apps. `CLAUDE.md` only imports it.** Codex and Muse read `AGENTS.md` first, and Muse ignores `CLAUDE.md` when both exist, so a rule kept only in `CLAUDE.md` reaches Claude alone. Generated `AGENTS.md` for a Render app must stay under 100 lines. `tests/unit/test_claude_scaffolding.py` checks that shape for both sign-in options, with and without a frontend. Railway apps with a frontend are over the limit.
 - **Design values live only in the app's `frontend/src/design/tokens.ts`.** `tailwind.config.ts` reads it; tests reject hex colors in `index.css`.
 - **Diagrams use the `diagram-design` skill, never Mermaid.** Each diagram is a `.html` source plus an exported `.svg` in `docs/diagrams/`. The style is `docs/diagrams/diagram-style.md` (marker: `.diagram-design`). Some diagrams also ship in the template; `tests/unit/test_template_diagrams.py` fails when the copies differ.
 - **Mocks do not prove a CLI integration.** Run one live smoke test for a change to `gh`, `render`, or `railway` calls. See `.claude/memory/testing.md`.

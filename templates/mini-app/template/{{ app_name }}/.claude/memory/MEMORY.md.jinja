@@ -1,9 +1,8 @@
 # {{ app_name }} Memory
 
 ## Platform Context
-This app was bootstrapped from `agentic-core` (Copier template + bootstrap script), by default the sibling folder `../agentic-core/`. For cross-cutting deployment and infrastructure lessons, see:
-- `../agentic-core/docs/lessons-mobile-deployment.md` — 22 hard-won lessons from prior apps
-- `../agentic-core/.claude/memory/` — Shared patterns, security, debugging, deployment
+This app was bootstrapped from `agentic-app-bootstrap` (Copier template + bootstrap script), by default the sibling folder `../agentic-app-bootstrap/`. For cross-cutting deployment and infrastructure lessons, see:
+- `../agentic-app-bootstrap/.claude/memory/` — Shared patterns, security, debugging, deployment
 
 ## Known Gotchas (from prior apps)
 These issues hit multiple sibling apps. They're encoded in the template defaults, but worth knowing:
@@ -33,7 +32,7 @@ These issues hit multiple sibling apps. They're encoded in the template defaults
 {% else %}### Auth (Logto)
 - **ES384 signing** — Logto uses ES384 (EC P-384), not RS256. JWKS validation configured for this.
 - **SPA auth guard** — Uses `useRef(wasAuthenticated)` to prevent redirect loops during Logto's async callback.
-- **Two+ Logto apps** — Traditional Web (backend) + SPA (frontend) + optionally Native (mobile) + M2M (agents). All created by bootstrap.
+- **Two+ Logto apps** — Traditional Web (backend) + SPA (frontend) + M2M (agents). All created by bootstrap.
 {% endif %}
 ## Architecture Decisions
 <!-- Record key decisions made during development -->

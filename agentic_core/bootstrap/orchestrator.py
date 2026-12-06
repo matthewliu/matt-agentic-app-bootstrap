@@ -1,6 +1,6 @@
 """Bootstrap orchestrator — wires keystore → logto → github → railway → template.
 
-This module is the single integration seam for ``agentic-core create-app``.
+This module is the single integration seam for ``agentic-app-bootstrap create-app``.
 Each external concern lives in its own sibling module
 (:mod:`agentic_core.bootstrap.keystore`,
 :mod:`agentic_core.bootstrap.logto`,
@@ -143,7 +143,7 @@ DEFAULT_APP_DESCRIPTION = "A mini-app"
 PLACEHOLDER_PLATFORM_DOMAIN = "example.com"
 
 #: Render target: settings the operator sets on the service before sign-in
-#: works. Names only; the values never pass through agentic-core.
+#: works. Names only; the values never pass through agentic-app-bootstrap.
 RENDER_AUTH_REQUIRED_SETTINGS = (
     "GOOGLE_CLIENT_ID",
     "GOOGLE_CLIENT_SECRET",
@@ -152,7 +152,6 @@ RENDER_AUTH_REQUIRED_SETTINGS = (
 
 #: Render target: what the generated app does not support yet.
 RENDER_AUTH_LIMITATIONS = (
-    "No mobile app: Google sign-in for the Expo app is not built yet.",
     "Agents (the app CLI and MCP server) need an agent key; see the app README.",
 )
 
@@ -188,7 +187,7 @@ def _sanitized_env() -> dict[str, str]:
 
 
 def _default_output_dir() -> Path:
-    """Return the folder that holds the agentic-core checkout.
+    """Return the folder that holds the agentic-app-bootstrap checkout.
 
     New apps become siblings of the checkout, wherever it is cloned. This is
     the same folder that ``list-apps`` and ``teardown`` scan by default. Do not
@@ -467,7 +466,6 @@ def orchestrate_create_app(
     with_auth: bool = True,
     with_db: bool = True,
     with_frontend: bool = True,
-    with_mobile: bool = True,
     with_railway: bool = True,
     with_logto: bool = True,
     with_github: bool = True,
@@ -506,7 +504,6 @@ def orchestrate_create_app(
         For ``full`` and ``lightweight-api``, this is implicitly True.
       with_db: Skip Postgres provisioning if False (template-level).
       with_frontend: Render the web frontend for the ``full`` variant.
-      with_mobile: Render the Expo mobile app for the ``full`` variant.
       with_railway: ``--no-railway`` opt-out for local dev only.
       with_logto: ``--no-auth`` opt-out — skips keystore decrypt + Logto.
         For ``static-dashboard --no-auth``, callers pass
@@ -526,7 +523,7 @@ def orchestrate_create_app(
         and surfaced in the result envelope so agent callers + list-apps
         can distinguish.
       output_dir: Where Copier renders the template. ``None`` ⇒ a sibling
-        directory next to the agentic-core repo.
+        directory next to the agentic-app-bootstrap repo.
       state_path: Where the ``.bootstrap-state.json`` lives. ``None`` ⇒
         ``<output_dir>/<slug>/.bootstrap-state.json``.
       template_dir: Copier source. ``None`` ⇒ the repo's
@@ -726,12 +723,12 @@ def orchestrate_create_app(
     # after preflight, so a failed preflight leaves nothing on disk.
     # ------------------------------------------------------------------
     if output_dir is None:
-        # Sibling to the agentic-core checkout: <checkout parent>/<slug>
+        # Sibling to the agentic-app-bootstrap checkout: <checkout parent>/<slug>
         output_dir = _default_output_dir()
     output_dir = Path(output_dir)
     # Railway links are directory-scoped. Provision from the target app
     # directory from the first Railway command onward so `railway init` never
-    # links the agentic-core repo (or whichever directory invoked this CLI).
+    # links the agentic-app-bootstrap repo (or whichever directory invoked this CLI).
     app_dir = output_dir / slug
 
     if state_path is None:
@@ -1427,7 +1424,7 @@ def orchestrate_create_app(
         # Push per-app Logto vars to Railway so the deployed app can auth.
         # All names are slug-prefixed (Invariant 1) so the generated app's
         # client.py + middleware can locate them without colliding with the
-        # admin-side ``LOGTO_*`` namespace used by ``agentic-core`` itself.
+        # admin-side ``LOGTO_*`` namespace used by ``agentic-app-bootstrap`` itself.
         #
         # Finding 5: source each NON-secret value from `logto_result` on a fresh
         # run, else from the incrementally-persisted `state_obj.resource_ids` on
@@ -1768,14 +1765,6 @@ def orchestrate_create_app(
             "platform_domain": platform_domain,
             "logto_endpoint": _resolve_logto_endpoint(logto_endpoint, platform_domain),
             "include_frontend": variant == "full" and with_frontend,
-            # The mobile scaffold needs Logto and assumes Railway URLs.
-            "include_mobile": (
-                variant == "full"
-                and with_frontend
-                and with_mobile
-                and provider == "logto"
-                and not is_render
-            ),
             "with_auth": with_auth and provider == "logto" and (with_logto or is_render),
             "with_db": with_db,
             "deploy_target": target,

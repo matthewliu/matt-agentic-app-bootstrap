@@ -45,7 +45,6 @@ def _render(
     with_auth: bool = True,
     app_name: str = "demo-app",
     include_frontend: bool = False,
-    include_mobile: bool = False,
     deploy_target: str = "railway",
 ) -> Path:
     """Render the template and return the path to the rendered app dir."""
@@ -58,7 +57,6 @@ def _render(
             "app_name": app_name,
             "app_description": "smoke",
             "include_frontend": include_frontend,
-            "include_mobile": include_mobile,
             "github_user": "testuser",
             "logto_endpoint": "https://logto.example.com",
             "with_auth": with_auth,

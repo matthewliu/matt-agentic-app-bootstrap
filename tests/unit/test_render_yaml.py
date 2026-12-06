@@ -31,7 +31,6 @@ def render_full(copier_copy):
     return copier_copy(
         app_name=SLUG,
         include_frontend=True,
-        include_mobile=False,
         deploy_target="render",
     )
 
@@ -98,7 +97,7 @@ class TestRenderBlueprintFull:
 class TestRenderBlueprintNoDb:
     def test_no_database_no_predeploy_no_env_vars(self, copier_copy):
         app_dir = copier_copy(
-            app_name=SLUG, include_frontend=True, include_mobile=False,
+            app_name=SLUG, include_frontend=True,
             deploy_target="render", with_db=False,
         )
         bp = _blueprint(app_dir)
@@ -120,16 +119,16 @@ class TestDefaultTarget:
 # KTD10: Docker image and certifi floor
 # ---------------------------------------------------------------------------
 
-# (variant, include_frontend, include_mobile)
+# (variant, include_frontend)
 VARIANTS = [
-    pytest.param("full", True, True, id="full"),
-    pytest.param("full", False, False, id="full-no-frontend"),
-    pytest.param("lightweight-api", False, False, id="lightweight-api"),
-    pytest.param("static-dashboard", True, False, id="static-dashboard"),
+    pytest.param("full", True, id="full"),
+    pytest.param("full", False, id="full-no-frontend"),
+    pytest.param("lightweight-api", False, id="lightweight-api"),
+    pytest.param("static-dashboard", True, id="static-dashboard"),
 ]
 
 
-def _render_variant(tmp_path, variant, include_frontend, include_mobile, target) -> Path:
+def _render_variant(tmp_path, variant, include_frontend, target) -> Path:
     """Render through the orchestrator's in-process wrapper.
 
     The Copier CLI fixture cannot render static-dashboard: two gated backend
@@ -144,7 +143,6 @@ def _render_variant(tmp_path, variant, include_frontend, include_mobile, target)
         data={
             "app_name": SLUG,
             "include_frontend": include_frontend,
-            "include_mobile": include_mobile,
             "github_user": "testuser",
             "logto_endpoint": "https://logto.example.com",
             "deploy_target": target,
@@ -160,12 +158,12 @@ def _node_tag_ok(tag: str) -> bool:
 
 
 class TestDockerfileCaAdvisory:
-    @pytest.mark.parametrize(("variant", "include_frontend", "include_mobile"), VARIANTS)
+    @pytest.mark.parametrize(("variant", "include_frontend"), VARIANTS)
     @pytest.mark.parametrize("target", ["railway", "render"])
     def test_dockerfile_patched(
-        self, tmp_path, variant, include_frontend, include_mobile, target
+        self, tmp_path, variant, include_frontend, target
     ):
-        app_dir = _render_variant(tmp_path, variant, include_frontend, include_mobile, target)
+        app_dir = _render_variant(tmp_path, variant, include_frontend, target)
         dockerfile = (app_dir / "Dockerfile").read_text()
         stages = re.split(r"^FROM ", dockerfile, flags=re.M)[1:]
         node_stages = [s for s in stages if s.startswith("node:")]

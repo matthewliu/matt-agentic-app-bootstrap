@@ -1,0 +1,67 @@
+import json
+import traceback
+from uuid import UUID
+
+import pytest
+from fastapi import FastAPI
+from fastapi.testclient import TestClient
+
+from app.request_logging import RequestLoggingMiddleware, logger
+
+
+def test_request_logs_use_server_id_and_route_template(caplog, monkeypatch):
+    app = FastAPI()
+    app.add_middleware(RequestLoggingMiddleware)
+
+    @app.get("/items/{name}")
+    def item(name: str):
+        if name == "broken":
+            raise RuntimeError("private prompt text")
+        return {"ok": True}
+
+    monkeypatch.setattr(logger, "handlers", [caplog.handler])
+    monkeypatch.setattr(logger, "disabled", False)
+    caplog.set_level("INFO", logger=logger.name)
+    with TestClient(app) as client:
+        ok = client.get("/items/private-value?key=query-secret", headers={
+            "Authorization": "Bearer private-token",
+            "X-Request-ID": "client-controlled-id",
+        })
+        failed = client.get("/items/broken")
+
+    assert ok.status_code == 200
+    assert failed.status_code == 500
+    assert failed.json() == {"detail": "Internal server error"}
+    records = [
+        json.loads(record.message) for record in caplog.records if record.name == logger.name
+    ]
+    assert [record["status"] for record in records] == [200, 500]
+    assert records[1]["error_type"] == "RuntimeError"
+    assert records[1]["frames"][-1]["file"] == "test_request_logging.py"
+    assert records[1]["frames"][-1]["line"] > 0
+    for response, record in zip((ok, failed), records, strict=True):
+        assert UUID(record["request_id"]).hex == response.headers["X-Request-ID"]
+        assert record["route"] == "/items/{name}"
+        assert record["duration_ms"] >= 0
+    for value in ("private-value", "query-secret", "private-token", "private prompt text",
+                  "client-controlled-id"):
+        assert value not in json.dumps(records)
+
+
+async def test_failed_error_response_does_not_expose_exception_messages():
+    async def app(scope, receive, send):
+        raise ValueError("private prompt text")
+
+    async def receive():
+        return {"type": "http.disconnect"}
+
+    async def send(message):
+        raise OSError("private transport details")
+
+    scope = {"type": "http", "method": "GET"}
+    with pytest.raises(RuntimeError, match="HTTP error response failed to send") as error:
+        await RequestLoggingMiddleware(app)(scope, receive, send)
+
+    formatted = "".join(traceback.format_exception(error.value))
+    assert "private prompt text" not in formatted
+    assert "private transport details" not in formatted

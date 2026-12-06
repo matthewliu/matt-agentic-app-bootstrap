@@ -1,0 +1,31 @@
+from uuid import UUID
+
+from fastapi import APIRouter, Response
+from pydantic import BaseModel, HttpUrl, ValidationError
+
+from app.config import settings
+
+router = APIRouter()
+
+
+class AnalyticsConfig(BaseModel):
+    website_id: UUID
+    send_url: HttpUrl
+
+
+@router.get("/analytics/config", include_in_schema=False)
+async def analytics_config(response: Response) -> AnalyticsConfig | None:
+    response.headers["Cache-Control"] = "no-store"
+    if not settings.umami_website_id.strip():
+        return None
+    try:
+        config = AnalyticsConfig(
+            website_id=settings.umami_website_id.strip(),
+            send_url=settings.umami_send_url.strip(),
+        )
+    except ValidationError:
+        return None
+    url = config.send_url
+    if url.scheme != "https" or url.username or url.password or url.query or url.fragment:
+        return None
+    return config

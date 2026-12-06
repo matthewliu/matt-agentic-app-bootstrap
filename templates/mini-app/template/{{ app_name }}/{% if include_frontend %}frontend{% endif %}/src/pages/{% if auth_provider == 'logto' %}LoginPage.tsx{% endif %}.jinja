@@ -1,7 +1,9 @@
-import { useLogto } from "@logto/react";
+{% if include_backend %}import { usePageView } from "../analytics";
+{% endif %}import { useLogto } from "@logto/react";
 
 export default function LoginPage() {
-  const { signIn, isAuthenticated } = useLogto();
+{% if include_backend %}  usePageView("/login");
+{% endif %}  const { signIn, isAuthenticated } = useLogto();
 
   // Already authenticated — redirect home
   if (isAuthenticated) {

@@ -1,27 +1,27 @@
-# Agent Manual — Using `agentic-core` and the Bootstrap Pipeline
+# Agent Manual — Using `agentic-app-bootstrap` and the Bootstrap Pipeline
 
 **Audience:** coding agents (Claude Code, Codex, Grok, Muse, Antigravity, and others) operating against this repo and its scaffolded sibling apps.
 
-**TL;DR:** Two surfaces matter to you. (1) The `agentic-core` Typer CLI in *this* repo scaffolds new apps end-to-end. (2) Every scaffolded sibling app gets its own Typer CLI with an `agent-context` introspection command — that's how you discover and call per-app commands. Both surfaces emit a stable JSON envelope on stdout when invoked with `--json`. You should never parse human-readable output.
+**TL;DR:** Two surfaces matter to you. (1) The `agentic-app-bootstrap` Typer CLI in *this* repo scaffolds new apps end-to-end. (2) Every scaffolded sibling app gets its own Typer CLI with an `agent-context` introspection command — that's how you discover and call per-app commands. Both surfaces emit a stable JSON envelope on stdout when invoked with `--json`. You should never parse human-readable output.
 
 ---
 
 ## 1. Mental Model (one paragraph)
 
-`agentic-core` is the **factory**. It creates new sibling apps next to this repo. By default, each app gets its own GitHub repo, a `render.yaml` Blueprint for Render (web service plus its own Postgres), Google sign-in for people, and agent keys for agents. Each app also gets its own Typer CLI and MCP server. **Agent isolation is fully per-app:** an agent key for App A cannot authorize a call to App B. A Google app shares no sign-in state with other apps. Logto apps (`--auth-provider logto`) share one Logto account for people but still issue per-app tokens. Read `AGENTS.md`, "Security boundaries", before you change anything that touches sign-in or agent credentials.
+`agentic-app-bootstrap` is the **factory**. It creates new sibling apps next to this repo. By default, each app gets its own GitHub repo, a `render.yaml` Blueprint for Render (web service plus its own Postgres), Google sign-in for people, and agent keys for agents. Each app also gets its own Typer CLI and MCP server. **Agent isolation is fully per-app:** an agent key for App A cannot authorize a call to App B. A Google app shares no sign-in state with other apps. Logto apps (`--auth-provider logto`) share one Logto account for people but still issue per-app tokens. Read `AGENTS.md`, "Security boundaries", before you change anything that touches sign-in or agent credentials.
 
 ---
 
 ## 2. The two surfaces
 
-### 2A. `agentic-core` (this repo) — for scaffolding apps
+### 2A. `agentic-app-bootstrap` (this repo) — for scaffolding apps
 
 | What | Where |
 |---|---|
 | Entry point | `agentic_core/cli.py` (Typer) |
-| Install | `python3 -m venv .venv && .venv/bin/pip install -e .` (Python 3.12 or newer) → exposes `agentic-core` |
-| Discover surface | `agentic-core --json agent-context` |
-| Primary command | `agentic-core --json create-app <slug> --scaffolded-by agent` |
+| Install | `python3 -m venv .venv && .venv/bin/pip install -e .` (Python 3.12 or newer) → exposes `agentic-app-bootstrap` |
+| Discover surface | `agentic-app-bootstrap --json agent-context` |
+| Primary command | `agentic-app-bootstrap --json create-app <slug> --scaffolded-by agent` |
 
 ### 2B. The per-app CLI (in each scaffolded sibling app) — for talking to the app
 
@@ -119,15 +119,15 @@ Read `error_code` (stable, machine-readable) alongside `retryable`:
 > Sections 4 and 5 describe the Logto (Railway target) recipe. A new app on the default Render target uses Google sign-in for people and agent keys for agents. It has no Logto client. See `docs/google-auth-setup-guide.md` and the app's README, section "Google sign-in".
 
 **Prerequisites the human has done for you:**
-- `agentic-core` is installed (CLI on PATH)
+- `agentic-app-bootstrap` is installed (CLI on PATH)
 - `~/.agentic-core/admin.keystore.json` exists (Logto admin secret)
-- `./.env` (in the folder where you run `agentic-core`) or the shell has `LOGTO_M2M_APP_ID`, `RAILWAY_API_TOKEN`, etc.
+- `./.env` (in the folder where you run `agentic-app-bootstrap`) or the shell has `LOGTO_M2M_APP_ID`, `RAILWAY_API_TOKEN`, etc.
 - `gh` and `railway` CLIs are authenticated
 
 **Step 1: Discover the surface.**
 
 ```bash
-agentic-core --json agent-context
+agentic-app-bootstrap --json agent-context
 ```
 
 Output: full Typer tree (commands, args, options, exit codes). Cache this once per session.
@@ -135,14 +135,14 @@ Output: full Typer tree (commands, args, options, exit codes). Cache this once p
 **Step 2: Dry-run first.** Always. Validates flags, checks slug, returns a synthetic envelope describing what *would* happen — without any external calls.
 
 ```bash
-agentic-core --json create-app notes --dry-run --description "Personal notes" \
+agentic-app-bootstrap --json create-app notes --dry-run --description "Personal notes" \
   --deploy-target railway --auth-provider logto --platform-domain <your-domain>
 ```
 
 **Step 3: Real run.**
 
 ```bash
-agentic-core --json create-app notes \
+agentic-app-bootstrap --json create-app notes \
   --description "Personal notes" \
   --deploy-target railway --auth-provider logto --platform-domain <your-domain> \
   --variant full \
@@ -212,7 +212,7 @@ curl -s "$NOTES_API_RESOURCE/things" \
 Alongside the HTTP API, every app ships a Typer CLI mounted at `app/cli/`. This is the **preferred** agent surface because:
 
 - The CLI handles the machine credential for you. It calls the app's HTTP API with that credential, so the API's auth and per-user scope apply.
-- Same envelope contract as `agentic-core`
+- Same envelope contract as `agentic-app-bootstrap`
 - Discoverable via `<app-name> --json agent-context`. The envelope lists each typed operation under `operations`, with input and output JSON Schemas.
 
 ```bash
@@ -273,7 +273,7 @@ The Logto credential also needs `<APP_UPPER>_API_URL` and `<APP_UPPER>_USER_SUB`
 ## 7. Listing existing apps
 
 ```bash
-agentic-core --json list-apps
+agentic-app-bootstrap --json list-apps
 ```
 
 Returns a registry of all scaffolded apps with their Logto/GitHub/Railway resource IDs. Read-only — does not call any external API. Use this to discover what apps you have credentials for.
@@ -285,7 +285,7 @@ Returns a registry of all scaffolded apps with their Logto/GitHub/Railway resour
 Before a real scaffold, you can validate that every credential, CLI login, token, and the admin keystore are present and usable — **without creating anything**:
 
 ```bash
-agentic-core --json create-app <slug> --preflight
+agentic-app-bootstrap --json create-app <slug> --preflight
 ```
 
 - Exit `0` (`status: success`) → all checks pass; the real run won't fail on missing creds.
@@ -300,7 +300,7 @@ Preflight honours the same provider opt-outs as `create-app` (`--no-railway`, `-
 `teardown` is a **manual, destructive escape hatch** that deletes the per-app resources a scaffold created: the Logto SPA app, M2M app, API resource, and user, plus the Railway project (which subsumes its Postgres + domain).
 
 ```bash
-agentic-core --json teardown <slug> --yes
+agentic-app-bootstrap --json teardown <slug> --yes
 ```
 
 **Hard guarantees (enforced in code, not just docs):**
@@ -356,33 +356,33 @@ A successful teardown also **removes the state file** so a later `--resume` does
 ## 11. Quick reference
 
 ```bash
-# Discover what agentic-core can do
-agentic-core --json agent-context
+# Discover what agentic-app-bootstrap can do
+agentic-app-bootstrap --json agent-context
 
 # Dry-run a new app
-agentic-core --json create-app <slug> --dry-run
+agentic-app-bootstrap --json create-app <slug> --dry-run
 
 # Real scaffold, default target (Google sign-in on Render; no keystore)
-agentic-core --json create-app <slug> --description "..." --scaffolded-by agent
+agentic-app-bootstrap --json create-app <slug> --description "..." --scaffolded-by agent
 
 # Real scaffold, Logto on Railway (see docs/choosing-options.md for the risks)
-agentic-core --json create-app <slug> \
+agentic-app-bootstrap --json create-app <slug> \
   --description "..." \
   --deploy-target railway --auth-provider logto --platform-domain <your-domain> \
   --scaffolded-by agent \
   --passphrase-fd 3 3<<< "$KEYSTORE_PASSPHRASE"
 
 # Validate creds/CLIs/tokens/keystore only — create nothing
-agentic-core --json create-app <slug> --preflight
+agentic-app-bootstrap --json create-app <slug> --preflight
 
 # Resume a partial scaffold
-agentic-core --json create-app <slug> --resume
+agentic-app-bootstrap --json create-app <slug> --resume
 
 # List existing apps + their resource IDs
-agentic-core --json list-apps
+agentic-app-bootstrap --json list-apps
 
 # Tear down an app's Logto + Railway resources (never GitHub; --yes required in --json mode)
-agentic-core --json teardown <slug> --yes
+agentic-app-bootstrap --json teardown <slug> --yes
 
 # Discover what a scaffolded app can do
 <app-name> --json agent-context

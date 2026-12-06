@@ -1,4 +1,4 @@
-"""Preflight credential validation for ``agentic-core create-app`` (§R6 / SC4).
+"""Preflight credential validation for ``agentic-app-bootstrap create-app`` (§R6 / SC4).
 
 Before the orchestrator touches ANY external system (keystore decrypt,
 Logto, GitHub, Railway), :func:`run_preflight` verifies that every
@@ -234,7 +234,7 @@ def run_preflight(
                 exit_code=EXIT_MISCONFIG,
                 message=(
                     f"{ENV_RAILWAY_API_TOKEN} is not set in the environment. "
-                    "Set it in ./.env (the folder where you run agentic-core) or export it."
+                    "Set it in the bootstrap checkout's .env file or export it."
                 ),
             )
 
@@ -252,7 +252,7 @@ def run_preflight(
                 exit_code=EXIT_MISCONFIG,
                 message=(
                     f"{ENV_LOGTO_M2M_APP_ID} is not set (and no --admin-app-id given). "
-                    "Set it in ./.env (the folder where you run agentic-core) or export it."
+                    "Set it in the bootstrap checkout's .env file or export it."
                 ),
             )
         # Logto API identifiers are https://<slug>.<platform_domain>/api.
