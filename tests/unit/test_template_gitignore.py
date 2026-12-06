@@ -15,7 +15,7 @@ Every variant must render the same patterns, so the test renders ``full``
 (the only variant shipping today; static-dashboard and lightweight-api land
 with Task #15) and grep on the resulting file.
 
-When the wrapper from Task #6 (``agentic_core.bootstrap.template``) accepts
+When the wrapper from Task #6 (``agentic_app_bootstrap.bootstrap.template``) accepts
 the unknown variants, we still render via the public ``copier.run_copy``
 API directly to avoid coupling this gate to Track A's wrapper internals.
 """

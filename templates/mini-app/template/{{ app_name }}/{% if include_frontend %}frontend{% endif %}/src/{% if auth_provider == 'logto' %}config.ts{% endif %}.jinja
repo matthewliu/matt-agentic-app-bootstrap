@@ -31,7 +31,7 @@ export function getLogtoConfig(): LogtoConfigResult {
       appId,
       resources: LOGTO_API_RESOURCE ? [LOGTO_API_RESOURCE] : [],
       // These must be scope names that exist on the Logto API resource.
-      // agentic_core.bootstrap.logto.create_scopes provisions exactly
+      // agentic_app_bootstrap.bootstrap.logto.create_scopes provisions exactly
       // `read` and `write`; requesting anything else yields a token
       // without it and the backend 403s on missing_scope.
       scopes: ["read", "write"],

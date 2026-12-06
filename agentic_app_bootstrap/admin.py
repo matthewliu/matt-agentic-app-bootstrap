@@ -20,7 +20,7 @@ R20 two-phase UX:
   3. Summarize what will be encrypted (id + target path, NEVER the secret).
      Ask ``typer.confirm`` unless ``--yes`` is passed.
   4. Write the encrypted envelope atomically with mode 0600 via
-     :func:`agentic_core.bootstrap.keystore.write_keystore_atomic`.
+     :func:`agentic_app_bootstrap.bootstrap.keystore.write_keystore_atomic`.
   5. Verify locally: re-read the file, decrypt with the same passphrase,
      assert byte-equality with the original secret. Catches any silent
      write or encryption bug *before* we tell the operator it's safe to
@@ -36,7 +36,7 @@ R20 two-phase UX:
 Stdout discipline (R2):
 
   - In pretty mode: all human output is Rich on the stderr-bound
-    :data:`agentic_core.output.console`.
+    :data:`agentic_app_bootstrap.output.console`.
   - In ``--json`` mode: the final stdout line is exactly one JSON object
     describing success / failure. All Rich output still goes to stderr.
 
@@ -62,8 +62,8 @@ from typing import Any
 
 import typer
 
-from agentic_core import output
-from agentic_core.bootstrap import keystore, logto
+from agentic_app_bootstrap import output
+from agentic_app_bootstrap.bootstrap import keystore, logto
 
 
 # Env vars read for the M2M credential. Defined as constants so the
@@ -291,7 +291,7 @@ def init_keystore(
 
     # Read ./.env like create-app does, so the README
     # setup (values in .env) works. Exported shell values still win.
-    from agentic_core.cli import _load_env_files
+    from agentic_app_bootstrap.cli import _load_env_files
 
     _load_env_files()
 

@@ -1,7 +1,7 @@
 """Integration test — generated app's per-app CLI emits the agent-context v1 envelope (task #18).
 
 Renders the mini-app Copier template end-to-end via the in-process wrapper
-(``agentic_core.bootstrap.template.render_template``), then exercises the
+(``agentic_app_bootstrap.bootstrap.template.render_template``), then exercises the
 rendered ``app/cli/`` subpackage two ways:
 
 1.  **Import-based** (always runs, fast): adds the rendered app dir to
@@ -41,7 +41,7 @@ from pathlib import Path
 import pytest
 from typer.testing import CliRunner
 
-from agentic_core.bootstrap import template as template_mod
+from agentic_app_bootstrap.bootstrap import template as template_mod
 
 
 REPO_ROOT = Path(__file__).parent.parent.parent

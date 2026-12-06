@@ -20,7 +20,7 @@ from __future__ import annotations
 
 from unittest import mock
 
-from agentic_core.bootstrap import orchestrator
+from agentic_app_bootstrap.bootstrap import orchestrator
 from tests.unit.test_bootstrap_orchestrator import _patch_all
 
 
@@ -163,7 +163,7 @@ def test_end_to_end_structural_verify_failure_leaves_state_and_is_non_retryable(
     """SC3/R8 boundary: if the deployed app is structurally broken (verify auth
     401), the pipeline does NOT declare success — it fails non-retryable and
     leaves the state file for inspection (never deletes it)."""
-    from agentic_core.output_schema import FailureEnvelope
+    from agentic_app_bootstrap.output_schema import FailureEnvelope
 
     _patch_all(
         monkeypatch,

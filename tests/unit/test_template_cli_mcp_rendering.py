@@ -14,7 +14,7 @@ from pathlib import Path
 
 import pytest
 
-from agentic_core.bootstrap import template as template_mod
+from agentic_app_bootstrap.bootstrap import template as template_mod
 
 REPO_ROOT = Path(__file__).parent.parent.parent
 TEMPLATE_DIR = REPO_ROOT / "templates" / "mini-app"

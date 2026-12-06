@@ -1,4 +1,4 @@
-"""Tests for ``agentic_core.bootstrap.template``.
+"""Tests for ``agentic_app_bootstrap.bootstrap.template``.
 
 Covers PERF-004 (Copier invoked in-process — no subprocess shell-out), the
 three template variants (full, lightweight-api, static-dashboard once Task
@@ -20,7 +20,7 @@ from unittest.mock import patch
 
 import pytest
 
-from agentic_core.bootstrap import template as template_mod
+from agentic_app_bootstrap.bootstrap import template as template_mod
 
 
 REPO_ROOT = Path(__file__).parent.parent.parent
@@ -32,7 +32,7 @@ class TestInProcessInvocation:
 
     def test_calls_copier_run_copy(self, tmp_path: Path):
         # AC: copier.run_copy() invoked in-process.
-        with patch("agentic_core.bootstrap.template.run_copy") as mock_run:
+        with patch("agentic_app_bootstrap.bootstrap.template.run_copy") as mock_run:
             template_mod.render_template(
                 template_dir=TEMPLATE_DIR,
                 output_dir=tmp_path / "out",
@@ -43,7 +43,7 @@ class TestInProcessInvocation:
 
     def test_does_not_shell_out_to_copier(self, tmp_path: Path):
         # AC: subprocess.run is NOT called with 'copier' arg.
-        with patch("agentic_core.bootstrap.template.run_copy"), patch(
+        with patch("agentic_app_bootstrap.bootstrap.template.run_copy"), patch(
             "subprocess.run"
         ) as mock_subprocess:
             template_mod.render_template(
@@ -79,7 +79,7 @@ class TestVariantDispatch:
 
     @pytest.mark.parametrize("variant", ["full", "lightweight-api", "static-dashboard"])
     def test_variant_passed_through_to_data(self, tmp_path: Path, variant: str):
-        with patch("agentic_core.bootstrap.template.run_copy") as mock_run:
+        with patch("agentic_app_bootstrap.bootstrap.template.run_copy") as mock_run:
             template_mod.render_template(
                 template_dir=TEMPLATE_DIR,
                 output_dir=tmp_path / "out",
@@ -96,7 +96,7 @@ class TestVariantDispatch:
             )
 
     def test_default_variant_is_full(self, tmp_path: Path):
-        with patch("agentic_core.bootstrap.template.run_copy") as mock_run:
+        with patch("agentic_app_bootstrap.bootstrap.template.run_copy") as mock_run:
             template_mod.render_template(
                 template_dir=TEMPLATE_DIR,
                 output_dir=tmp_path / "out",
@@ -122,7 +122,7 @@ class TestDataForwarding:
     """
 
     def test_forwards_supplied_data(self, tmp_path: Path):
-        with patch("agentic_core.bootstrap.template.run_copy") as mock_run:
+        with patch("agentic_app_bootstrap.bootstrap.template.run_copy") as mock_run:
             template_mod.render_template(
                 template_dir=TEMPLATE_DIR,
                 output_dir=tmp_path / "out",
@@ -144,7 +144,7 @@ class TestDataForwarding:
         # copier.run_copy expects src as str; output dir accepts Path|str.
         # We normalize to str inside render_template for consistency.
         out = tmp_path / "out"
-        with patch("agentic_core.bootstrap.template.run_copy") as mock_run:
+        with patch("agentic_app_bootstrap.bootstrap.template.run_copy") as mock_run:
             template_mod.render_template(
                 template_dir=TEMPLATE_DIR,
                 output_dir=out,
@@ -161,7 +161,7 @@ class TestDataForwarding:
         # Copier's _tasks (venv + pip install + git init) to fire during
         # tests/agent runs — the orchestrator handles those steps
         # separately and they wreck test isolation.
-        with patch("agentic_core.bootstrap.template.run_copy") as mock_run:
+        with patch("agentic_app_bootstrap.bootstrap.template.run_copy") as mock_run:
             template_mod.render_template(
                 template_dir=TEMPLATE_DIR,
                 output_dir=tmp_path / "out",

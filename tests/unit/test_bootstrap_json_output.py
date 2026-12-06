@@ -30,9 +30,9 @@ import pytest
 from pydantic import ValidationError
 from typer.testing import CliRunner
 
-from agentic_core import cli
-from agentic_core.bootstrap import orchestrator
-from agentic_core.output_schema import (
+from agentic_app_bootstrap import cli
+from agentic_app_bootstrap.bootstrap import orchestrator
+from agentic_app_bootstrap.output_schema import (
     CURRENT_SCHEMA_VERSION,
     FailureEnvelope,
     SuccessEnvelope,

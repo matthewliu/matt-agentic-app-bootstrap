@@ -1,4 +1,4 @@
-"""Tests for ``agentic_core.bootstrap.railway`` — railway CLI wrapper.
+"""Tests for ``agentic_app_bootstrap.bootstrap.railway`` — railway CLI wrapper.
 
 Same stub strategy as :mod:`tests.unit.test_bootstrap_github`: patch
 ``subprocess.run`` at the import site and assert on argv + structured
@@ -15,7 +15,7 @@ import json
 import subprocess
 from unittest.mock import patch
 
-from agentic_core.bootstrap import railway
+from agentic_app_bootstrap.bootstrap import railway
 
 
 # A representative (assumed) ``railway init --json`` payload. The exact

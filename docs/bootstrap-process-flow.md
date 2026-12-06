@@ -88,8 +88,8 @@ final `Scaffolded ...` summary:
 
 ```bash
 .venv/bin/python -m pytest \
-  tests/unit/test_agentic_core_cli.py::TestCreateAppFlags::test_human_mode_prints_orchestrator_progress \
-  tests/unit/test_agentic_core_cli.py::TestCreateAppFlags::test_json_mode_suppresses_human_progress_callback \
+  tests/unit/test_agentic_app_bootstrap_cli.py::TestCreateAppFlags::test_human_mode_prints_orchestrator_progress \
+  tests/unit/test_agentic_app_bootstrap_cli.py::TestCreateAppFlags::test_json_mode_suppresses_human_progress_callback \
   -q
 ```
 

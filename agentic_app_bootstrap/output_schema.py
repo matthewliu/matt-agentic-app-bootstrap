@@ -3,7 +3,7 @@
 Spec §R12 formalizes the create-app JSON envelopes as Pydantic models so
 that:
 
-  - The Typer command layer (``agentic_core.cli``) gets free validation
+  - The Typer command layer (``agentic_app_bootstrap.cli``) gets free validation
     when constructing the envelope — accidental shape drift fails fast
     in tests rather than silently producing a malformed contract that
     breaks agent callers downstream.

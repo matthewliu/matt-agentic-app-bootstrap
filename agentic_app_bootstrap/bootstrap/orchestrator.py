@@ -2,12 +2,12 @@
 
 This module is the single integration seam for ``agentic-app-bootstrap create-app``.
 Each external concern lives in its own sibling module
-(:mod:`agentic_core.bootstrap.keystore`,
-:mod:`agentic_core.bootstrap.logto`,
-:mod:`agentic_core.bootstrap.github`,
-:mod:`agentic_core.bootstrap.railway`,
-:mod:`agentic_core.bootstrap.template`,
-:mod:`agentic_core.bootstrap.state`); the orchestrator owns sequencing,
+(:mod:`agentic_app_bootstrap.bootstrap.keystore`,
+:mod:`agentic_app_bootstrap.bootstrap.logto`,
+:mod:`agentic_app_bootstrap.bootstrap.github`,
+:mod:`agentic_app_bootstrap.bootstrap.railway`,
+:mod:`agentic_app_bootstrap.bootstrap.template`,
+:mod:`agentic_app_bootstrap.bootstrap.state`); the orchestrator owns sequencing,
 checkpoint persistence, resume logic, and the success/failure envelopes
 agent callers read as a JSON contract.
 
@@ -73,7 +73,7 @@ from pathlib import Path
 from typing import Any, Literal
 from collections.abc import Callable
 
-from agentic_core.bootstrap import (
+from agentic_app_bootstrap.bootstrap import (
     github,
     keystore,
     logto,
@@ -84,7 +84,7 @@ from agentic_core.bootstrap import (
     template,
     verify,
 )
-from agentic_core.bootstrap.state import BootstrapState
+from agentic_app_bootstrap.bootstrap.state import BootstrapState
 
 
 # ---------------------------------------------------------------------------

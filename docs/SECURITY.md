@@ -63,7 +63,7 @@ Each app's API resource indicator is `https://<slug>.<domain>/api` (the operator
 
 A stolen `notes` M2M token **cannot** be replayed against `habits` because the audience check fails closed.
 
-(The `/api` suffix lives at the end — not as an `api.` subdomain — because the resource is bound to the app's deployed origin rather than a separate API hostname. The format is set by ``agentic_core/bootstrap/logto.py``'s ``provision_app``.)
+(The `/api` suffix lives at the end — not as an `api.` subdomain — because the resource is bound to the app's deployed origin rather than a separate API hostname. The format is set by ``agentic_app_bootstrap/bootstrap/logto.py``'s ``provision_app``.)
 
 ### Invariant 3: Per-app SPA + per-app user
 
@@ -211,7 +211,7 @@ The `agentic-core-admin` Logto Management API client is the highest-value creden
 
 - **`eth-account` v3 JSON** (scrypt KDF + AES-128-CTR cipher).
 - A standard, widely used on-disk format (the Ethereum v3 keystore), read and written by a maintained library.
-- Generated and consumed by `agentic_core/bootstrap/keystore.py`.
+- Generated and consumed by `agentic_app_bootstrap/bootstrap/keystore.py`.
 
 ### Location
 
@@ -344,7 +344,7 @@ This is the human-facing checklist. Print it, or keep it pinned.
 | Never paste the admin M2M secret into any deployed app's env | Continuous | This document, Invariant 4 |
 | Pass a dedicated `--railway-workspace` (for example `agent-sandbox`) for any agent-initiated scaffold | Per invocation | `agentic-app-bootstrap create-app --help` (`--railway-workspace`) |
 | Use `--passphrase-fd N` (or interactive stdin) — never an env var | Per invocation | This document, Passphrase Transport |
-| Review `.bootstrap-state.json` and ensure it has chmod 0600 if present | After any failed scaffold | `agentic_core/bootstrap/state.py` (writes the file with mode 0600) |
+| Review `.bootstrap-state.json` and ensure it has chmod 0600 if present | After any failed scaffold | `agentic_app_bootstrap/bootstrap/state.py` (writes the file with mode 0600) |
 | If admin M2M is suspected compromised: rotate immediately | On incident | This document, Keystore Loss Recovery (steps 2–7) |
 
 ---

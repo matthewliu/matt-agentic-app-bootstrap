@@ -17,8 +17,8 @@ import json
 import pytest
 from typer.testing import CliRunner
 
-from agentic_core import __version__, cli
-from agentic_core.bootstrap import orchestrator, preflight
+from agentic_app_bootstrap import __version__, cli
+from agentic_app_bootstrap.bootstrap import orchestrator, preflight
 from tests.conftest import plain
 
 
@@ -783,7 +783,7 @@ class TestTeardownCommand:
     def test_teardown_loads_env_files_before_the_keystore(self, runner, monkeypatch):
         """teardown needs LOGTO_ENDPOINT and LOGTO_M2M_APP_ID, which the
         README puts in .env."""
-        from agentic_core.bootstrap import teardown as teardown_mod
+        from agentic_app_bootstrap.bootstrap import teardown as teardown_mod
 
         order: list[str] = []
         monkeypatch.setattr(cli, "_load_env_files", lambda: order.append("env"))
@@ -824,7 +824,7 @@ class TestTeardownCommand:
         assert "teardown" in result.stdout
 
     def test_yes_flag_skips_prompt_and_runs(self, runner, monkeypatch):
-        from agentic_core.bootstrap import teardown as teardown_mod
+        from agentic_app_bootstrap.bootstrap import teardown as teardown_mod
 
         captured = {}
 
@@ -842,7 +842,7 @@ class TestTeardownCommand:
         assert payload["status"] == "success"
 
     def test_declined_prompt_aborts_and_deletes_nothing(self, runner, monkeypatch):
-        from agentic_core.bootstrap import teardown as teardown_mod
+        from agentic_app_bootstrap.bootstrap import teardown as teardown_mod
 
         called = {"n": 0}
 
@@ -858,7 +858,7 @@ class TestTeardownCommand:
         assert called["n"] == 0
 
     def test_accepted_prompt_runs(self, runner, monkeypatch):
-        from agentic_core.bootstrap import teardown as teardown_mod
+        from agentic_app_bootstrap.bootstrap import teardown as teardown_mod
 
         called = {"n": 0}
 
@@ -875,7 +875,7 @@ class TestTeardownCommand:
         """Finding 2b: when teardown_app reports status 'failed' (a delete
         raised, or the admin guard refused), the CLI must exit NON-ZERO so
         --json and human callers both see the failure — not a false success."""
-        from agentic_core.bootstrap import teardown as teardown_mod
+        from agentic_app_bootstrap.bootstrap import teardown as teardown_mod
 
         def _spy(slug, **kwargs):
             summary = self._summary(slug)
@@ -890,7 +890,7 @@ class TestTeardownCommand:
         assert payload["exit_code"] != 0
 
     def test_successful_teardown_exits_zero(self, runner, monkeypatch):
-        from agentic_core.bootstrap import teardown as teardown_mod
+        from agentic_app_bootstrap.bootstrap import teardown as teardown_mod
 
         monkeypatch.setattr(
             teardown_mod, "teardown_app", lambda slug, **kw: self._summary(slug)
@@ -905,7 +905,7 @@ class TestTeardownCommand:
         NOT print an interactive prompt / bare 'Aborted.' — it must emit a
         parseable JSON CONFIRMATION_REQUIRED failure and never call
         teardown_app."""
-        from agentic_core.bootstrap import teardown as teardown_mod
+        from agentic_app_bootstrap.bootstrap import teardown as teardown_mod
 
         called = {"n": 0}
 
@@ -929,7 +929,7 @@ class TestTeardownCommand:
         the per-resource teardown sub-block (deleted / already_absent /
         skipped_admin / preserved / failed) so an operator/agent sees what was
         and wasn't deleted — not just a bare error envelope."""
-        from agentic_core.bootstrap import teardown as teardown_mod
+        from agentic_app_bootstrap.bootstrap import teardown as teardown_mod
 
         def _spy(slug, **kwargs):
             summary = self._summary(slug)
@@ -952,7 +952,7 @@ class TestTeardownCommand:
     def test_traversal_slug_rejected_before_teardown(self, runner, monkeypatch):
         """Fix 2: a path-traversal slug is rejected (exit 1) and teardown_app
         is never reached — no filesystem/delete activity on a DESTRUCTIVE cmd."""
-        from agentic_core.bootstrap import teardown as teardown_mod
+        from agentic_app_bootstrap.bootstrap import teardown as teardown_mod
 
         called = {"n": 0}
 

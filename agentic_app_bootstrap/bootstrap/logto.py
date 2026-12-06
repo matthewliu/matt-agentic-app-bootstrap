@@ -906,7 +906,7 @@ class LogtoManagementClient:
         Returns ``True`` if the resource was present and deleted, ``False``
         if it was already absent (404). Never deletes anything the caller
         didn't name — the shared ``agentic-core-admin`` guard lives in the
-        teardown orchestration (:func:`agentic_core.bootstrap.teardown`).
+        teardown orchestration (:func:`agentic_app_bootstrap.bootstrap.teardown`).
         """
         resp = self._api_request(
             "DELETE", f"/api/applications/{app_id}", allow_missing=True

@@ -66,7 +66,7 @@ APP_UPPER = "{{ app_name | replace('-', '_') | upper }}"
 ACTOR_SUB_HEADER = f"x-{APP_UPPER}-actor-sub"
 ALLOWLIST_ENV = f"{APP_UPPER}_M2M_ACTOR_SUBS"
 REQUIRED_SCOPE_ENV = f"{APP_UPPER}_REQUIRED_SCOPE"
-# `agentic_core.bootstrap.logto.create_scopes` provisions exactly `read`
+# `agentic_app_bootstrap.bootstrap.logto.create_scopes` provisions exactly `read`
 # and `write` on every per-app API resource. Requiring a scope it never
 # creates (e.g. "<slug>:api") 403s every caller.
 DEFAULT_REQUIRED_SCOPE = "read"

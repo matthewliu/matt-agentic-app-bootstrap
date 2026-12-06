@@ -1,4 +1,4 @@
-"""Unit tests for agentic_core.bootstrap.logto — Management API client.
+"""Unit tests for agentic_app_bootstrap.bootstrap.logto — Management API client.
 
 Covers:
   - R6: server-side search via ?search=, exponential backoff on 429,
@@ -18,7 +18,7 @@ import pytest
 import responses
 from responses import matchers
 
-from agentic_core.bootstrap import logto
+from agentic_app_bootstrap.bootstrap import logto
 
 
 # ---------------------------------------------------------------------------

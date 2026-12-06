@@ -1,4 +1,4 @@
-"""Tests for ``agentic_core.bootstrap.state``.
+"""Tests for ``agentic_app_bootstrap.bootstrap.state``.
 
 Covers spec §R8 (state file security): mode 0600 on every write, no secrets
 persisted, fail-closed on corrupt JSON, delete-on-success contract. Also
@@ -14,7 +14,7 @@ from pathlib import Path
 
 import pytest
 
-from agentic_core.bootstrap.state import (
+from agentic_app_bootstrap.bootstrap.state import (
     BootstrapState,
     StateFileCorrupt,
     StateFileEntropyError,

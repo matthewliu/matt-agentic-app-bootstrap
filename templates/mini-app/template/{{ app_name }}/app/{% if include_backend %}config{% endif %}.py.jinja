@@ -23,7 +23,7 @@ class Settings(BaseSettings):
     logto_endpoint: str = "{{ logto_endpoint }}"
     logto_app_id: str = ""
     logto_app_secret: str = ""
-    # Must match the indicator agentic_core.bootstrap.logto provisions:
+    # Must match the indicator agentic_app_bootstrap.bootstrap.logto provisions:
     # `https://<slug>.<domain>/api`. An `api.<slug>` form fails every
     # `aud` check on every request.
     logto_api_resource: str = "https://{{ app_name }}.{{ platform_domain }}/api"

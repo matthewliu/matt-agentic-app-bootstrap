@@ -45,10 +45,10 @@ from pathlib import Path
 from typing import Any
 from collections.abc import Callable
 
-from agentic_core import list_apps
-from agentic_core.bootstrap import logto, railway
-from agentic_core.bootstrap import state as state_mod
-from agentic_core.output_schema import CURRENT_SCHEMA_VERSION
+from agentic_app_bootstrap import list_apps
+from agentic_app_bootstrap.bootstrap import logto, railway
+from agentic_app_bootstrap.bootstrap import state as state_mod
+from agentic_app_bootstrap.output_schema import CURRENT_SCHEMA_VERSION
 
 #: Logto application-id resource keys (deleted via ``delete_application``).
 _LOGTO_APP_KEYS = ("logto_spa_client_id", "logto_m2m_app_id")
@@ -60,7 +60,7 @@ _PRESERVED_KEYS = ("github_repo_url",)
 #: joined into a filesystem Path (``<root>/<slug>/.bootstrap-state.json``), so
 #: an unvalidated ``../../evil`` would escape the sibling-apps directory — and
 #: ``--yes`` skips the confirmation prompt that would otherwise reveal it.
-#: This MIRRORS ``orchestrator.SLUG_REGEX`` (agentic_core/bootstrap/
+#: This MIRRORS ``orchestrator.SLUG_REGEX`` (agentic_app_bootstrap/bootstrap/
 #: orchestrator.py:102); re-declared here (not imported) to keep this module
 #: out of the orchestrator import graph. Keep the two in sync.
 SLUG_REGEX = re.compile(r"^[a-z0-9][a-z0-9-]{1,48}[a-z0-9]$")

@@ -65,8 +65,8 @@ Render became the default on 2026-11-05 after Railway's October 2026 environment
 
 | Path | Contents |
 | --- | --- |
-| `agentic_core/cli.py` | Typer entry point: `create-app`, `list-apps`, `agent-context`, `teardown`, `admin` |
-| `agentic_core/bootstrap/` | Orchestrator, preflight, GitHub, Render, Railway, Logto, keystore, teardown |
+| `agentic_app_bootstrap/cli.py` | Typer entry point: `create-app`, `list-apps`, `agent-context`, `teardown`, `admin` |
+| `agentic_app_bootstrap/bootstrap/` | Orchestrator, preflight, GitHub, Render, Railway, Logto, keystore, teardown |
 | `templates/mini-app/` | Copier template (`copier.yml`) for every new app |
 | `tests/unit/`, `tests/integration/`, `tests/contract/` | Template, CLI, and generated-app tests |
 | `docs/` | Guides. `docs/README.md` sorts them into default, other options, and history. `docs/beginner-guide.md` explains concepts for new coders; use it when you explain something to a person. `docs/google-oauth-walkthrough.md` sets up Google sign-in step by step. |

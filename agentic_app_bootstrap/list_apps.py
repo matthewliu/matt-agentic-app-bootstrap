@@ -22,7 +22,7 @@ Robustness
 Corrupt state files are skipped with a stderr warning. The registry is
 best-effort: one malformed file should not deprive the operator of the
 visibility into the healthy apps. (Compare with ``read_state`` in
-:mod:`agentic_core.bootstrap.state`, which raises ``StateFileCorrupt`` because
+:mod:`agentic_app_bootstrap.bootstrap.state`, which raises ``StateFileCorrupt`` because
 the orchestrator MUST fail closed when resuming — different invariant.)
 """
 
@@ -32,8 +32,8 @@ import sys
 from pathlib import Path
 from typing import Any
 
-from agentic_core.bootstrap import state as state_mod
-from agentic_core.output_schema import ListAppsEntry, ListAppsEnvelope
+from agentic_app_bootstrap.bootstrap import state as state_mod
+from agentic_app_bootstrap.output_schema import ListAppsEntry, ListAppsEnvelope
 
 
 # Repo-relative resolver: agentic-app-bootstrap/ lives as a sibling alongside the apps,
@@ -44,8 +44,8 @@ def _resolve_sibling_root(override: Path | None = None) -> Path:
     """Default scan root: the parent of the agentic-app-bootstrap checkout.
 
     ``override`` (typically from ``--root-dir``) wins when supplied. Otherwise
-    we walk up two levels from this file: ``agentic_core/list_apps.py`` →
-    ``agentic_core/`` → repo root → parent (siblings live here).
+    we walk up two levels from this file: ``agentic_app_bootstrap/list_apps.py`` →
+    ``agentic_app_bootstrap/`` → repo root → parent (siblings live here).
     """
     if override is not None:
         return Path(override).expanduser().resolve()

@@ -2,7 +2,7 @@
 
 Three read-only operations the Render deploy target needs: ``whoami``,
 ``workspace_current``, and ``validate_blueprint``. None of them creates a
-Render resource. The interface mirrors :mod:`agentic_core.bootstrap.railway`:
+Render resource. The interface mirrors :mod:`agentic_app_bootstrap.bootstrap.railway`:
 structured ``dict`` returns, no escaping tracebacks, JSON parsing only
 (``-o json``), and argv logging under ``AGENTIC_CORE_DEBUG``.
 

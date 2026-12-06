@@ -34,7 +34,7 @@ import httpx
 import pytest
 from itsdangerous import TimestampSigner
 
-from agentic_core.bootstrap import template as template_mod
+from agentic_app_bootstrap.bootstrap import template as template_mod
 
 pytestmark = pytest.mark.slow
 

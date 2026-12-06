@@ -17,7 +17,7 @@ from pathlib import Path
 import pytest
 import yaml
 
-from agentic_core.bootstrap import template as template_mod
+from agentic_app_bootstrap.bootstrap import template as template_mod
 from tests.conftest import TEMPLATE_DIR
 
 SLUG = "render-app"

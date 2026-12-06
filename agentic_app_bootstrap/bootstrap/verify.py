@@ -275,7 +275,8 @@ def make_m2m_token_minter(
 ) -> Callable[[], str]:
     """Build a zero-arg minter for an app M2M access token (OAuth2 CC grant).
 
-    Mirrors :meth:`agentic_core.bootstrap.logto.LogtoManagementClient._mint_management_token`
+    Mirrors
+    :meth:`agentic_app_bootstrap.bootstrap.logto.LogtoManagementClient._mint_management_token`
     but targets the app's OWN M2M client + API resource (not the admin client),
     so the resulting token has ``aud == resource`` and ``azp == client_id`` —
     exactly what the deployed app's middleware requires (see the template

@@ -1,4 +1,4 @@
-"""Unit tests for ``agentic_core.bootstrap.teardown`` — the U8 manual
+"""Unit tests for ``agentic_app_bootstrap.bootstrap.teardown`` — the U8 manual
 escape hatch that deletes the per-app Logto + Railway resources a run
 created.
 
@@ -23,7 +23,7 @@ from pathlib import Path
 
 import pytest
 
-from agentic_core.bootstrap import logto, railway, state as state_mod, teardown
+from agentic_app_bootstrap.bootstrap import logto, railway, state as state_mod, teardown
 
 ADMIN_ID = "agentic-core-admin-id"
 
@@ -154,7 +154,7 @@ class TestFullTeardown:
         assert summary["variant"] == "full"
         assert summary["scaffolded_by"] == "manual"
         # validates cleanly through SuccessEnvelope (extra="allow")
-        from agentic_core.output_schema import SuccessEnvelope
+        from agentic_app_bootstrap.output_schema import SuccessEnvelope
 
         SuccessEnvelope.model_validate(summary)
 

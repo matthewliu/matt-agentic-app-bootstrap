@@ -18,7 +18,7 @@ from __future__ import annotations
 from pathlib import Path
 
 
-from agentic_core.bootstrap import template as template_mod
+from agentic_app_bootstrap.bootstrap import template as template_mod
 
 
 REPO_ROOT = Path(__file__).parent.parent.parent

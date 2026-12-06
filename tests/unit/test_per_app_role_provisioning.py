@@ -19,7 +19,7 @@ import json
 import responses
 from responses import matchers
 
-from agentic_core.bootstrap import logto
+from agentic_app_bootstrap.bootstrap import logto
 
 LOGTO_ENDPOINT = "https://logto.test.example.com"
 ADMIN_M2M_ID = "admin-m2m-id"
