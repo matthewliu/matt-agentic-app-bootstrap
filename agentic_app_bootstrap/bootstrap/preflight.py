@@ -22,8 +22,8 @@ Checks (each gated on the same opt-out flags the orchestrator honours):
 
 This module is pure validation — no side effects, no secret material read.
 Binary presence uses :func:`shutil.which`; auth is a bounded
-``subprocess.run`` (mirroring :mod:`agentic_core.bootstrap.railway` /
-:mod:`agentic_core.bootstrap.github`: list argv, ``capture_output``,
+``subprocess.run`` (mirroring :mod:`agentic_app_bootstrap.bootstrap.railway` /
+:mod:`agentic_app_bootstrap.bootstrap.github`: list argv, ``capture_output``,
 ``text``, ``timeout``, never ``shell=True``, no ``check=True``).
 
 Distinct ``error_code`` per failure class so agent callers (and the
@@ -34,7 +34,7 @@ CLI's ``--preflight`` flag) can branch:
   - ``PREFLIGHT_ENV_MISSING``
   - ``PREFLIGHT_KEYSTORE_MISSING``
   - ``RENDER_CLI_MISSING`` / ``RENDER_AUTH_FAILED`` (and any other
-    :mod:`agentic_core.bootstrap.render` code, passed through unchanged)
+    :mod:`agentic_app_bootstrap.bootstrap.render` code, passed through unchanged)
 
 Exit codes mirror §R4: ``2`` (auth) for login/keystore failures, ``5``
 (misconfig) for a missing binary, token, or env var.
@@ -48,7 +48,7 @@ import subprocess
 from pathlib import Path
 from typing import Any, Literal
 
-from agentic_core.bootstrap import keystore, render
+from agentic_app_bootstrap.bootstrap import keystore, render
 
 #: Bounded timeout for the auth-status subprocess calls (seconds). These are
 #: local metadata reads for ``gh`` / ``railway`` — a few seconds is plenty.
@@ -89,7 +89,7 @@ def _fail(*, error_code: str, exit_code: int, message: str) -> dict[str, Any]:
 
 
 def _render_fail(res: dict[str, Any]) -> dict[str, Any]:
-    """Map a :mod:`agentic_core.bootstrap.render` failure onto a preflight
+    """Map a :mod:`agentic_app_bootstrap.bootstrap.render` failure onto a preflight
     failure. The Render ``error_code`` passes through unchanged."""
     code = res.get("error_code", "RENDER_CLI_ERROR")
     return _fail(

@@ -11,7 +11,7 @@ Subcommands today:
   - ``agentic-app-bootstrap agent-context`` — emit the agent-context v1 envelope (stub today;
     task #10 populates real Typer introspection).
   - ``agentic-app-bootstrap create-app SLUG ...`` — scaffold + provision + deploy a
-    new mini-app (task #9). Wraps :func:`agentic_core.bootstrap.orchestrator.
+    new mini-app (task #9). Wraps :func:`agentic_app_bootstrap.bootstrap.orchestrator.
     orchestrate_create_app` with R11 canonical flags, R12 schema versioning,
     R4 exit-code translation, and R2 stdout discipline.
   - ``agentic-app-bootstrap admin init-keystore`` — write the encrypted Logto admin
@@ -20,7 +20,7 @@ Subcommands today:
 
 Stdout discipline (R2): the root callback stashes the ``--json`` boolean on
 ``ctx.obj``. Subcommands check it and route ALL human output via
-:mod:`agentic_core.output`'s ``console`` (stderr-bound). In JSON mode,
+:mod:`agentic_app_bootstrap.output`'s ``console`` (stderr-bound). In JSON mode,
 ``stdout`` is reserved for exactly one JSON line produced by ``render_json``.
 
 Exception handling: the ``create-app`` callback wraps the orchestrator in
@@ -40,10 +40,10 @@ from typing import Any
 import typer
 from pydantic import ValidationError
 
-from agentic_core import __version__, agent_context, list_apps, output
-from agentic_core.admin import admin_app
-from agentic_core.bootstrap import keystore, orchestrator, preflight, teardown
-from agentic_core.output_schema import (
+from agentic_app_bootstrap import __version__, agent_context, list_apps, output
+from agentic_app_bootstrap.admin import admin_app
+from agentic_app_bootstrap.bootstrap import keystore, orchestrator, preflight, teardown
+from agentic_app_bootstrap.output_schema import (
     CURRENT_SCHEMA_VERSION,
     FailureEnvelope,
     SuccessEnvelope,
@@ -399,7 +399,7 @@ def create_app_cmd(  # noqa: PLR0913 — Typer params, not internal kwargs
 ) -> None:
     """Scaffold + provision + deploy a new mini-app end-to-end.
 
-    Wraps :func:`agentic_core.bootstrap.orchestrator.orchestrate_create_app`
+    Wraps :func:`agentic_app_bootstrap.bootstrap.orchestrator.orchestrate_create_app`
     with the R11 canonical flag set, R12 schema versioning, R4 exit-code
     contract, and R2 stdout discipline. Use ``--dry-run`` to validate the
     full plan without making any external calls.

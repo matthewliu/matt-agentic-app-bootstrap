@@ -1,4 +1,4 @@
-"""Unit tests for :mod:`agentic_core.bootstrap.orchestrator`.
+"""Unit tests for :mod:`agentic_app_bootstrap.bootstrap.orchestrator`.
 
 The orchestrator wires keystore → logto → github → railway → template →
 state together. These tests mock all six modules and assert:
@@ -27,8 +27,8 @@ from unittest import mock
 
 import pytest
 
-from agentic_core.bootstrap import orchestrator
-from agentic_core.bootstrap.state import BootstrapState
+from agentic_app_bootstrap.bootstrap import orchestrator
+from agentic_app_bootstrap.bootstrap.state import BootstrapState
 
 
 @pytest.fixture(autouse=True)
@@ -266,7 +266,7 @@ def _patch_all(monkeypatch, tmp_path, *, github_result=None, railway_result=None
     # render.validate_blueprint — the Render-target validate step. Patched on
     # the render module itself so it is stubbed however the orchestrator
     # reaches it. Default: the Blueprint is valid.
-    from agentic_core.bootstrap import render as render_mod
+    from agentic_app_bootstrap.bootstrap import render as render_mod
 
     if render_validate_result is None:
         render_validate_result = {"status": "success", "valid": True, "plan": {}}
@@ -596,7 +596,7 @@ def test_resume_skips_already_done_steps(monkeypatch, tmp_path):
         },
         last_completed_step="railway_env",
     )
-    from agentic_core.bootstrap import state as state_mod
+    from agentic_app_bootstrap.bootstrap import state as state_mod
     state_mod.write_state(state_path, pre_state)
 
     result = orchestrator.orchestrate_create_app(
@@ -914,7 +914,7 @@ def test_fail_retryable_false_marks_envelope_non_retryable():
 
 def test_existing_failure_path_envelope_is_retryable_and_schema_valid(monkeypatch, tmp_path):
     """Existing failure paths still serialize a valid FailureEnvelope; retryable defaults True."""
-    from agentic_core.output_schema import FailureEnvelope
+    from agentic_app_bootstrap.output_schema import FailureEnvelope
 
     _patch_all(monkeypatch, tmp_path, raise_in="logto")
     envelope = orchestrator.orchestrate_create_app(
@@ -941,7 +941,7 @@ def test_existing_failure_path_envelope_is_retryable_and_schema_valid(monkeypatc
 def test_preflight_failure_aborts_before_any_external_call(monkeypatch, tmp_path):
     """A failing preflight returns a non-retryable envelope and NO provider
     method (Logto / GitHub / Railway / keystore decrypt) is ever called."""
-    from agentic_core.output_schema import FailureEnvelope
+    from agentic_app_bootstrap.output_schema import FailureEnvelope
 
     mocks = _patch_all(
         monkeypatch,
@@ -1054,7 +1054,7 @@ def test_preflight_receives_provider_flags(monkeypatch, tmp_path):
 
 def test_structural_failure_path_marks_non_retryable(monkeypatch, tmp_path):
     """A structural failure at a real call site (invalid slug) → retryable False."""
-    from agentic_core.output_schema import FailureEnvelope
+    from agentic_app_bootstrap.output_schema import FailureEnvelope
 
     _patch_all(monkeypatch, tmp_path)
     envelope = orchestrator.orchestrate_create_app(
@@ -1164,7 +1164,7 @@ def test_railway_linked_project_name_mismatch_fails_non_retryable(monkeypatch, t
     """Finding 1 (P0): when the cwd is linked to a DIFFERENT Railway project
     (linked name != slug), the orchestrator must NOT adopt it — it fails loud,
     non-retryable (RAILWAY_PROJECT_MISMATCH), and touches no env/postgres/deploy."""
-    from agentic_core.output_schema import FailureEnvelope
+    from agentic_app_bootstrap.output_schema import FailureEnvelope
 
     mocks = _patch_all(
         monkeypatch,
@@ -1206,7 +1206,7 @@ def test_railway_linked_project_name_none_fails_mismatch(monkeypatch, tmp_path):
     """Finding 1: if the linked project's name can't be determined at all
     (None), it is NOT a confident match → same safe RAILWAY_PROJECT_MISMATCH
     failure rather than adopting an unverifiable project."""
-    from agentic_core.output_schema import FailureEnvelope
+    from agentic_app_bootstrap.output_schema import FailureEnvelope
 
     mocks = _patch_all(
         monkeypatch,
@@ -1951,7 +1951,7 @@ def test_wiring_redirect_skipped_when_no_spa(monkeypatch, tmp_path):
 def test_wiring_silent_redirect_noop_fails_non_retryable(monkeypatch, tmp_path):
     """R8: if the PATCH silently no-ops (prod URI still absent afterward), the
     orchestrator fails loudly and non-retryably (structural — resume won't loop)."""
-    from agentic_core.output_schema import FailureEnvelope
+    from agentic_app_bootstrap.output_schema import FailureEnvelope
 
     _patch_all(
         monkeypatch,
@@ -2038,7 +2038,7 @@ def test_wiring_resume_adopts_spa_id_from_state(monkeypatch, tmp_path):
         },
         last_completed_step="postgres",
     )
-    from agentic_core.bootstrap import state as state_mod
+    from agentic_app_bootstrap.bootstrap import state as state_mod
     state_mod.write_state(state_path, pre_state)
 
     orchestrator.orchestrate_create_app(
@@ -2115,7 +2115,7 @@ def test_verify_receives_app_m2m_minter_on_fresh_run(monkeypatch, tmp_path):
 def test_verify_structural_failure_is_non_retryable(monkeypatch, tmp_path):
     """R8/KTD6: a STRUCTURAL verify failure (auth rejected) → non-retryable so
     --resume refuses; state file survives, STEP_VERIFY not marked done."""
-    from agentic_core.output_schema import FailureEnvelope
+    from agentic_app_bootstrap.output_schema import FailureEnvelope
 
     _patch_all(
         monkeypatch,
@@ -2237,7 +2237,7 @@ def test_wiring_logto_auth_error_is_non_retryable(monkeypatch, tmp_path):
     unrecoverable mid-resume) raised by ``update_app_redirect_uris`` in
     STEP_WIRING must fail loud NON-retryable — a bare ``LogtoError`` would be
     retryable, but this one can never succeed on a re-run."""
-    from agentic_core.output_schema import FailureEnvelope
+    from agentic_app_bootstrap.output_schema import FailureEnvelope
 
     mocks = _patch_all(monkeypatch, tmp_path)
     mocks["logto_redirect"].side_effect = orchestrator.logto.LogtoAuthError(
@@ -2300,7 +2300,7 @@ def test_verify_no_domain_fails_loud_non_retryable(monkeypatch, tmp_path):
     """Fix 4: with_railway=True but no ``railway_domain`` in state → verify must
     NOT fall through and mark itself done without any health/auth check. It
     fails loud, non-retryable (no prod domain to verify against)."""
-    from agentic_core.output_schema import FailureEnvelope
+    from agentic_app_bootstrap.output_schema import FailureEnvelope
 
     mocks = _patch_all(monkeypatch, tmp_path)
     state_path = tmp_path / ".bootstrap-state.json"
@@ -2325,7 +2325,7 @@ def test_verify_no_domain_fails_loud_non_retryable(monkeypatch, tmp_path):
         resource_ids={"logto_spa_client_id": "spa-abc"},  # NOTE: no railway_domain
         last_completed_step="railway_deploy",
     )
-    from agentic_core.bootstrap import state as state_mod
+    from agentic_app_bootstrap.bootstrap import state as state_mod
     state_mod.write_state(state_path, pre_state)
 
     envelope = orchestrator.orchestrate_create_app(
@@ -2414,7 +2414,7 @@ def test_railway_env_pushes_unprefixed_backend_vars_on_resume(monkeypatch, tmp_p
         },
         last_completed_step="logto",
     )
-    from agentic_core.bootstrap import state as state_mod
+    from agentic_app_bootstrap.bootstrap import state as state_mod
     state_mod.write_state(state_path, pre_state)
 
     mocks = _patch_all(monkeypatch, tmp_path)
@@ -2479,7 +2479,7 @@ def test_logto_secret_unrecoverable_is_non_retryable(monkeypatch, tmp_path):
     """A ``LogtoSecretUnrecoverable`` from provision_app must be classified
     non-retryable (like the other unrecoverable-secret paths), NOT swept into
     the generic retryable ``LogtoError`` handler."""
-    from agentic_core.output_schema import FailureEnvelope
+    from agentic_app_bootstrap.output_schema import FailureEnvelope
 
     mocks = _patch_all(monkeypatch, tmp_path)
     mocks["logto"].side_effect = orchestrator.logto.LogtoSecretUnrecoverable(
@@ -2543,7 +2543,7 @@ def test_success_envelope_strips_m2m_secret(monkeypatch, tmp_path):
 def test_mark_propagates_state_file_entropy_error(monkeypatch, tmp_path):
     """Fix #9: a StateFileEntropyError raised by write_state inside ``_mark``
     propagates instead of being silently swallowed."""
-    from agentic_core.bootstrap import state as state_mod
+    from agentic_app_bootstrap.bootstrap import state as state_mod
 
     _patch_all(monkeypatch, tmp_path)
 
@@ -2568,7 +2568,7 @@ def test_mark_propagates_state_file_entropy_error(monkeypatch, tmp_path):
 def test_persist_logto_id_propagates_state_file_entropy_error(monkeypatch, tmp_path):
     """Fix #9: a StateFileEntropyError from write_state inside the
     ``_persist_logto_id`` callback propagates (not masked as LOGTO_UNEXPECTED)."""
-    from agentic_core.bootstrap import state as state_mod
+    from agentic_app_bootstrap.bootstrap import state as state_mod
 
     mocks = _patch_all(monkeypatch, tmp_path)
     real_write = state_mod.write_state
@@ -2632,7 +2632,7 @@ def test_resume_health_only_verify_reports_auth_not_checked(monkeypatch, tmp_pat
         },
         last_completed_step="railway_deploy",
     )
-    from agentic_core.bootstrap import state as state_mod
+    from agentic_app_bootstrap.bootstrap import state as state_mod
     state_mod.write_state(state_path, pre_state)
 
     mocks = _patch_all(
@@ -2896,7 +2896,7 @@ def test_new_state_records_deploy_target(monkeypatch, tmp_path):
         },
     )
     _render_run(tmp_path, raise_on_failure=False)
-    from agentic_core.bootstrap import state as state_mod
+    from agentic_app_bootstrap.bootstrap import state as state_mod
 
     saved = state_mod.read_state(tmp_path / ".bootstrap-state.json")
     assert saved.deploy_target == "render"
@@ -2994,7 +2994,7 @@ def test_render_github_failure_after_validation_keeps_state(monkeypatch, tmp_pat
     assert result["status"] == "failed"
     assert result["checkpoint"] == "github"
     assert result["retryable"] is True
-    from agentic_core.bootstrap import state as state_mod
+    from agentic_app_bootstrap.bootstrap import state as state_mod
 
     saved = state_mod.read_state(tmp_path / ".bootstrap-state.json")
     assert saved.checkpoints.get("render_validate") is True
@@ -3189,7 +3189,7 @@ def test_resume_refuses_to_switch_auth_provider_before_preflight(monkeypatch, tm
 
 def test_default_output_dir_is_the_checkout_parent():
     """New apps are siblings of the checkout, the folder list-apps scans."""
-    from agentic_core import list_apps
+    from agentic_app_bootstrap import list_apps
 
     repo_root = Path(orchestrator.__file__).resolve().parents[2]
     assert (repo_root / "templates" / "mini-app" / "copier.yml").is_file()
@@ -3327,7 +3327,7 @@ def test_resume_with_a_different_domain_is_refused(monkeypatch, tmp_path):
     """The recorded API resource belongs to the first run's domain."""
     mocks = _patch_all(monkeypatch, tmp_path)
     state_path = tmp_path / ".bootstrap-state.json"
-    from agentic_core.bootstrap import state as state_mod
+    from agentic_app_bootstrap.bootstrap import state as state_mod
 
     pre_state = BootstrapState(
         app_slug="foo",
@@ -3363,7 +3363,7 @@ def test_resume_without_a_domain_reuses_the_recorded_one(monkeypatch, tmp_path):
     mocks = _patch_all(monkeypatch, tmp_path)
     monkeypatch.delenv("PLATFORM_DOMAIN", raising=False)
     state_path = tmp_path / ".bootstrap-state.json"
-    from agentic_core.bootstrap import state as state_mod
+    from agentic_app_bootstrap.bootstrap import state as state_mod
 
     state_mod.write_state(
         state_path,

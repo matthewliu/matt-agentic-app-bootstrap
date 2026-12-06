@@ -19,9 +19,9 @@ from datetime import datetime, UTC
 
 import pytest
 
-from agentic_core.bootstrap import orchestrator
-from agentic_core.bootstrap import state as state_mod
-from agentic_core.bootstrap.state import BootstrapState
+from agentic_app_bootstrap.bootstrap import orchestrator
+from agentic_app_bootstrap.bootstrap import state as state_mod
+from agentic_app_bootstrap.bootstrap.state import BootstrapState
 from tests.unit.test_bootstrap_orchestrator import _RW_UUID, _patch_all
 
 
@@ -236,7 +236,7 @@ def test_resume_past_logto_without_secret_steps_fails_unrecoverable(
     GitHub Actions secret + Railway env vars were never pushed). It must fail
     loud, non-retryable, with a LOGTO_SECRET_UNRECOVERABLE-style code, and NOT
     deploy or verify."""
-    from agentic_core.output_schema import FailureEnvelope
+    from agentic_app_bootstrap.output_schema import FailureEnvelope
 
     state_path = tmp_path / ".bootstrap-state.json"
     # STEP_LOGTO done (secret already gone), secret steps NOT done.
@@ -292,7 +292,7 @@ def test_resume_past_logto_railway_env_only_fails_unrecoverable(
     skipped entirely, but with_railway=True still needs the M2M secret for
     STEP_RAILWAY_ENV. Resuming past STEP_LOGTO with railway_env not done must
     fail loud non-retryable rather than deploy an app missing its env vars."""
-    from agentic_core.output_schema import FailureEnvelope
+    from agentic_app_bootstrap.output_schema import FailureEnvelope
 
     state_path = tmp_path / ".bootstrap-state.json"
     pre_state = BootstrapState(
@@ -407,7 +407,7 @@ def test_preflight_blocks_bad_creds_before_any_create(monkeypatch, tmp_path):
     """SC4: a failing preflight aborts the run before ANY provider create /
     keystore decrypt happens, and the envelope is non-retryable (nothing was
     created, so there is nothing to resume)."""
-    from agentic_core.output_schema import FailureEnvelope
+    from agentic_app_bootstrap.output_schema import FailureEnvelope
 
     mocks = _patch_all(
         monkeypatch,
@@ -464,7 +464,7 @@ def test_non_retryable_verify_failure_refuses_resume(monkeypatch, tmp_path):
     marker; on ``--resume`` the orchestrator REFUSES to re-run — it re-executes
     no steps and reports the structural failure — instead of looping on a
     genuinely broken app."""
-    from agentic_core.output_schema import FailureEnvelope
+    from agentic_app_bootstrap.output_schema import FailureEnvelope
 
     state_path = tmp_path / ".bootstrap-state.json"
 

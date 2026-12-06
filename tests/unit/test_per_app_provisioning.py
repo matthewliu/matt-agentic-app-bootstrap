@@ -24,7 +24,7 @@ import pytest
 import responses
 from responses import matchers
 
-from agentic_core.bootstrap import logto
+from agentic_app_bootstrap.bootstrap import logto
 
 
 # ---------------------------------------------------------------------------

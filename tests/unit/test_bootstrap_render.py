@@ -1,4 +1,4 @@
-"""Tests for ``agentic_core.bootstrap.render`` — Render CLI wrapper (U4 / KTD2).
+"""Tests for ``agentic_app_bootstrap.bootstrap.render`` — Render CLI wrapper (U4 / KTD2).
 
 Same stub strategy as :mod:`tests.unit.test_bootstrap_railway`: patch
 ``subprocess.run`` at the import site and assert on argv + the structured
@@ -14,7 +14,7 @@ import json
 import subprocess
 from unittest.mock import patch
 
-from agentic_core.bootstrap import render
+from agentic_app_bootstrap.bootstrap import render
 
 # --- Observed: `render whoami -o json` (exit 0) -----------------------------
 _WHOAMI_JSON = json.dumps(

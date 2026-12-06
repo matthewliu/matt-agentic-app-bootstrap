@@ -1,4 +1,4 @@
-# Mirror of agentic_core/agent_context.py — keep in sync.
+# Mirror of agentic_app_bootstrap/agent_context.py — keep in sync.
 # When editing one, edit the other. Re-extract to shared package in v2 (see R16).
 # App-specific exceptions, NOT mirrored: the `operations` key (from
 # app/cli/operations.py) and the auth text that depends on AUTH_PROVIDER.
@@ -34,7 +34,7 @@ The shape is the agent-context v1 envelope::
 Per spec §B2, exit codes 0-5 are the contract every per-app CLI advertises.
 Walking ``app.registered_commands`` (top-level) and ``app.registered_groups``
 (sub-Typers, one level deep) mirrors ``agentic-core``'s own pattern —
-change here and in ``agentic_core/agent_context.py`` together until v2
+change here and in ``agentic_app_bootstrap/agent_context.py`` together until v2
 extracts a shared package (see R16).
 """
 
@@ -61,7 +61,7 @@ ERROR_CODES: list[dict[str, Any]] = [
 ]
 
 
-# Slug glossary — mirrors ``agentic_core/agent_context.py`` SLUG_GLOSSARY.
+# Slug glossary — mirrors ``agentic_app_bootstrap/agent_context.py`` SLUG_GLOSSARY.
 # Documents the three string shapes a slug morphs into inside the generated
 # app + the per-app envelope. Agents reading this CLI's agent-context
 # otherwise have to reverse-engineer the env-var prefix from looking at

@@ -58,8 +58,8 @@ from unittest import mock
 import pytest
 import responses
 
-from agentic_core.bootstrap import orchestrator
-from agentic_core.bootstrap import logto as logto_mod
+from agentic_app_bootstrap.bootstrap import orchestrator
+from agentic_app_bootstrap.bootstrap import logto as logto_mod
 
 
 # ---------------------------------------------------------------------------

@@ -52,8 +52,8 @@ SUSPICIOUS_VAR_NAMES = (
     "logto_m2m_app_id",
     "admin_m2m_secret",
     "admin_m2m_id",
-    "agentic_core_admin_secret",
-    "agentic_core_admin_id",
+    "agentic_app_bootstrap_admin_secret",
+    "agentic_app_bootstrap_admin_id",
 )
 
 

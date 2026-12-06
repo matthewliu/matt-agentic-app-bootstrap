@@ -18,7 +18,7 @@
 
 | What | Where |
 |---|---|
-| Entry point | `agentic_core/cli.py` (Typer) |
+| Entry point | `agentic_app_bootstrap/cli.py` (Typer) |
 | Install | `python3 -m venv .venv && .venv/bin/pip install -e .` (Python 3.12 or newer) → exposes `agentic-app-bootstrap` |
 | Discover surface | `agentic-app-bootstrap --json agent-context` |
 | Primary command | `agentic-app-bootstrap --json create-app <slug> --scaffolded-by agent` |

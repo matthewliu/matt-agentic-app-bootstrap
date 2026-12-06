@@ -50,7 +50,7 @@ Each app should have its own API Resource representing its API surface.
 
 1. Go to **API Resources** → **Create API Resource**
 2. Set the **indicator** (a URI identifier — does not need to resolve):
-   - Convention: `https://<app-name>.<your-domain>/api` (the shape `agentic_core/bootstrap/logto.py` builds; an `api.<app-name>` form fails every audience check)
+   - Convention: `https://<app-name>.<your-domain>/api` (the shape `agentic_app_bootstrap/bootstrap/logto.py` builds; an `api.<app-name>` form fails every audience check)
    - Example: `https://habit-tracker.example.dev/api`
 3. Add **scopes** (permissions):
    - The bootstrap creates `read` and `write`. The generated middleware requires `read`.

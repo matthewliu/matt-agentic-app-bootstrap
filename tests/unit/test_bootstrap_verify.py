@@ -1,4 +1,4 @@
-"""Unit tests for :mod:`agentic_core.bootstrap.verify` (U7 / R5 / R8).
+"""Unit tests for :mod:`agentic_app_bootstrap.bootstrap.verify` (U7 / R5 / R8).
 
 ``verify_deployment`` is the final gate: it polls the deployed ``/health``
 until 200 (bounded, transient) and then makes ONE authenticated request that
@@ -17,7 +17,7 @@ from __future__ import annotations
 
 import pytest
 
-from agentic_core.bootstrap import verify
+from agentic_app_bootstrap.bootstrap import verify
 
 
 # ---------------------------------------------------------------------------

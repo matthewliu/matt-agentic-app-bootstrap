@@ -49,29 +49,29 @@ could break TOML, `--no-mobile` was ignored, and Git push failures were swallowe
 - A human-mode command printed nothing for long stretches after the keystore
   passphrase. Human mode now supplies the console printer as the progress
   callback, while JSON mode supplies `None` to keep stdout machine-readable
-  (`agentic_core/cli.py:510-525`).
+  (`agentic_app_bootstrap/cli.py:510-525`).
 - A later scaffold failed with `RAILWAY_PROJECT_MISMATCH` because the previous
   project's directory-scoped Railway link had contaminated `agentic-core`. The
   target app directory is now created before provisioning and supplied as the
-  Railway `cwd` (`agentic_core/bootstrap/orchestrator.py:528-540`).
+  Railway `cwd` (`agentic_app_bootstrap/bootstrap/orchestrator.py:528-540`).
 - Accounts with multiple Railway workspaces failed with
   `--workspace required in non-interactive mode`. Workspace resolution now
-  happens after `.env` loading (`agentic_core/cli.py:453-468`). A later
+  happens after `.env` loading (`agentic_app_bootstrap/cli.py:453-468`). A later
   change removed the built-in workspace name: an account with several
   workspaces must pass `--railway-workspace` or set `RAILWAY_WORKSPACE`.
 - `railway up -d` returned after upload, a remote build failed, and the pipeline
   spent minutes health-polling an app that could not start. Deployment terminal
-  state is now polled separately (`agentic_core/bootstrap/railway.py:875-960`).
+  state is now polled separately (`agentic_app_bootstrap/bootstrap/railway.py:875-960`).
 - A multiline description generated invalid `pyproject.toml`; whitespace is
   now normalized at the orchestration boundary
-  (`agentic_core/bootstrap/orchestrator.py:470-477`).
+  (`agentic_app_bootstrap/bootstrap/orchestrator.py:470-477`).
 - `--no-mobile` was accepted but an Expo app was still rendered. The CLI now
   passes `with_mobile=False` through to Copier
-  (`agentic_core/cli.py:446-451`,
-  `agentic_core/bootstrap/orchestrator.py:1402-1413`).
+  (`agentic_app_bootstrap/cli.py:446-451`,
+  `agentic_app_bootstrap/bootstrap/orchestrator.py:1402-1413`).
 - The initial push used an SSH remote, could wait on SSH authentication, and
   was checkpointed even after failure. Git now uses checked HTTPS operations
-  with interactive prompts disabled (`agentic_core/bootstrap/github.py:160-272`).
+  with interactive prompts disabled (`agentic_app_bootstrap/bootstrap/github.py:160-272`).
 
 ## What Didn't Work
 
@@ -102,7 +102,7 @@ installed Railway and GitHub CLIs still interpret it that way.
 ### Restore an operator-visible event stream
 
 Every completed checkpoint emits through the same `_mark` path that persists
-resume state (`agentic_core/bootstrap/orchestrator.py:608-627`). Slow Git and
+resume state (`agentic_app_bootstrap/bootstrap/orchestrator.py:608-627`). Slow Git and
 Railway operations announce themselves before waiting, and Railway emits a line
 when its status changes. Human output now resembles:
 
@@ -151,14 +151,14 @@ railway deployment list --service <slug> --json
 It returns success only for `SUCCESS`. Terminal failures return
 `RAILWAY_DEPLOY_FAILED` with the deployment ID and build-log command. Only a
 successful Railway deployment advances to health/auth verification
-(`agentic_core/bootstrap/orchestrator.py:1529-1559`).
+(`agentic_app_bootstrap/bootstrap/orchestrator.py:1529-1559`).
 
 ### Make Git non-interactive and checked
 
 `initialize_and_push_repo` uses the HTTPS URL returned by GitHub, sets
 `GIT_TERMINAL_PROMPT=0`, updates an existing remote on resume, and checks every
 meaningful command. A timeout or non-zero push preserves retryable state instead
-of recording a false checkpoint (`agentic_core/bootstrap/github.py:160-272`).
+of recording a false checkpoint (`agentic_app_bootstrap/bootstrap/github.py:160-272`).
 
 ### Normalize generation inputs
 
@@ -193,7 +193,7 @@ repository received its initial commit over HTTPS.
 - Treat progress output as an operator-facing API. The CLI test invokes the
   Typer command and asserts representative progress appears before the final
   summary; a second test proves JSON mode remains exactly one JSON document
-  (`tests/unit/test_agentic_core_cli.py`).
+  (`tests/unit/test_agentic_app_bootstrap_cli.py`).
 - Require `<output_dir>/<slug>` as `cwd` on every new Railway wrapper call.
   Tests enumerate the directory-scoped calls
   (`tests/unit/test_bootstrap_orchestrator.py`).
@@ -207,13 +207,13 @@ repository received its initial commit over HTTPS.
   (`tests/unit/test_bootstrap_github.py`).
 - Run a live external-CLI smoke test after changing Railway or GitHub
   orchestration. Use `AGENTIC_CORE_DEBUG=1` to capture exact Railway argv, cwd,
-  exit code, stdout, and stderr (`agentic_core/bootstrap/railway.py:30-59`).
+  exit code, stdout, and stderr (`agentic_app_bootstrap/bootstrap/railway.py:30-59`).
 
 Focused regression coverage:
 
 ```bash
 .venv/bin/python -m pytest \
-  tests/unit/test_agentic_core_cli.py \
+  tests/unit/test_agentic_app_bootstrap_cli.py \
   tests/unit/test_bootstrap_orchestrator.py \
   tests/unit/test_bootstrap_railway.py \
   tests/unit/test_bootstrap_github.py \

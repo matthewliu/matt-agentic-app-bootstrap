@@ -14,7 +14,7 @@ from pathlib import Path
 
 import pytest
 
-from agentic_core import cli
+from agentic_app_bootstrap import cli
 
 SHARED_NAME = ".agentic-apps.env"
 REPO_ROOT = Path(__file__).parents[2]

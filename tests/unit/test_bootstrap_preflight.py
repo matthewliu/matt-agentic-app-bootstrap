@@ -1,4 +1,4 @@
-"""Unit tests for :mod:`agentic_core.bootstrap.preflight` (U1 / R6 / SC4).
+"""Unit tests for :mod:`agentic_app_bootstrap.bootstrap.preflight` (U1 / R6 / SC4).
 
 Preflight is pure validation with NO side effects: it checks that every
 credential, CLI login, token, and the admin keystore file are present and
@@ -16,7 +16,7 @@ from pathlib import Path
 
 import pytest
 
-from agentic_core.bootstrap import preflight
+from agentic_app_bootstrap.bootstrap import preflight
 
 
 # ---------------------------------------------------------------------------

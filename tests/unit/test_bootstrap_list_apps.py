@@ -22,9 +22,9 @@ from pathlib import Path
 import pytest
 from typer.testing import CliRunner
 
-from agentic_core import cli, list_apps
-from agentic_core.bootstrap import state as state_mod
-from agentic_core.output_schema import ListAppsEnvelope
+from agentic_app_bootstrap import cli, list_apps
+from agentic_app_bootstrap.bootstrap import state as state_mod
+from agentic_app_bootstrap.output_schema import ListAppsEnvelope
 
 
 @pytest.fixture

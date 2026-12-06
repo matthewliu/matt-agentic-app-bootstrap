@@ -31,8 +31,8 @@ import responses
 from typer.testing import CliRunner
 from tests.conftest import plain
 
-from agentic_core import admin, cli
-from agentic_core.bootstrap import keystore
+from agentic_app_bootstrap import admin, cli
+from agentic_app_bootstrap.bootstrap import keystore
 
 
 # ---------------------------------------------------------------------------

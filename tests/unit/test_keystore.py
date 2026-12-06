@@ -1,4 +1,4 @@
-"""Unit tests for agentic_core.bootstrap.keystore.
+"""Unit tests for agentic_app_bootstrap.bootstrap.keystore.
 
 Covers Track C invariants:
 - R1 passphrase transport (stdin OR --passphrase-fd, NEVER env var)
@@ -20,7 +20,7 @@ from unittest import mock
 
 import pytest
 
-from agentic_core.bootstrap import keystore
+from agentic_app_bootstrap.bootstrap import keystore
 
 
 # ---------------------------------------------------------------------------
@@ -213,7 +213,7 @@ def test_read_passphrase_from_fd_handles_no_trailing_newline():
 
 def test_read_passphrase_falls_back_to_getpass_when_no_fd():
     """No fd → interactive getpass prompt (stdin path for local dev)."""
-    with mock.patch("agentic_core.bootstrap.keystore.getpass.getpass") as gp:
+    with mock.patch("agentic_app_bootstrap.bootstrap.keystore.getpass.getpass") as gp:
         gp.return_value = "interactive-pw"
         pw = keystore.read_passphrase(fd=None)
     assert pw == "interactive-pw"
@@ -227,7 +227,7 @@ def test_read_passphrase_never_reads_env_var(monkeypatch: pytest.MonkeyPatch):
     of the process; we must not depend on them for passphrase transport.
     """
     monkeypatch.setenv("AGENTIC_CORE_ADMIN_PASSPHRASE", "should-be-ignored")
-    with mock.patch("agentic_core.bootstrap.keystore.getpass.getpass") as gp:
+    with mock.patch("agentic_app_bootstrap.bootstrap.keystore.getpass.getpass") as gp:
         gp.return_value = "from-stdin"
         pw = keystore.read_passphrase(fd=None)
     assert pw == "from-stdin"

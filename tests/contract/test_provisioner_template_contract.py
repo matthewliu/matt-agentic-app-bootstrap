@@ -1,7 +1,7 @@
 """The provisioner and the generated app must agree. Nothing here is mocked.
 
 Every auth bug this repo has shipped was the same shape: the Copier template
-and `agentic_core.bootstrap` each hard-coded their half of a shared value, the
+and `agentic_app_bootstrap.bootstrap` each hard-coded their half of a shared value, the
 two halves drifted, and both sides' unit tests kept passing because each mocked
 the other. Five of them at once:
 
@@ -31,7 +31,7 @@ from pathlib import Path
 
 import pytest
 
-from agentic_core.bootstrap import logto
+from agentic_app_bootstrap.bootstrap import logto
 
 SLUG = "contract-app"
 DOMAIN = "example.dev"

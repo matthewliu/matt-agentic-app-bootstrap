@@ -1,7 +1,7 @@
-"""Tests for ``agentic_core.bootstrap.github`` — gh CLI wrapper.
+"""Tests for ``agentic_app_bootstrap.bootstrap.github`` — gh CLI wrapper.
 
 Stubbing strategy: patch ``subprocess.run`` at the import site
-(``agentic_core.bootstrap.github.subprocess``). Every test asserts on the
+(``agentic_app_bootstrap.bootstrap.github.subprocess``). Every test asserts on the
 exact ``argv`` list passed and on the structured return / failure dict —
 never on raw subprocess output.
 
@@ -18,7 +18,7 @@ import json
 import subprocess
 from unittest.mock import patch
 
-from agentic_core.bootstrap import github as gh
+from agentic_app_bootstrap.bootstrap import github as gh
 
 
 # ---------------------------------------------------------------------------

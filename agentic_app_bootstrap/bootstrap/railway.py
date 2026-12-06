@@ -2,7 +2,7 @@
 
 Three narrow operations the scaffold needs: ``create_railway_project``,
 ``set_env_var``, and ``deploy``. The interface is the same as
-:mod:`agentic_core.bootstrap.github` — structured ``dict`` returns, no
+:mod:`agentic_app_bootstrap.bootstrap.github` — structured ``dict`` returns, no
 escaping tracebacks, secrets stripped from anything we serialize.
 
 The critical contract this module owns is the ``--railway-workspace``
@@ -976,7 +976,7 @@ def delete_project(
     ``--yes`` is ALWAYS passed so the Railway CLI never blocks on its own
     interactive confirmation. This is not the operator's consent — the
     operator-facing confirmation lives one layer up in
-    :func:`agentic_core.bootstrap.teardown.teardown_app` (KTD5). ``--yes``
+    :func:`agentic_app_bootstrap.bootstrap.teardown.teardown_app` (KTD5). ``--yes``
     here only makes the subprocess non-interactive so an already-confirmed
     teardown can run unattended.
 

@@ -9,8 +9,8 @@ Covers R10's variant × invariant applicability matrix for `app/cli/`:
 | static-dashboard, with_auth=true     | yes                |
 | static-dashboard, with_auth=false    | NO                 |
 
-Per R16, generated files mirror `agentic_core/output.py` and
-`agentic_core/agent_context.py`; the mirror header comment must be present so
+Per R16, generated files mirror `agentic_app_bootstrap/output.py` and
+`agentic_app_bootstrap/agent_context.py`; the mirror header comment must be present so
 maintainers know to update both sides until v2 extracts a shared package.
 
 Per PERF-005, the token-cache write path references `filelock` to prevent
@@ -27,7 +27,7 @@ from pathlib import Path
 
 import pytest
 
-from agentic_core.bootstrap import template as template_mod
+from agentic_app_bootstrap.bootstrap import template as template_mod
 
 
 REPO_ROOT = Path(__file__).parent.parent.parent
@@ -123,7 +123,7 @@ class TestMirrorHeaders:
     def test_output_has_mirror_header(self, tmp_path: Path):
         rendered = _render(tmp_path, variant="full")
         first_line = (rendered / "app" / "cli" / "output.py").read_text().splitlines()[0]
-        assert "Mirror of agentic_core/output.py" in first_line, (
+        assert "Mirror of agentic_app_bootstrap/output.py" in first_line, (
             f"output.py first line must contain R16 mirror notice; got: {first_line!r}"
         )
 
@@ -132,7 +132,7 @@ class TestMirrorHeaders:
         first_line = (
             rendered / "app" / "cli" / "agent_context.py"
         ).read_text().splitlines()[0]
-        assert "Mirror of agentic_core/agent_context.py" in first_line, (
+        assert "Mirror of agentic_app_bootstrap/agent_context.py" in first_line, (
             f"agent_context.py first line must contain R16 mirror notice; got: {first_line!r}"
         )
 

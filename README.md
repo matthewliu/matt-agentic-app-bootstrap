@@ -18,7 +18,12 @@ python3 -m venv .venv
 .venv/bin/pip install -e .
 ```
 
-If you already installed this tool, pull the new code and run `.venv/bin/pip install -e .` again to install the new command. The old `agentic-core` command still works.
+If you installed the old `agentic-core` package, pull the new code. Run these commands in the bootstrap folder. The new package installs both the `agentic-app-bootstrap` command and the `agentic-core` alias.
+
+```bash
+.venv/bin/pip uninstall -y agentic-core
+.venv/bin/pip install -e .
+```
 
 If `python3` points to an older version, use `python3.12` or run `uv venv --python 3.12 --seed .venv`.
 
@@ -305,7 +310,7 @@ The Railway target also needs `railway login` and a `RAILWAY_API_TOKEN` in `.env
 .venv/bin/ruff check .
 ```
 
-- `agentic_core/`: the `agentic-app-bootstrap` command (Typer)
+- `agentic_app_bootstrap/`: the `agentic-app-bootstrap` command (Typer)
 - `templates/mini-app/`: the Copier template for new apps
 - `tests/`: template, bootstrap, and integration tests
 - `docs/`: guides. Start at [docs/README.md](docs/README.md).

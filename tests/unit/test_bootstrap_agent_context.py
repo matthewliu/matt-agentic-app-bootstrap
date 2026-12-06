@@ -20,7 +20,7 @@ import json
 import pytest
 from typer.testing import CliRunner
 
-from agentic_core import __version__, agent_context, cli
+from agentic_app_bootstrap import __version__, agent_context, cli
 
 
 @pytest.fixture
