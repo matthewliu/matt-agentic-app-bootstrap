@@ -26,7 +26,15 @@ export type ColorName =
   | "success"
   | "warning"
   | "error"
-  | "info";
+  | "info"{% if auth_provider == 'google' %}
+  | "signin-bg"
+  | "signin-text"
+  | "signin-muted"
+  | "signin-error"
+  | "signin-focus"
+  | "google-bg"
+  | "google-border"
+  | "google-text"{% endif %};
 
 export type ShadowName = "sm" | "md" | "lg" | "xl";
 
@@ -54,7 +62,15 @@ export const themes: { light: ThemeTokens; dark: ThemeTokens } = {
       warning: "#b45309",
       error: "#dc2626",
       info: "#2563eb",
-    },
+{% if auth_provider == 'google' %}      "signin-bg": "#eef1f5",
+      "signin-text": "#243146",
+      "signin-muted": "#53637a",
+      "signin-error": "#a22727",
+      "signin-focus": "#315c9e",
+      "google-bg": "#ffffff",
+      "google-border": "#747775",
+      "google-text": "#1f1f1f",
+{% endif %}    },
     shadows: {
       sm: "0 1px 2px rgb(0 0 0 / 0.06)",
       md: "0 4px 12px rgb(0 0 0 / 0.08)",
@@ -81,7 +97,15 @@ export const themes: { light: ThemeTokens; dark: ThemeTokens } = {
       warning: "#f59e0b",
       error: "#f87171",
       info: "#60a5fa",
-    },
+{% if auth_provider == 'google' %}      "signin-bg": "#161d29",
+      "signin-text": "#f0f4fc",
+      "signin-muted": "#becbe0",
+      "signin-error": "#ffbcb7",
+      "signin-focus": "#c8dcff",
+      "google-bg": "#ffffff",
+      "google-border": "#747775",
+      "google-text": "#1f1f1f",
+{% endif %}    },
     shadows: {
       sm: "0 1px 2px rgb(0 0 0 / 0.3)",
       md: "0 4px 12px rgb(0 0 0 / 0.4)",
@@ -96,7 +120,9 @@ export const fonts = {
   heading: ["Urbanist", "system-ui", "sans-serif"],
   body: ["Figtree", "system-ui", "sans-serif"],
   mono: ["JetBrains Mono", "ui-monospace", "monospace"],
-};
+{% if auth_provider == 'google' %}  signin: ["Source Sans 3", "system-ui", "sans-serif"],
+  google: ["Google Sans", "Arial", "sans-serif"],
+{% endif %}};
 
 /**
  * Stylesheet that loads the web fonts above. `vite.config.ts` adds it to
@@ -105,7 +131,8 @@ export const fonts = {
  * use system fonts only and make no font request.
  */
 export const fontStylesheet =
-  "https://fonts.googleapis.com/css2?family=Urbanist:wght@400;500;600;700&family=Figtree:wght@300;400;500;600&family=JetBrains+Mono:wght@400;500&display=swap";
+{% if auth_provider == 'google' %}  "https://fonts.googleapis.com/css2?family=Figtree:wght@300;400;500;600&family=Google+Sans:wght@500&family=JetBrains+Mono:wght@400;500&family=Source+Sans+3:wght@400;600&family=Urbanist:wght@400;500;600;700&display=swap";
+{% else %}  "https://fonts.googleapis.com/css2?family=Urbanist:wght@400;500;600;700&family=Figtree:wght@300;400;500;600&family=JetBrains+Mono:wght@400;500&display=swap";{% endif %}
 
 /** Named spacing steps. Tailwind's numeric steps (`p-4`) still work. */
 export const spacing = {

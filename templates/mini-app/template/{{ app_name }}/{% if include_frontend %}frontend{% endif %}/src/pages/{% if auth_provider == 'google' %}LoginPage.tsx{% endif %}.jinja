@@ -2,6 +2,7 @@
 {% endif %}import { Navigate, useSearchParams } from "react-router-dom";
 import { startSignIn, useAuth } from "../auth";
 import ThemeToggle from "../components/ThemeToggle";
+import googleLogo from "./google-g.png";
 
 /** Fixed text per error code. The page never shows text from the URL. */
 export const SIGN_IN_ERRORS: Record<string, string> = {
@@ -28,29 +29,33 @@ export default function LoginPage() {
   const message = code ? (SIGN_IN_ERRORS[code] ?? SIGN_IN_ERRORS.login_failed) : null;
 
   return (
-    <div className="relative flex min-h-screen items-center justify-center bg-bg-primary px-4">
-      <div className="absolute right-md top-md">
+    <div className="grid min-h-svh grid-rows-[auto_1fr] bg-signin-bg font-signin text-signin-text">
+      <header className="flex justify-end px-lg py-md">
         <ThemeToggle />
-      </div>
-      <div className="w-full max-w-sm rounded-lg bg-bg-secondary border border-border-subtle p-8 shadow-md text-center">
-        <h1 className="font-heading text-2xl font-bold text-text-primary mb-2">
-          {{ app_name }}
-        </h1>
-        {message ? (
-          <p role="alert" className="text-error font-body mb-6">
-            {message}
+      </header>
+      <main className="grid place-items-center px-lg pb-3xl pt-lg tablet:px-xl">
+        <div className="w-full max-w-sm">
+          <h1 className="text-2xl font-semibold tracking-tight">Sign in</h1>
+          <p className="mt-xs break-words text-sm text-signin-muted">Continue to {{ app_name }}.</p>
+          {message && (
+            <p role="alert" className="mt-md text-sm text-signin-error">
+              {message}
+            </p>
+          )}
+          <button
+            type="button"
+            onClick={() => startSignIn("/")}
+            disabled={status === "loading"}
+            className="mt-lg inline-flex min-h-11 w-full items-center justify-center gap-2.5 rounded-sm border border-google-border bg-google-bg px-3 py-sm font-google text-sm font-medium text-google-text transition-[filter] duration-fast enabled:hover:brightness-95 enabled:active:brightness-90 focus-visible:outline-signin-focus disabled:cursor-wait disabled:opacity-60"
+          >
+            <img src={googleLogo} alt="" width={20} height={20} className="shrink-0" />
+            Sign in with Google
+          </button>
+          <p className="mt-sm text-sm text-signin-muted">
+            Use a Google account approved by the app operator.
           </p>
-        ) : (
-          <p className="text-text-secondary font-body mb-6">Sign in to continue.</p>
-        )}
-        <button
-          onClick={() => startSignIn("/")}
-          disabled={status === "loading"}
-          className="w-full rounded-md bg-accent px-4 py-3 font-body font-medium text-accent-contrast hover:bg-accent-hover transition-colors duration-fast disabled:opacity-60"
-        >
-          Sign in with Google
-        </button>
-      </div>
+        </div>
+      </main>
     </div>
   );
 }

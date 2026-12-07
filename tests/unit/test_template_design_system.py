@@ -98,13 +98,17 @@ def test_text_colors_meet_wcag_aa_in_both_themes(google_app, theme):
         ("accent-contrast", "accent"),
         ("accent-contrast", "accent-hover"),
         ("error", "bg-primary"),
+        ("signin-text", "signin-bg"),
+        ("signin-muted", "signin-bg"),
+        ("signin-error", "signin-bg"),
+        ("google-text", "google-bg"),
     ]
     for fg, bg in pairs:
         ratio = _contrast(c[fg], c[bg])
         assert ratio >= 4.5, f"{theme}: {fg} on {bg} is {ratio:.2f}:1"
 
 
-def test_google_login_button_uses_the_contrast_token(google_app):
+def test_google_login_button_uses_the_brand_tokens(google_app):
     page = (google_app / "frontend" / "src" / "pages" / "LoginPage.tsx").read_text()
-    assert "bg-accent" in page and "text-accent-contrast" in page
+    assert "bg-google-bg" in page and "text-google-text" in page
     assert "text-white" not in page
