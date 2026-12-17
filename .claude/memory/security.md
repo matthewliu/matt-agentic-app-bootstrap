@@ -5,7 +5,7 @@ Never use `eval "$output"` on external API output. Even "trusted" Python scripts
 Source: a past review record
 
 ## Secrets in CLI Arguments
-`RAILWAY_API_TOKEN` passed as curl `-H` flag is visible to `ps aux` and `/proc` on shared/CI machines. Pass secrets via environment variables to inline Python, never as command-line arguments.
+A token passed as a curl `-H` flag is visible to `ps aux` and `/proc` on shared/CI machines. Pass secrets via environment variables to inline Python, never as command-line arguments.
 Source: a past review record (P0, 3 reviewers)
 
 ## Path Traversal Protection

@@ -6,8 +6,8 @@ the mock-claims override from tests/conftest.py and sets dummy settings.
 
 import time
 from types import SimpleNamespace
-{% if include_frontend %}from urllib.parse import parse_qs, urlsplit
-{% endif %}
+from urllib.parse import parse_qs, urlsplit
+
 
 import pytest
 from fastapi import FastAPI
@@ -136,6 +136,27 @@ async def test_blank_app_base_url_falls_back_to_render_url(configured, monkeypat
     monkeypatch.setattr(configured, "app_base_url", "   ")
     monkeypatch.setattr(configured, "render_external_url", "https://gdemo.onrender.com")
     assert middleware.base_url() == "https://gdemo.onrender.com"
+
+
+@pytest.mark.parametrize(
+    ("raw", "expected"),
+    [
+        # A browser sends Origin without the default port, so base_url() drops it.
+        ("https://Host.Example:443", "https://host.example"),
+        ("https://host.example:443/", "https://host.example"),
+        ("http://localhost:80", "http://localhost"),
+        ("http://127.0.0.1:80", "http://127.0.0.1"),
+        # Another port stays. It is part of the origin.
+        ("https://host.example:8443", "https://host.example:8443"),
+        ("http://localhost:8000", "http://localhost:8000"),
+        # The default port of the other scheme is not a default here.
+        ("https://host.example:80", "https://host.example:80"),
+        ("http://localhost:443", "http://localhost:443"),
+    ],
+)
+async def test_base_url_drops_only_the_default_port(configured, monkeypatch, raw, expected):
+    monkeypatch.setattr(configured, "app_base_url", raw)
+    assert middleware.base_url() == expected
 
 
 async def test_health_needs_no_auth(configured, google_client, monkeypatch):
@@ -327,6 +348,19 @@ async def test_https_cookie_is_secure_and_host_prefixed(google, configured, monk
     assert cookie.startswith("__host-session=")
     assert "secure" in cookie and "httponly" in cookie and "samesite=lax" in cookie
     assert "path=/" in cookie and "domain=" not in cookie
+
+
+async def test_login_with_a_default_port_in_app_base_url(google, configured, monkeypatch):
+    """A browser sends Host without :443, so sign-in starts at once, not via `hop`."""
+    monkeypatch.setattr(configured, "app_base_url", "https://gdemo.example.com:443")
+    transport = ASGITransport(app=auth_routes_app())
+    async with AsyncClient(transport=transport, base_url="https://gdemo.example.com") as c:
+        response = await c.get("/auth/login")
+    assert response.status_code == 302
+    location = response.headers["location"]
+    assert "hop=1" not in location
+    query = parse_qs(urlsplit(location).query)
+    assert query["redirect_uri"] == ["https://gdemo.example.com/auth/callback"]
 
 
 # ---------------------------------------------------------------------------

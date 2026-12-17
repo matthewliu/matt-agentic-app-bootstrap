@@ -104,11 +104,17 @@ polling.
 - Validate the lowercase, hyphenated app slug and variant/flag combination.
 - Load `./.env` from the folder where the CLI runs, without overriding
   variables already exported by the shell.
-- Validate required CLIs, tokens, GitHub login, Railway login, and the admin
-  keystore before provisioning.
-- Resolve Railway workspace in this order: `--railway-workspace`, then
-  `RAILWAY_WORKSPACE`. There is no built-in workspace. If your Railway account
-  has more than one workspace, name one, or `railway init` fails.
+- Validate required CLIs, GitHub login, Railway login, and the admin keystore
+  before provisioning. The `railway login` session is the Railway credential.
+  No Railway token is needed. The CLI does not load `RAILWAY_*` lines from
+  `./.env`, and it removes `RAILWAY_TOKEN` and `RAILWAY_API_TOKEN` from every
+  `railway` call, so an exported token cannot replace the login.
+- Take the Railway workspace only from `--railway-workspace`. There is no
+  built-in workspace, and a `RAILWAY_WORKSPACE` env var is ignored. The state
+  file records the workspace, so `--resume` reuses it. If your Railway login
+  has more than one workspace and the flag is missing, preflight fails with
+  `PREFLIGHT_RAILWAY_WORKSPACE_REQUIRED` and lists each workspace as
+  `name (id)`. A resume whose Railway project already exists skips this check.
 - For Logto, resolve the platform domain in this order: `--platform-domain`,
   then `PLATFORM_DOMAIN`. There is no built-in domain. A Logto run without
   one fails preflight.

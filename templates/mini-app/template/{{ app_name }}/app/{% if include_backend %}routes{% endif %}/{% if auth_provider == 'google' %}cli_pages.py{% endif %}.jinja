@@ -150,14 +150,11 @@ def _address() -> str:
     """The block that shows this app's address, for the person to compare.
 
     The pages run only when sign-in is configured, so `base_url()` is set.
-    The address is the host, and the port when the URL has one.
+    The address is the host, and the port when it is not the default one.
+    `base_url()` already drops a default port, so this is the form the CLI
+    prints.
     """
-    parts = urlsplit(auth.base_url())
-    host = parts.netloc
-    # Show the address in the same form the CLI prints: no default port.
-    default = {"https": ":443", "http": ":80"}.get(parts.scheme)
-    if default and host.endswith(default):
-        host = host[: -len(default)]
+    host = urlsplit(auth.base_url()).netloc
     return (
         '<section class="address"><p>This page is at</p>'
         f'<p class="app-address">{_e(host)}</p>'

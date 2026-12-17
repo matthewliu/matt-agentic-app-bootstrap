@@ -3391,3 +3391,110 @@ def test_resume_without_a_domain_reuses_the_recorded_one(monkeypatch, tmp_path):
         "first.example"
     )
     mocks["logto"].assert_not_called()
+
+
+@pytest.mark.parametrize("workspace", [None, "agent-sandbox"])
+def test_railway_workspace_reaches_preflight(monkeypatch, tmp_path, workspace):
+    """Preflight needs the --railway-workspace value to decide whether an
+    account with several workspaces can run without a prompt."""
+    _patch_all(monkeypatch, tmp_path)
+    orchestrator.orchestrate_create_app(
+        slug="foo",
+        with_railway=True,
+        with_github=False,
+        keystore_path=tmp_path / "admin.keystore.json",
+        output_dir=tmp_path / "out",
+        scaffolded_by="manual",
+        railway_workspace=workspace,
+    )
+    kwargs = orchestrator.preflight.run_preflight.call_args.kwargs
+    assert kwargs["railway_workspace"] == workspace
+
+
+def _write_railway_state(path, **kwargs):
+    from agentic_app_bootstrap.bootstrap import state as state_mod
+
+    fields = dict(
+        app_slug="foo",
+        variant="full",
+        scaffolded_by="manual",
+        created_at=datetime.now(tz=UTC),
+        checkpoints={"keystore": True},
+        resource_ids={},
+        last_completed_step="keystore",
+        deploy_target="railway",
+        auth_provider="google",
+    )
+    fields.update(kwargs)
+    state_mod.write_state(path, BootstrapState(**fields))
+
+
+def test_resume_without_a_workspace_reuses_the_recorded_one(monkeypatch, tmp_path):
+    """A workspace given only as a flag on the first run need not be typed again."""
+    _patch_all(monkeypatch, tmp_path)
+    state_path = tmp_path / ".bootstrap-state.json"
+    _write_railway_state(state_path, railway_workspace="First WS")
+    orchestrator.orchestrate_create_app(
+        slug="foo",
+        with_github=False,
+        keystore_path=tmp_path / "admin.keystore.json",
+        output_dir=tmp_path / "out",
+        state_path=state_path,
+        resume=True,
+        raise_on_failure=False,
+    )
+    kwargs = orchestrator.preflight.run_preflight.call_args.kwargs
+    assert kwargs["railway_workspace"] == "First WS"
+    assert kwargs["railway_project_known"] is False
+
+
+def test_resume_after_the_railway_step_needs_no_workspace(monkeypatch, tmp_path):
+    """Older state files have no workspace. When the project exists, no
+    `railway init` runs, so preflight must not ask for one."""
+    _patch_all(monkeypatch, tmp_path)
+    state_path = tmp_path / ".bootstrap-state.json"
+    _write_railway_state(
+        state_path,
+        checkpoints={"keystore": True, "railway": True},
+        resource_ids={"railway_project_id": "proj-1"},
+        last_completed_step="railway",
+    )
+    orchestrator.orchestrate_create_app(
+        slug="foo",
+        with_github=False,
+        keystore_path=tmp_path / "admin.keystore.json",
+        output_dir=tmp_path / "out",
+        state_path=state_path,
+        resume=True,
+        raise_on_failure=False,
+    )
+    kwargs = orchestrator.preflight.run_preflight.call_args.kwargs
+    assert kwargs["railway_workspace"] is None
+    assert kwargs["railway_project_known"] is True
+
+
+@pytest.mark.parametrize(("given", "expected"), [("  ", None), (" Beta ", "Beta")])
+def test_railway_workspace_is_stripped_once(monkeypatch, tmp_path, given, expected):
+    """Preflight and `railway init -w` must see the same value."""
+    mocks = _patch_all(monkeypatch, tmp_path)
+    state_path = tmp_path / "state.json"
+    written = []
+    real_write = orchestrator.state.write_state
+
+    def spy_write(path, obj):
+        written.append(obj.railway_workspace)
+        real_write(path, obj)
+
+    monkeypatch.setattr(orchestrator.state, "write_state", spy_write)
+    orchestrator.orchestrate_create_app(
+        slug="foo",
+        with_github=False,
+        keystore_path=tmp_path / "admin.keystore.json",
+        output_dir=tmp_path / "out",
+        state_path=state_path,
+        railway_workspace=given,
+        raise_on_failure=False,
+    )
+    assert orchestrator.preflight.run_preflight.call_args.kwargs["railway_workspace"] == expected
+    assert mocks["railway"].call_args.kwargs["workspace"] == expected
+    assert written and set(written) == {expected}

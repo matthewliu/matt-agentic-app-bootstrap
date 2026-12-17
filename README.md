@@ -290,7 +290,7 @@ The default bootstrap uses your existing `gh` and `render` logins. Put the produ
      --platform-domain your-domain.example --railway-workspace "your workspace"
    ```
 
-The Railway target also needs `railway login` and a `RAILWAY_API_TOKEN` in `.env`. Railway is risky: read [choosing-options.md](docs/choosing-options.md) first. See [docs/logto-setup-guide.md](docs/logto-setup-guide.md) and [docs/README.md](docs/README.md).
+The Railway target also needs `railway login`. It needs no Railway token in any file, and the CLI ignores an exported `RAILWAY_TOKEN` or `RAILWAY_API_TOKEN`. If your Railway login has more than one workspace, pass `--railway-workspace`. Railway is risky: read [choosing-options.md](docs/choosing-options.md) first. See [docs/logto-setup-guide.md](docs/logto-setup-guide.md) and [docs/README.md](docs/README.md).
 
 ## Documentation
 

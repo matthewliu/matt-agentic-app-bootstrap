@@ -39,8 +39,24 @@ _DEBUG = os.environ.get("AGENTIC_CORE_DEBUG", "").strip().lower() in (
 )
 
 
+#: Env vars that make the ``railway`` CLI use a token instead of the
+#: ``railway login`` session. They are removed from every ``railway``
+#: subprocess, so the login is the only Railway credential. A shell profile in
+#: the home folder that exports one of them cannot change the account.
+RAILWAY_TOKEN_ENV_VARS = ("RAILWAY_TOKEN", "RAILWAY_API_TOKEN")
+
+
+def railway_env() -> dict[str, str]:
+    """The process environment without :data:`RAILWAY_TOKEN_ENV_VARS`."""
+    return {k: v for k, v in os.environ.items() if k not in RAILWAY_TOKEN_ENV_VARS}
+
+
 def _run(*args: Any, **kwargs: Any) -> subprocess.CompletedProcess[str]:
-    """``subprocess.run`` wrapper that debug-logs the exact command + output."""
+    """``subprocess.run`` wrapper that debug-logs the exact command + output.
+
+    Every ``railway`` call goes through here and gets :func:`railway_env`.
+    """
+    kwargs.setdefault("env", railway_env())
     result = subprocess.run(*args, **kwargs)
     if _DEBUG:
         argv = args[0] if args else kwargs.get("args", [])

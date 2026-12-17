@@ -458,6 +458,28 @@ def _fail(
 # ---------------------------------------------------------------------------
 
 
+def resolve_railway_workspace(
+    workspace: str | None, recorded: BootstrapState | None
+) -> tuple[str | None, bool]:
+    """Return ``(workspace, railway_project_known)`` for a run.
+
+    The flag value is stripped, and blank means ``None``. A resume without the
+    flag reuses the recorded workspace. ``railway_project_known`` is True when
+    the recorded state already has the Railway project, so no ``railway init``
+    runs and preflight needs no workspace (this also covers state files older
+    than the workspace field). The CLI ``--preflight`` path and
+    :func:`orchestrate_create_app` both call this, so they agree.
+    """
+    resolved = (workspace or "").strip() or None
+    if resolved is None and recorded is not None:
+        resolved = recorded.railway_workspace
+    known = recorded is not None and bool(
+        recorded.checkpoints.get(STEP_RAILWAY)
+        or recorded.resource_ids.get("railway_project_id")
+    )
+    return resolved, known
+
+
 def orchestrate_create_app(
     slug: str,
     *,
@@ -641,6 +663,12 @@ def orchestrate_create_app(
             platform_domain = recorded_resource[len(prefix) : -len(suffix)] or None
     logto_domain_given = platform_domain is not None
     platform_domain = platform_domain or PLACEHOLDER_PLATFORM_DOMAIN
+    # A blank or padded --railway-workspace is normalized once, so preflight
+    # and `railway init -w` see the same value. A resume that names no
+    # workspace reuses the recorded one (like the domain above).
+    railway_workspace, railway_project_known = resolve_railway_workspace(
+        railway_workspace, recorded_state
+    )
 
     # ------------------------------------------------------------------
     # Step 0: dry-run short-circuit (before ANY external call)
@@ -793,6 +821,8 @@ def orchestrate_create_app(
         deploy_target=target,
         with_deploy=with_deploy,
         with_railway=with_railway,
+        railway_workspace=railway_workspace,
+        railway_project_known=railway_project_known,
         with_github=with_github,
         with_logto=with_logto,
         keystore_path=keystore_path,
@@ -904,6 +934,7 @@ def orchestrate_create_app(
             last_completed_step=None,
             deploy_target=target,
             auth_provider=provider,
+            railway_workspace=railway_workspace if target == "railway" else None,
         )
 
     def _mark(step: str) -> None:

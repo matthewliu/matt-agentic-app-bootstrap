@@ -41,7 +41,6 @@ def _all_good(monkeypatch, tmp_path):
     """Set up an environment where every preflight check passes."""
     monkeypatch.setattr(preflight.shutil, "which", lambda name: f"/usr/bin/{name}")
     monkeypatch.setattr(preflight.subprocess, "run", lambda *a, **k: _ok_proc(0))
-    monkeypatch.setenv("RAILWAY_API_TOKEN", "rw-token")
     monkeypatch.setenv("LOGTO_M2M_APP_ID", "m2m-admin-id")
     monkeypatch.setenv("LOGTO_ENDPOINT", "https://auth.example.dev")
     monkeypatch.setenv("PLATFORM_DOMAIN", "example.dev")
@@ -172,12 +171,120 @@ def test_gh_auth_timeout_fails(monkeypatch, tmp_path):
 # ---------------------------------------------------------------------------
 
 
-def test_missing_railway_api_token_fails(monkeypatch, tmp_path):
+def test_railway_needs_no_api_token(monkeypatch, tmp_path):
+    """The `railway login` session is the only Railway credential."""
     ks = _all_good(monkeypatch, tmp_path)
-    monkeypatch.delenv("RAILWAY_API_TOKEN", raising=False)
+    for name in ("RAILWAY_API_TOKEN", "RAILWAY_TOKEN"):
+        monkeypatch.setenv(name, "placeholder")
+        monkeypatch.delenv(name)
+    result = preflight.run_preflight(keystore_path=ks)
+    assert result["status"] == "success"
+
+
+def _whoami_json(monkeypatch, stdout, calls=None):
+    """Fake subprocess: `railway whoami --json` prints ``stdout``."""
+
+    def fake_run(argv, *a, **k):
+        if calls is not None:
+            calls.append(list(argv))
+        if list(argv) == ["railway", "whoami", "--json"]:
+            return _ok_proc(0, stdout=stdout)
+        return _ok_proc(0)
+
+    monkeypatch.setattr(preflight.subprocess, "run", fake_run)
+
+
+TWO_WORKSPACES = (
+    '{"name": "n", "workspaces": '
+    '[{"id": "w1", "name": "Alpha"}, {"id": "w2", "name": "Beta"}]}'
+)
+
+
+def test_several_railway_workspaces_without_flag_fails(monkeypatch, tmp_path):
+    ks = _all_good(monkeypatch, tmp_path)
+    _whoami_json(monkeypatch, TWO_WORKSPACES)
     result = preflight.run_preflight(keystore_path=ks)
     assert result["status"] == "failed"
-    assert result["error_code"] == "PREFLIGHT_ENV_MISSING"
+    assert result["error_code"] == "PREFLIGHT_RAILWAY_WORKSPACE_REQUIRED"
+    assert result["exit_code"] == preflight.EXIT_MISCONFIG
+    assert "--railway-workspace" in result["error_message"]
+    assert "Alpha (w1), Beta (w2)" in result["error_message"]
+
+
+def test_railway_workspace_flag_skips_the_workspace_lookup(monkeypatch, tmp_path):
+    ks = _all_good(monkeypatch, tmp_path)
+    calls: list[list[str]] = []
+    _whoami_json(monkeypatch, TWO_WORKSPACES, calls)
+    result = preflight.run_preflight(keystore_path=ks, railway_workspace="Beta")
+    assert result["status"] == "success"
+    assert ["railway", "whoami", "--json"] not in calls
+
+
+def test_blank_railway_workspace_counts_as_missing(monkeypatch, tmp_path):
+    ks = _all_good(monkeypatch, tmp_path)
+    _whoami_json(monkeypatch, TWO_WORKSPACES)
+    result = preflight.run_preflight(keystore_path=ks, railway_workspace="  ")
+    assert result["error_code"] == "PREFLIGHT_RAILWAY_WORKSPACE_REQUIRED"
+
+
+def test_one_railway_workspace_needs_no_flag(monkeypatch, tmp_path):
+    ks = _all_good(monkeypatch, tmp_path)
+    _whoami_json(monkeypatch, '{"workspaces": [{"id": "w1", "name": "Only"}]}')
+    result = preflight.run_preflight(keystore_path=ks)
+    assert result["status"] == "success"
+
+
+def test_known_railway_project_skips_the_workspace_lookup(monkeypatch, tmp_path):
+    """A resume whose Railway project exists runs no `railway init`."""
+    ks = _all_good(monkeypatch, tmp_path)
+    calls: list[list[str]] = []
+    _whoami_json(monkeypatch, TWO_WORKSPACES, calls)
+    result = preflight.run_preflight(keystore_path=ks, railway_project_known=True)
+    assert result["status"] == "success"
+    assert ["railway", "whoami", "--json"] not in calls
+
+
+def test_failed_workspace_lookup_does_not_block(monkeypatch, tmp_path):
+    ks = _all_good(monkeypatch, tmp_path)
+
+    def fake_run(argv, *a, **k):
+        if list(argv) == ["railway", "whoami", "--json"]:
+            return _ok_proc(1, stderr="boom")
+        return _ok_proc(0)
+
+    monkeypatch.setattr(preflight.subprocess, "run", fake_run)
+    assert preflight.run_preflight(keystore_path=ks)["status"] == "success"
+
+
+def test_railway_preflight_calls_drop_exported_tokens(monkeypatch, tmp_path):
+    """An exported token would replace the `railway login` session."""
+    ks = _all_good(monkeypatch, tmp_path)
+    monkeypatch.setenv("RAILWAY_TOKEN", "exported")
+    monkeypatch.setenv("RAILWAY_API_TOKEN", "exported")
+    envs: dict[str, dict] = {}
+
+    def fake_run(argv, *a, **k):
+        if argv and argv[0] == "railway":
+            envs[" ".join(argv)] = k.get("env")
+        return _ok_proc(0, stdout=TWO_WORKSPACES if "--json" in argv else "")
+
+    monkeypatch.setattr(preflight.subprocess, "run", fake_run)
+    preflight.run_preflight(keystore_path=ks)
+    assert set(envs) == {"railway whoami", "railway whoami --json"}
+    for env in envs.values():
+        assert env is not None
+        assert "RAILWAY_TOKEN" not in env
+        assert "RAILWAY_API_TOKEN" not in env
+        assert env.get("LOGTO_M2M_APP_ID") == "m2m-admin-id"
+
+
+@pytest.mark.parametrize("stdout", ["", "not json", "[]", '{"workspaces": "x"}'])
+def test_unreadable_workspace_list_does_not_block(monkeypatch, tmp_path, stdout):
+    """Preflight is not stricter than `railway init`, which reports its own error."""
+    ks = _all_good(monkeypatch, tmp_path)
+    _whoami_json(monkeypatch, stdout)
+    result = preflight.run_preflight(keystore_path=ks)
+    assert result["status"] == "success"
 
 
 def test_missing_logto_m2m_app_id_fails(monkeypatch, tmp_path):
@@ -278,7 +385,6 @@ def test_unreadable_keystore_fails(monkeypatch, tmp_path):
 def test_no_railway_skips_railway_checks(monkeypatch, tmp_path):
     ks = _all_good(monkeypatch, tmp_path)
     # railway binary absent AND token absent — but with_railway=False so no fail
-    monkeypatch.delenv("RAILWAY_API_TOKEN", raising=False)
     monkeypatch.setattr(
         preflight.shutil,
         "which",
@@ -317,8 +423,9 @@ def test_no_auth_skips_logto_and_keystore_checks(monkeypatch, tmp_path):
 
 def test_failure_result_carries_exit_code_and_message(monkeypatch, tmp_path):
     ks = _all_good(monkeypatch, tmp_path)
-    monkeypatch.delenv("RAILWAY_API_TOKEN", raising=False)
+    monkeypatch.delenv("LOGTO_M2M_APP_ID", raising=False)
     result = preflight.run_preflight(keystore_path=ks)
+    assert result["status"] == "failed"
     assert isinstance(result.get("exit_code"), int)
     assert result.get("error_message")
 
@@ -365,7 +472,6 @@ def test_render_target_passes_and_returns_workspace(monkeypatch, tmp_path):
 def test_render_target_skips_railway_checks(monkeypatch, tmp_path):
     ks = _all_good(monkeypatch, tmp_path)
     _render_good(monkeypatch)
-    monkeypatch.delenv("RAILWAY_API_TOKEN", raising=False)
     seen = []
 
     def spy_run(argv, *a, **k):
@@ -446,7 +552,6 @@ def test_render_target_without_deploy_runs_no_render_or_railway_checks(
 ):
     ks = _all_good(monkeypatch, tmp_path)
     calls = _render_good(monkeypatch)
-    monkeypatch.delenv("RAILWAY_API_TOKEN", raising=False)
     monkeypatch.setattr(
         preflight.shutil,
         "which",
