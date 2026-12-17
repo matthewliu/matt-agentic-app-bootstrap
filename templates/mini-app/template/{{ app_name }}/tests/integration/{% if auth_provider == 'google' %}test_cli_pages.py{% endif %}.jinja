@@ -293,6 +293,33 @@ async def test_a_same_origin_form_post_succeeds(google, google_client):
     assert (row.status, row.approver_sub) == ("approved", OWNER)
 
 
+@pytest.mark.parametrize(
+    ("app_base_url", "origin"),
+    [
+        ("https://Host.Example:443", "https://host.example"),
+        ("http://localhost:80", "http://localhost"),
+    ],
+)
+async def test_form_posts_pass_when_app_base_url_has_the_default_port(
+    google, google_client, configured, monkeypatch, app_base_url, origin
+):
+    """A browser sends Origin without the default port, so base_url() drops it too."""
+    csrf = await _signed_in(google_client, google)
+    issued = await _issue_key(google_client, csrf)
+    started = await _start(google_client)
+    monkeypatch.setattr(configured, "app_base_url", app_base_url)
+    headers = {"Origin": origin, "Sec-Fetch-Site": "same-origin"}
+
+    response = await _decide(google_client, csrf, started["user_code"], headers=headers)
+    assert "Approved" in _assert_page(response, 200)
+    assert (await _row(started["device_code"])).status == "approved"
+
+    response = await google_client.post(
+        REVOKE, data={"key_id": issued["key_id"], "csrf_token": csrf}, headers=headers
+    )
+    assert "Revoked" in _assert_page(response, 200)
+
+
 # ---------------------------------------------------------------------------
 # Approve and deny
 # ---------------------------------------------------------------------------

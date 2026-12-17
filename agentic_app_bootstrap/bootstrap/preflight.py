@@ -11,7 +11,9 @@ Checks (each gated on the same opt-out flags the orchestrator honours):
 
   - ``--github`` (default on): ``gh`` binary present + ``gh auth status`` OK.
   - ``--railway`` (default on, Railway target only): ``railway`` binary
-    present + ``railway whoami`` OK + ``RAILWAY_API_TOKEN`` env present.
+    present + ``railway whoami`` OK. The ``railway login`` session is the
+    only Railway credential: no ``RAILWAY_API_TOKEN`` is needed. When the
+    account has more than one workspace, ``--railway-workspace`` is required.
   - Render target with deploy enabled: ``render`` binary present +
     ``render whoami`` OK + ``render workspace current`` returns a workspace.
     The Railway checks are skipped for this target. With deploy disabled,
@@ -31,6 +33,7 @@ CLI's ``--preflight`` flag) can branch:
 
   - ``PREFLIGHT_GH_MISSING`` / ``PREFLIGHT_GH_AUTH_FAILED``
   - ``PREFLIGHT_RAILWAY_MISSING`` / ``PREFLIGHT_RAILWAY_AUTH_FAILED``
+  - ``PREFLIGHT_RAILWAY_WORKSPACE_REQUIRED``
   - ``PREFLIGHT_ENV_MISSING``
   - ``PREFLIGHT_KEYSTORE_MISSING``
   - ``RENDER_CLI_MISSING`` / ``RENDER_AUTH_FAILED`` (and any other
@@ -42,13 +45,14 @@ Exit codes mirror §R4: ``2`` (auth) for login/keystore failures, ``5``
 
 from __future__ import annotations
 
+import json
 import os
 import shutil
 import subprocess
 from pathlib import Path
 from typing import Any, Literal
 
-from agentic_app_bootstrap.bootstrap import keystore, render
+from agentic_app_bootstrap.bootstrap import keystore, railway, render
 
 #: Bounded timeout for the auth-status subprocess calls (seconds). These are
 #: local metadata reads for ``gh`` / ``railway`` — a few seconds is plenty.
@@ -64,8 +68,6 @@ ENV_LOGTO_ENDPOINT = "LOGTO_ENDPOINT"
 ENV_LOGTO_M2M_APP_ID = "LOGTO_M2M_APP_ID"
 #: Env var carrying the domain of the Logto API identifiers.
 ENV_PLATFORM_DOMAIN = "PLATFORM_DOMAIN"
-#: Env var carrying the Railway API token.
-ENV_RAILWAY_API_TOKEN = "RAILWAY_API_TOKEN"
 
 
 def _pass() -> dict[str, Any]:
@@ -100,7 +102,7 @@ def _render_fail(res: dict[str, Any]) -> dict[str, Any]:
 
 
 def _auth_ok(
-    argv: list[str], *, timeout: int
+    argv: list[str], *, timeout: int, env: dict[str, str] | None = None
 ) -> tuple[bool, str]:
     """Run an auth-status command; return ``(ok, detail)``.
 
@@ -114,6 +116,7 @@ def _auth_ok(
             capture_output=True,
             text=True,
             timeout=timeout,
+            env=env,
         )
     except subprocess.TimeoutExpired:
         return False, f"{argv[0]} auth check timed out after {timeout}s"
@@ -125,11 +128,47 @@ def _auth_ok(
     return True, ""
 
 
+def _railway_workspace_names(*, timeout: int) -> list[str] | None:
+    """Names of the workspaces that ``railway whoami --json`` reports.
+
+    Returns ``None`` when the list cannot be read (a failed call or an output
+    shape this code does not know). Preflight then does not block the run:
+    ``railway init`` reports its own error later.
+    """
+    try:
+        result = subprocess.run(
+            ["railway", "whoami", "--json"],
+            capture_output=True,
+            text=True,
+            timeout=timeout,
+            env=railway.railway_env(),
+        )
+    except (subprocess.TimeoutExpired, OSError):
+        return None
+    if result.returncode != 0:
+        return None
+    try:
+        data = json.loads(result.stdout)
+    except ValueError:
+        return None
+    workspaces = data.get("workspaces") if isinstance(data, dict) else None
+    if not isinstance(workspaces, list):
+        return None
+    names: list[str] = []
+    for ws in workspaces:
+        if isinstance(ws, dict):
+            name, ws_id = ws.get("name"), ws.get("id")
+            names.append(f"{name} ({ws_id})" if name and ws_id else str(name or ws_id or "?"))
+    return names
+
+
 def run_preflight(
     *,
     deploy_target: Literal["railway", "render"] = "railway",
     with_deploy: bool = True,
     with_railway: bool = True,
+    railway_workspace: str | None = None,
+    railway_project_known: bool = False,
     with_github: bool = True,
     with_logto: bool = True,
     keystore_path: Path | None = None,
@@ -155,7 +194,13 @@ def run_preflight(
       with_deploy: Render target only. When False, skip the Render checks.
         The Railway target ignores it and uses ``with_railway``.
       with_railway: Railway target only. When False (``--no-railway``), skip
-        the railway binary, auth, and ``RAILWAY_API_TOKEN`` checks.
+        the railway binary, auth, and workspace checks.
+      railway_workspace: The ``--railway-workspace`` value. When it is empty
+        and the logged-in account has more than one workspace, preflight
+        fails, because a non-interactive ``railway init`` cannot pick one.
+      railway_project_known: True on a ``--resume`` whose state already has
+        the Railway project. No ``railway init`` runs, so no workspace is
+        needed and the workspace check is skipped.
       with_github: When False (``--no-github``), skip the gh binary + auth
         checks.
       with_logto: When False (``--no-auth``), skip the Logto env + keystore
@@ -213,7 +258,10 @@ def run_preflight(
             "render_workspace_name": ws["workspace_name"],
         }
 
-    # --- Railway: binary + auth + token ------------------------------
+    # --- Railway: binary + login + workspace --------------------------
+    # The `railway login` session is the credential, as `gh` and `render`
+    # logins are. Token env vars are removed from every `railway` call
+    # (railway.railway_env), so an exported token cannot replace the login.
     if deploy_target != "render" and with_railway:
         if shutil.which("railway") is None:
             return _fail(
@@ -221,22 +269,27 @@ def run_preflight(
                 exit_code=EXIT_MISCONFIG,
                 message="`railway` binary not found on PATH (install the Railway CLI).",
             )
-        ok, detail = _auth_ok(["railway", "whoami"], timeout=timeout)
+        ok, detail = _auth_ok(
+            ["railway", "whoami"], timeout=timeout, env=railway.railway_env()
+        )
         if not ok:
             return _fail(
                 error_code="PREFLIGHT_RAILWAY_AUTH_FAILED",
                 exit_code=EXIT_AUTH,
                 message=f"`railway whoami` failed — run `railway login`. {detail}".strip(),
             )
-        if not os.environ.get(ENV_RAILWAY_API_TOKEN):
-            return _fail(
-                error_code="PREFLIGHT_ENV_MISSING",
-                exit_code=EXIT_MISCONFIG,
-                message=(
-                    f"{ENV_RAILWAY_API_TOKEN} is not set in the environment. "
-                    "Set it in the bootstrap checkout's .env file or export it."
-                ),
-            )
+        if not (railway_workspace or "").strip() and not railway_project_known:
+            names = _railway_workspace_names(timeout=timeout)
+            if names is not None and len(names) > 1:
+                return _fail(
+                    error_code="PREFLIGHT_RAILWAY_WORKSPACE_REQUIRED",
+                    exit_code=EXIT_MISCONFIG,
+                    message=(
+                        "Your Railway account has more than one workspace. "
+                        "Pass --railway-workspace with one of: "
+                        + ", ".join(names)
+                    ),
+                )
 
     # --- Logto: env + keystore ---------------------------------------
     if with_logto:

@@ -109,6 +109,7 @@ Read `error_code` (stable, machine-readable) alongside `retryable`:
 | `TEARDOWN_REFUSED` | `teardown` | A hard guard refused (admin-app guard unresolved, or the state file's slug didn't match). Fix config/state and re-run. `retryable: false`. |
 | `TEARDOWN_FAILED` | `teardown` | A genuine resource delete failed. The `teardown` sub-block lists what was/wasn't deleted; a retry may clear it. `retryable: true`. |
 | `LOGTO_SECRET_UNRECOVERABLE` | `create-app` | An M2M secret was minted but couldn't be persisted/recovered. Structural — surface to human. `retryable: false`. |
+| `PREFLIGHT_RAILWAY_WORKSPACE_REQUIRED` | `create-app` (Railway target) | Your Railway login has more than one workspace and no `--railway-workspace` was given. The message lists `name (id)` for each one. Re-run with `--railway-workspace <id>`. `retryable: false`. |
 | `RAILWAY_PROJECT_MISMATCH` | `create-app` | The resumed Railway project id doesn't match state — refuses rather than touch the wrong project. `retryable: false`. |
 | `VERIFY_NO_DOMAIN` | `create-app` (verify phase) | Post-deploy verification found no live domain to check. `retryable: false`. |
 
@@ -121,8 +122,8 @@ Read `error_code` (stable, machine-readable) alongside `retryable`:
 **Prerequisites the human has done for you:**
 - `agentic-app-bootstrap` is installed (CLI on PATH)
 - `~/.agentic-core/admin.keystore.json` exists (Logto admin secret)
-- `./.env` (in the folder where you run `agentic-app-bootstrap`) or the shell has `LOGTO_M2M_APP_ID`, `RAILWAY_API_TOKEN`, etc.
-- `gh` and `railway` CLIs are authenticated
+- `./.env` (in the folder where you run `agentic-app-bootstrap`) or the shell has `LOGTO_M2M_APP_ID`, `PLATFORM_DOMAIN`, etc. (Logto only)
+- `gh` and `railway` CLIs are authenticated. The `railway login` session is the only Railway credential: the CLI removes `RAILWAY_TOKEN` and `RAILWAY_API_TOKEN` from every `railway` call and ignores `RAILWAY_*` lines in `./.env`
 
 **Step 1: Discover the surface.**
 
@@ -136,7 +137,8 @@ Output: full Typer tree (commands, args, options, exit codes). Cache this once p
 
 ```bash
 agentic-app-bootstrap --json create-app notes --dry-run --description "Personal notes" \
-  --deploy-target railway --auth-provider logto --platform-domain <your-domain>
+  --deploy-target railway --auth-provider logto --platform-domain <your-domain> \
+  --railway-workspace <workspace-id>
 ```
 
 **Step 3: Real run.**
@@ -145,6 +147,7 @@ agentic-app-bootstrap --json create-app notes --dry-run --description "Personal 
 agentic-app-bootstrap --json create-app notes \
   --description "Personal notes" \
   --deploy-target railway --auth-provider logto --platform-domain <your-domain> \
+  --railway-workspace <workspace-id> \
   --variant full \
   --scaffolded-by agent \
   --passphrase-fd 3 3<<< "$KEYSTORE_PASSPHRASE"
@@ -289,7 +292,7 @@ agentic-app-bootstrap --json create-app <slug> --preflight
 ```
 
 - Exit `0` (`status: success`) → all checks pass; the real run won't fail on missing creds.
-- On failure you get a normal failure envelope with a `PREFLIGHT_*` `error_code` and `retryable: false` (a missing binary / logged-out CLI / absent token can't be fixed by re-running the same command — fix the environment first). This matches the `retryable` value the full `create-app` path reports for the same failure.
+- On failure you get a normal failure envelope with a `PREFLIGHT_*` `error_code` and `retryable: false` (a missing binary, a logged-out CLI, or a missing setting such as `--railway-workspace` can't be fixed by re-running the same command — fix the environment first). This matches the `retryable` value the full `create-app` path reports for the same failure.
 
 Preflight honours the same provider opt-outs as `create-app` (`--no-railway`, `--no-github`, `--no-auth`) — skipped providers don't demand their creds.
 
@@ -369,13 +372,14 @@ agentic-app-bootstrap --json create-app <slug> --description "..." --scaffolded-
 agentic-app-bootstrap --json create-app <slug> \
   --description "..." \
   --deploy-target railway --auth-provider logto --platform-domain <your-domain> \
+  --railway-workspace <workspace-id> \
   --scaffolded-by agent \
   --passphrase-fd 3 3<<< "$KEYSTORE_PASSPHRASE"
 
 # Validate creds/CLIs/tokens/keystore only — create nothing
 agentic-app-bootstrap --json create-app <slug> --preflight
 
-# Resume a partial scaffold
+# Resume a partial scaffold (reuses the recorded deploy target and Railway workspace)
 agentic-app-bootstrap --json create-app <slug> --resume
 
 # List existing apps + their resource IDs

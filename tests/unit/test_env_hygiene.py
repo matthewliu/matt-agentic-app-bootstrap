@@ -21,10 +21,12 @@ class TestRootEnvExample:
             "LOGTO_M2M_APP_ID",
             "LOGTO_M2M_APP_SECRET",
             "LOGTO_API_RESOURCE",
-            "RAILWAY_API_TOKEN",
         ]
         for var in required_vars:
             assert var in content, f".env.example should contain {var}"
+        # Railway runs on `railway login`; the CLI ignores RAILWAY_* here.
+        assert "RAILWAY_API_TOKEN" not in content
+        assert "RAILWAY_WORKSPACE" not in content
 
     def test_env_example_has_no_real_secrets(self):
         """Ensure .env.example doesn't contain actual credentials."""

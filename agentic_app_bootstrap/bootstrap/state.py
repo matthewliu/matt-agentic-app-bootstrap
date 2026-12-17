@@ -146,6 +146,9 @@ class BootstrapState(BaseModel):
     last_failure_code: str | None = None
     deploy_target: Literal["railway", "render"] = "railway"
     auth_provider: Literal["google", "logto"] | None = None
+    #: The ``--railway-workspace`` of the first run, so a ``--resume`` without
+    #: the flag uses the same workspace. Older state files load as ``None``.
+    railway_workspace: str | None = None
 
     @property
     def resolved_auth_provider(self) -> Literal["google", "logto"]:

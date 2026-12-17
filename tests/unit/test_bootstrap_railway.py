@@ -1200,3 +1200,27 @@ class TestWaitForDeployment:
             "deployment_id": "dep-1",
             "deployment_status": "SUCCESS",
         }
+
+
+def test_every_railway_call_drops_exported_tokens(monkeypatch):
+    """`railway login` is the only credential: an exported RAILWAY_TOKEN or
+    RAILWAY_API_TOKEN would make the CLI use that token instead."""
+    import subprocess as sp
+
+    from agentic_app_bootstrap.bootstrap import railway as railway_mod
+
+    monkeypatch.setenv("RAILWAY_TOKEN", "exported")
+    monkeypatch.setenv("RAILWAY_API_TOKEN", "exported")
+    monkeypatch.setenv("AGC_TEST_KEEP", "kept")
+    seen = {}
+
+    def fake_run(*args, **kwargs):
+        seen.update(kwargs)
+        return sp.CompletedProcess(args=args[0], returncode=0, stdout="{}", stderr="")
+
+    monkeypatch.setattr(railway_mod.subprocess, "run", fake_run)
+    railway_mod.get_linked_project(cwd=".")
+    env = seen["env"]
+    assert "RAILWAY_TOKEN" not in env
+    assert "RAILWAY_API_TOKEN" not in env
+    assert env["AGC_TEST_KEEP"] == "kept"

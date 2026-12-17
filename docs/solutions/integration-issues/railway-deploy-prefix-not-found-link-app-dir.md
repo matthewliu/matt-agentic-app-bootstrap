@@ -58,7 +58,9 @@ could break TOML, `--no-mobile` was ignored, and Git push failures were swallowe
   `--workspace required in non-interactive mode`. Workspace resolution now
   happens after `.env` loading (`agentic_app_bootstrap/cli.py:453-468`). A later
   change removed the built-in workspace name: an account with several
-  workspaces must pass `--railway-workspace` or set `RAILWAY_WORKSPACE`.
+  workspaces must pass `--railway-workspace`. (Since 2026-11-23 the flag is the
+  only source on a new run; `--resume` reuses the recorded value. Preflight
+  fails early when the flag is missing.)
 - `railway up -d` returned after upload, a remote build failed, and the pipeline
   spent minutes health-polling an app that could not start. Deployment terminal
   state is now polled separately (`agentic_app_bootstrap/bootstrap/railway.py:875-960`).
@@ -136,9 +138,9 @@ requires the linked project name to match the requested slug. This prevents the
 non-deployable core checkout from acquiring an app link and prevents a later
 run from adopting another app's project.
 
-Workspace selection is explicit: CLI flag, then `RAILWAY_WORKSPACE`. With
-either one set, the project is created without an interactive workspace
-prompt.
+Workspace selection is explicit: only the `--railway-workspace` flag sets it,
+and `--resume` reuses the value recorded in the state file. With the flag, the
+project is created without an interactive workspace prompt.
 
 ### Separate upload, deploy, and application health
 

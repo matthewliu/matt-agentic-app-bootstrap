@@ -56,6 +56,7 @@ Railway still works, and `agentic-app-bootstrap` keeps the full Railway pipeline
 
 If you choose Railway:
 
+- Run `railway login` once. `create-app` uses that login and needs no Railway token in any file. If your login has more than one workspace, pass `--railway-workspace`.
 - Use a separate Railway project for each app. `create-app` does this.
 - Rotate the app's secrets if Railway reports another incident.
 - Check the Railway bill after the first deploy.

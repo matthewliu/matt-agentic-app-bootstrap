@@ -343,6 +343,7 @@ This is the human-facing checklist. Print it, or keep it pinned.
 | Periodically verify the keystore backup is restorable | Quarterly | This document, Keystore Backup Procedure step 3 |
 | Never paste the admin M2M secret into any deployed app's env | Continuous | This document, Invariant 4 |
 | Pass a dedicated `--railway-workspace` (for example `agent-sandbox`) for any agent-initiated scaffold | Per invocation | `agentic-app-bootstrap create-app --help` (`--railway-workspace`) |
+| Use `railway login` for Railway. Never keep a Railway token in a `.env` file or a shell profile: the CLI ignores `RAILWAY_*` lines in `./.env` and removes `RAILWAY_TOKEN` and `RAILWAY_API_TOKEN` from every `railway` call | Continuous | `docs/bootstrap-process-flow.md`, step 1 |
 | Use `--passphrase-fd N` (or interactive stdin) — never an env var | Per invocation | This document, Passphrase Transport |
 | Review `.bootstrap-state.json` and ensure it has chmod 0600 if present | After any failed scaffold | `agentic_app_bootstrap/bootstrap/state.py` (writes the file with mode 0600) |
 | If admin M2M is suspected compromised: rotate immediately | On incident | This document, Keystore Loss Recovery (steps 2–7) |

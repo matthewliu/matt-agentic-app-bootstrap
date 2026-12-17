@@ -87,6 +87,53 @@ def test_cli_dot_env_never_overrides_an_exported_value(tmp_path, monkeypatch):
     assert os.environ["AGC_TEST_EXPORTED"] == "from-shell"
 
 
+def test_cli_dot_env_never_loads_railway_values(tmp_path, monkeypatch):
+    """`railway login` is the only Railway credential. A token in ./.env would
+    reach every `railway` subprocess and replace that login."""
+    railway_names = ("RAILWAY_API_TOKEN", "RAILWAY_TOKEN", "RAILWAY_WORKSPACE")
+    (tmp_path / ".env").write_text(
+        "".join(f"{name}=from-dotenv\n" for name in railway_names)
+        + "AGC_TEST_OTHER=loaded\n"
+    )
+    monkeypatch.chdir(tmp_path)
+    _unset(monkeypatch, "AGC_TEST_OTHER", *railway_names)
+
+    cli._load_env_files()
+
+    assert os.environ.get("AGC_TEST_OTHER") == "loaded"
+    for name in railway_names:
+        assert name not in os.environ, name
+
+
+def test_cli_dot_env_expands_references_with_exported_values(tmp_path, monkeypatch):
+    """The Railway filter must not change how ${VAR} references expand: an
+    exported value wins over the file, as with load_dotenv(override=False)."""
+    (tmp_path / ".env").write_text(
+        "AGC_TEST_DOMAIN=old.example\n"
+        "AGC_TEST_ENDPOINT=https://auth.${AGC_TEST_DOMAIN}\n"
+    )
+    monkeypatch.chdir(tmp_path)
+    _unset(monkeypatch, "AGC_TEST_ENDPOINT")
+    monkeypatch.setenv("AGC_TEST_DOMAIN", "live.example")
+
+    cli._load_env_files()
+
+    assert os.environ["AGC_TEST_DOMAIN"] == "live.example"
+    assert os.environ["AGC_TEST_ENDPOINT"] == "https://auth.live.example"
+
+
+def test_cli_dot_env_keeps_an_exported_railway_workspace(tmp_path, monkeypatch):
+    """Only RAILWAY_ keys that the file added are removed (the flag-only rule
+    is enforced by the CLI option, not by deleting the shell's values)."""
+    (tmp_path / ".env").write_text("RAILWAY_WORKSPACE=from-dotenv\n")
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("RAILWAY_WORKSPACE", "from-shell")
+
+    cli._load_env_files()
+
+    assert os.environ["RAILWAY_WORKSPACE"] == "from-shell"
+
+
 def test_verify_logto_scripts_load_only_the_repo_dot_env(tmp_path):
     """scripts/verify-logto/utils.py reads the repo .env, never a home file.
 

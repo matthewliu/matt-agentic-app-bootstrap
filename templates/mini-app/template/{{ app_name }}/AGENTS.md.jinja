@@ -116,11 +116,11 @@ This app was bootstrapped from the `agentic-app-bootstrap` checkout that created
 {% else %}
 ### Platform Credentials
 
-The Logto Management API and Railway API credentials belong to `agentic-app-bootstrap`, not to this app. Keep them in the `.env` of the `agentic-app-bootstrap` checkout and run `agentic-app-bootstrap` from there, or export them in your shell. Do NOT copy them into this repo's `.env`.
+The Logto Management API credentials belong to `agentic-app-bootstrap`, not to this app. Keep them in the `.env` of the `agentic-app-bootstrap` checkout and run `agentic-app-bootstrap` from there, or export them in your shell. Do NOT copy them into this repo's `.env`.
 
 Credentials that `agentic-app-bootstrap` uses:
 - `LOGTO_ENDPOINT` / `LOGTO_M2M_APP_ID` / `PLATFORM_DOMAIN` — Logto Management API (create/delete apps, manage roles, scopes, API resources). `LOGTO_M2M_APP_SECRET` is needed only once, for `agentic-app-bootstrap admin init-keystore`; delete it from `.env` and the shell after that command
-- `RAILWAY_API_TOKEN` — Railway API (manage services, env vars, deployments)
+- Railway — the `railway login` session of the person who runs `agentic-app-bootstrap`. No Railway token goes in any `.env`
 
 `app/config.py` reads this app's `.env` and the process environment via pydantic-settings. No manual `load_dotenv` needed for app code — just use `from app.config import settings`.
 {% endif %}

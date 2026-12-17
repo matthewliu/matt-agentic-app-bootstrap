@@ -48,6 +48,8 @@ CSRF_HEADER = "x-csrf-token"
 SAFE_METHODS = {"GET", "HEAD", "OPTIONS"}
 MIN_SESSION_SECRET_LENGTH = 32
 LOCAL_HOSTS = {"localhost", "127.0.0.1"}
+# A browser leaves these out of the Origin header, so base_url() leaves them out too.
+DEFAULT_PORTS = {"https": 443, "http": 80}
 CLI_KEY_TTL_DAYS_RANGE = range(1, 3651)
 # A session timestamp this far in the future is treated as forged or broken.
 CLOCK_SKEW_SECONDS = 60
@@ -78,13 +80,18 @@ def base_url() -> str | None:
     https, except http on localhost or 127.0.0.1 for local development, and it
     must be an origin only (no path, query, or fragment). The redirect URI is
     built from this value, never from the request's Host header.
+
+    The value has the form a browser sends in the Origin header: a lowercase
+    host and no default port (443 for https, 80 for http). So
+    `https://Host.Example:443` gives `https://host.example`, and the form
+    CSRF check (`check_form_csrf`) matches the browser's Origin.
     """
     raw = auth_settings.app_base_url.strip() or auth_settings.render_external_url.strip()
     if not raw:
         return None
     try:
         parts = urlsplit(raw.rstrip("/"))
-        parts.port  # noqa: B018 — raises ValueError for a port that is not a number
+        port = parts.port  # raises ValueError for a port that is not a number
     except ValueError:
         return None
     if not parts.hostname or parts.path or parts.query or parts.fragment:
@@ -92,7 +99,11 @@ def base_url() -> str | None:
     if parts.username or parts.password:
         return None
     if parts.scheme == "https" or (parts.scheme == "http" and parts.hostname in LOCAL_HOSTS):
-        return f"{parts.scheme}://{parts.netloc.lower()}"
+        # `hostname` is lowercase and has no brackets around an IPv6 address.
+        host = f"[{parts.hostname}]" if ":" in parts.hostname else parts.hostname
+        if port is not None and port != DEFAULT_PORTS[parts.scheme]:
+            host = f"{host}:{port}"
+        return f"{parts.scheme}://{host}"
     return None
 
 

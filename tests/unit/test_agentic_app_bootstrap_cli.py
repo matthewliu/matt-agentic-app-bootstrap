@@ -202,15 +202,12 @@ class TestCreateAppFlags:
         assert result.exit_code == 0
         assert seen["railway_workspace"] is None
 
-    def test_workspace_loaded_from_dotenv_after_typer_parsing(
-        self, runner, monkeypatch
+    def test_railway_workspace_comes_only_from_the_flag(
+        self, runner, monkeypatch, tmp_path
     ):
-        """The command loads .env inside the callback, after Typer resolves
-        option envvars, so it must explicitly re-read RAILWAY_WORKSPACE."""
+        """An exported RAILWAY_WORKSPACE and a ./.env RAILWAY_WORKSPACE are
+        both ignored, even when Railway is selected. Only the flag sets it."""
         seen: dict[str, object] = {}
-
-        def _load_env() -> None:
-            monkeypatch.setenv("RAILWAY_WORKSPACE", "Configured workspace")
 
         def _spy(slug, **kwargs):
             seen.update(kwargs)
@@ -227,14 +224,25 @@ class TestCreateAppFlags:
                 "dry_run": True,
             }
 
-        monkeypatch.delenv("RAILWAY_WORKSPACE", raising=False)
-        monkeypatch.setattr(cli, "_load_env_files", _load_env)
+        (tmp_path / ".env").write_text("RAILWAY_WORKSPACE=from-dotenv\n")
+        monkeypatch.chdir(tmp_path)
+        monkeypatch.setenv("RAILWAY_WORKSPACE", "from-shell")
         monkeypatch.setattr(orchestrator, "orchestrate_create_app", _spy)
 
-        result = runner.invoke(cli.app, ["create-app", "foo", "--dry-run"])
+        result = runner.invoke(
+            cli.app,
+            ["create-app", "foo", "--dry-run", "--deploy-target", "railway"],
+        )
+        assert result.exit_code == 0, result.stderr
+        assert seen["deploy_target"] == "railway"
+        assert seen["railway_workspace"] is None
 
-        assert result.exit_code == 0
-        assert seen["railway_workspace"] == "Configured workspace"
+        result = runner.invoke(
+            cli.app,
+            ["create-app", "foo", "--dry-run", "--railway-workspace", "from-flag"],
+        )
+        assert result.exit_code == 0, result.stderr
+        assert seen["railway_workspace"] == "from-flag"
 
     def test_help_lists_canonical_r11_flags(self, runner):
         """Help lists the active flags and hides the retired mobile flag."""
@@ -737,6 +745,35 @@ class TestPreflightDeployTarget:
         assert captured["deploy_target"] == "render"
         assert captured["with_deploy"] is True
         assert captured["with_logto"] is False
+        assert captured["railway_workspace"] is None
+
+    def test_resume_preflight_uses_the_recorded_workspace(
+        self, runner, captured, monkeypatch
+    ):
+        """`--resume --preflight` must check what `--resume` will do."""
+        from datetime import UTC, datetime
+
+        from agentic_app_bootstrap.bootstrap.state import BootstrapState
+
+        recorded = BootstrapState(
+            app_slug="foo",
+            variant="full",
+            scaffolded_by="manual",
+            created_at=datetime.now(tz=UTC),
+            checkpoints={"railway": True},
+            resource_ids={"railway_project_id": "proj-1"},
+            deploy_target="railway",
+            auth_provider="google",
+            railway_workspace="First WS",
+        )
+        monkeypatch.setattr(
+            orchestrator, "recorded_bootstrap_state", lambda *a, **k: recorded
+        )
+        result = runner.invoke(cli.app, ["create-app", "foo", "--resume", "--preflight"])
+        assert result.exit_code == 0, result.stderr
+        assert captured["deploy_target"] == "railway"
+        assert captured["railway_workspace"] == "First WS"
+        assert captured["railway_project_known"] is True
 
     def test_preflight_railway_workspace_selects_railway(self, runner, captured):
         result = runner.invoke(
@@ -746,6 +783,7 @@ class TestPreflightDeployTarget:
         assert result.exit_code == 0, result.stderr
         assert captured["deploy_target"] == "railway"
         assert captured["with_logto"] is True
+        assert captured["railway_workspace"] == "x"
 
     def test_preflight_render_conflict_is_usage_error(self, runner, captured):
         result = runner.invoke(

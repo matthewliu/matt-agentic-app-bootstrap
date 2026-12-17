@@ -52,13 +52,14 @@ Render became the default on 2026-11-05 after Railway's October 2026 environment
 ## Rules a new agent would not guess
 
 - **Keep Logto output byte-identical when you change template auth.** Gate Google-only text with inline Jinja (`{% if auth_provider == 'google' %}line\n{% endif %}`). Copier does not trim block tags, so a tag on its own line adds a blank line to Logto apps.
-- **The deploy target comes from command-line flags only.** A `RAILWAY_WORKSPACE` value in `.env` never selects Railway. `--no-railway` or `--railway-workspace` on the command line still select Railway, so existing agent scripts keep working.
+- **The deploy target comes from command-line flags only.** No env var or `.env` value selects Railway. `--no-railway` or `--railway-workspace` on the command line still select Railway, so existing agent scripts keep working.
 - **The Copier default for `auth_provider` stays `logto`.** The CLI passes `google`. This stops `copier update` from changing old apps.
 - **`AGENTS.md` is the agent guide, here and in generated apps. `CLAUDE.md` only imports it.** Codex and Muse read `AGENTS.md` first, and Muse ignores `CLAUDE.md` when both exist, so a rule kept only in `CLAUDE.md` reaches Claude alone. Generated `AGENTS.md` for a Render app must stay under 100 lines. `tests/unit/test_claude_scaffolding.py` checks that shape for both sign-in options, with and without a frontend. Railway apps with a frontend are over the limit.
 - **Design values live only in the app's `frontend/src/design/tokens.ts`.** `tailwind.config.ts` reads it; tests reject hex colors in `index.css`.
 - **Diagrams use the `diagram-design` skill, never Mermaid.** Each diagram is a `.html` source plus an exported `.svg` in `docs/diagrams/`. The style is `docs/diagrams/diagram-style.md` (marker: `.diagram-design`). Some diagrams also ship in the template; `tests/unit/test_template_diagrams.py` fails when the copies differ.
 - **Mocks do not prove a CLI integration.** Run one live smoke test for a change to `gh`, `render`, or `railway` calls. See `.claude/memory/testing.md`.
-- **No owner-specific defaults.** Other people run this CLI. The Logto domain and endpoint, the Railway workspace, the keystore path, and the GitHub owner come from flags, `.env`, or the logged-in CLI, never from a built-in value.
+- **Railway runs on `railway login` only.** The CLI never loads a `RAILWAY_*` line from `./.env`, and it removes `RAILWAY_TOKEN` and `RAILWAY_API_TOKEN` from every `railway` call (`railway.railway_env`). The workspace comes only from `--railway-workspace`, or from the state file on `--resume`. Do not add a Railway token setting.
+- **No owner-specific defaults.** Other people run this CLI. The Logto domain and endpoint, the keystore path, and the GitHub owner come from flags, `.env`, or the logged-in CLI. The Railway workspace comes only from `--railway-workspace` (or the state file on `--resume`). None has a built-in value.
 - **Do not delete the `agentic-core-admin` app in Logto.** Automated Logto setup depends on it. See `docs/logto-setup-guide.md`.
 
 ## Key directories

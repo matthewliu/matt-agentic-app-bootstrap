@@ -66,9 +66,8 @@ class AuthProvider(StrEnum):
 def _from_command_line(ctx: typer.Context, name: str) -> bool:
     """True when parameter ``name`` was given on the command line.
 
-    KTD11: an env-sourced value (for example an exported or ``.env``
-    ``RAILWAY_WORKSPACE``) must never select or block a deploy target, so
-    target resolution reads Click's parameter source, not the value.
+    KTD11: an env-sourced value must never select or block a deploy target,
+    so target resolution reads Click's parameter source, not the value.
     """
     source = ctx.get_parameter_source(name)
     return source is not None and source.name == "COMMANDLINE"
@@ -89,19 +88,36 @@ app = typer.Typer(
 app.add_typer(admin_app, name="admin")
 
 
+#: ``./.env`` keys with this prefix are never loaded (see ``_load_env_files``).
+RAILWAY_ENV_PREFIX = "RAILWAY_"
+
+
 def _load_env_files() -> None:
     """Load ``./.env`` so ``agentic-app-bootstrap`` works without the caller first
     running ``set -a; source .env``.
 
-    This function loads ``./.env`` only. Already-exported shell vars win:
-    ``load_dotenv(override=False)`` never clobbers a value already present in
-    ``os.environ``. A missing file is skipped. The old shared settings file
-    ``~/.agentic-apps.env`` is not loaded: one value in it reached every app.
-    (The Logto admin keystore and token cache are separate credential stores.)
+    This function loads ``./.env`` only. Already-exported shell vars win: a
+    value already present in ``os.environ`` is never replaced. A missing file
+    is skipped. The old shared settings file ``~/.agentic-apps.env`` is not
+    loaded: one value in it reached every app. (The Logto admin keystore and
+    token cache are separate credential stores.)
+
+    Keys that start with ``RAILWAY_`` are skipped. The ``railway login``
+    session is the only Railway credential, and ``--railway-workspace`` is the
+    only workspace source. Without this filter, a ``RAILWAY_*`` line in
+    ``./.env`` (a token, or a setting such as a project ID) would reach every
+    ``railway`` subprocess. ``railway.railway_env`` also removes the two token
+    variables when the shell exports them.
     """
     from dotenv import load_dotenv
 
+    # load_dotenv(override=False) expands ${VAR} with exported values first.
+    # Load normally, then remove the RAILWAY_ keys that this load added.
+    exported = set(os.environ)
     load_dotenv(Path.cwd() / ".env", override=False)
+    for name in set(os.environ) - exported:
+        if name.startswith(RAILWAY_ENV_PREFIX):
+            del os.environ[name]
 
 
 def _version_callback(value: bool) -> None:
@@ -291,13 +307,11 @@ def create_app_cmd(  # noqa: PLR0913 — Typer params, not internal kwargs
     railway_workspace: str | None = typer.Option(
         None,
         "--railway-workspace",
-        envvar="RAILWAY_WORKSPACE",
         help=(
             "Railway workspace ID or name; forwarded to `railway init -w`. "
-            "Given on the command line, it selects the Railway target. "
-            "Defaults to RAILWAY_WORKSPACE (including .env), which never "
-            "selects a target. With neither, `railway init` uses your only "
-            "workspace, or fails if you have more than one."
+            "It selects the Railway target. Only this flag sets it: a "
+            "RAILWAY_WORKSPACE env var or .env value is ignored. Without it, "
+            "preflight fails if your Railway login has more than one workspace."
         ),
     ),
     platform_domain: str | None = typer.Option(
@@ -580,20 +594,14 @@ def create_app_cmd(  # noqa: PLR0913 — Typer params, not internal kwargs
     resolved_with_deploy = not no_deploy
     resolved_with_github = not no_github
 
-    # Populate os.environ from ./.env before preflight,
-    # which reads RAILWAY_API_TOKEN straight off the environment. Without this
-    # a bare `agentic-app-bootstrap create-app` fails PREFLIGHT_ENV_MISSING even though
-    # the token is sitting in .env. Exported shell vars still win.
+    # Populate os.environ from ./.env before preflight, which reads the Logto
+    # values straight off the environment. Exported shell vars still win.
+    # Railway values are not taken from ./.env (see _load_env_files).
     _load_env_files()
 
     # Typer resolves option envvars before entering this callback, while the
-    # repo's .env files are intentionally loaded inside the callback. Re-read
-    # RAILWAY_WORKSPACE now so a value stored in .env actually takes effect.
-    # There is no built-in workspace: an account with several workspaces
-    # must name one, or non-interactive `railway init` fails.
-    if not railway_workspace:
-        railway_workspace = os.environ.get("RAILWAY_WORKSPACE") or None
-    # Same for PLATFORM_DOMAIN (Logto API identifiers; no built-in domain).
+    # repo's .env file is loaded inside the callback. Re-read PLATFORM_DOMAIN
+    # (Logto API identifiers; no built-in domain) so a .env value takes effect.
     if not platform_domain:
         platform_domain = os.environ.get("PLATFORM_DOMAIN") or None
 
@@ -601,10 +609,17 @@ def create_app_cmd(  # noqa: PLR0913 — Typer params, not internal kwargs
     # --preflight: validate creds/CLIs/tokens/keystore only, then exit (§R6)
     # ------------------------------------------------------------------
     if preflight_only:
+        # Same workspace rules as a real run, so `--resume --preflight` agrees
+        # with `--resume`.
+        pf_workspace, pf_project_known = orchestrator.resolve_railway_workspace(
+            railway_workspace, recorded
+        )
         pf = preflight.run_preflight(
             deploy_target=resolved_target,
             with_deploy=resolved_with_deploy,
             with_railway=resolved_with_railway,
+            railway_workspace=pf_workspace,
+            railway_project_known=pf_project_known,
             with_github=resolved_with_github,
             with_logto=resolved_with_logto,
             keystore_path=Path(keystore_path) if keystore_path else None,
