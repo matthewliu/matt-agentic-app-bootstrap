@@ -21,7 +21,7 @@
 | Entry point | `agentic_app_bootstrap/cli.py` (Typer) |
 | Install | `python3 -m venv .venv && .venv/bin/pip install -e .` (Python 3.12 or newer) → exposes `agentic-app-bootstrap` |
 | Discover surface | `agentic-app-bootstrap --json agent-context` |
-| Primary command | `agentic-app-bootstrap --json create-app <slug> --scaffolded-by agent` |
+| Create a local app | `agentic-app-bootstrap --json create-app <slug> --scaffolded-by agent --no-github --no-deploy --output-dir <parent-folder>` |
 
 ### 2B. The per-app CLI (in each scaffolded sibling app) — for talking to the app
 
@@ -117,7 +117,13 @@ Read `error_code` (stable, machine-readable) alongside `retryable`:
 
 ## 4. Scaffolding a new app — agent recipe
 
-> Sections 4 and 5 describe the Logto (Railway target) recipe. A new app on the default Render target uses Google sign-in for people and agent keys for agents. It has no Logto client. See `docs/google-auth-setup-guide.md` and the app's README, section "Google sign-in".
+For a new app, start with the [local bootstrap steps in the README](../README.md#local-bootstrap-steps-for-coding-agents). The agent can install Bootstrap, create the app, and verify the preview without GitHub, a hosting account, or Google credentials.
+
+For hosting, wait for the user's approval. Then follow [Create an app with GitHub and Render](../README.md#create-an-app-with-github-and-render). A default Render app uses Google sign-in for people and agent keys for agents. See the [Google sign-in setup guide](google-auth-setup-guide.md).
+
+### Railway with Logto
+
+Use these steps and section 5 when the user chose Railway with Logto.
 
 **Prerequisites the human has done for you:**
 - `agentic-app-bootstrap` is installed (CLI on PATH)
