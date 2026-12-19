@@ -65,7 +65,7 @@ class TestRenderBlueprintFull:
         (db,) = bp["databases"]
         assert db["ipAllowList"] == []
         assert db["diskSizeGB"] == 1
-        assert db["postgresMajorVersion"] == "16"
+        assert db["postgresMajorVersion"] == "19"
         assert db["plan"] == "0.1c-256mb"
         assert db["region"] == "oregon"
         assert _web(bp)["region"] == "oregon"
@@ -153,8 +153,8 @@ def _render_variant(tmp_path, variant, include_frontend, target) -> Path:
 
 
 def _node_tag_ok(tag: str) -> bool:
-    m = re.fullmatch(r"22\.(\d+)\.(\d+)-slim", tag)
-    return bool(m) and (int(m.group(1)), int(m.group(2))) >= (23, 4)
+    m = re.fullmatch(r"(\d+)\.(\d+)\.(\d+)-slim", tag)
+    return bool(m) and tuple(map(int, m.groups())) >= (26, 15, 1)
 
 
 class TestDockerfileCaAdvisory:
@@ -173,7 +173,7 @@ class TestDockerfileCaAdvisory:
         if include_frontend:
             assert len(node_stages) == 1
             tag = node_stages[0].split()[0].removeprefix("node:")
-            assert _node_tag_ok(tag), f"node tag {tag!r} is below 22.23.4-slim"
+            assert _node_tag_ok(tag), f"node tag {tag!r} is below 26.15.1-slim"
         else:
             assert not node_stages
 

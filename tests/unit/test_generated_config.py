@@ -116,10 +116,10 @@ class TestDockerfile:
         assert (result_dir / "Dockerfile").exists()
 
     def test_dockerfile_has_python_base(self, copier_copy):
-        """Dockerfile uses python:3.12-slim base image."""
+        """Dockerfile uses python:3.15-slim base image."""
         result_dir = copier_copy(include_frontend=False)
         content = (result_dir / "Dockerfile").read_text()
-        assert "python:3.12-slim" in content
+        assert "python:3.15-slim" in content
 
     def test_dockerfile_has_uvicorn_cmd(self, copier_copy):
         """Dockerfile CMD runs uvicorn with shell-form for $PORT substitution."""

@@ -9,21 +9,19 @@ The diagrams are made with the `diagram-design` agent skill. Do not use Mermaid 
 
 ## Style
 
-`diagram-style.md` is the starter style. It matches the colors of a generated app (`frontend/src/design/tokens.ts`): zinc neutrals and an indigo accent. It uses system fonts, because GitHub does not load web fonts inside an SVG image. You can change it.
+Use the Bootstrap profile for the documentation diagrams. It uses the same dark palette as the public playbook. [Style tokens](diagram-style.md)
 
-To use the style with the diagram-design skill:
+1. Copy `diagram-style.md` to `~/.diagram-design/profiles/bootstrap-origin-dark.md`.
+2. Keep `.diagram-design` at the repo root. It selects that profile.
 
-1. Copy `diagram-style.md` to `~/.diagram-design/profiles/agentic-app.md`.
-2. Keep the `.diagram-design` file at the repo root. It contains `profile: agentic-app`, so the skill uses this style in this repo.
+## Make the SVGs again
 
-## Make the SVG again
-
-From the diagram-design skill folder:
+Run these commands from the repo root. Pass the path to your installed Diagram Design skill.
 
 ```bash
-python3 scripts/self_check.py --offline <repo>/docs/diagrams/<name>.html
-python3 scripts/verify_geometry.py <repo>/docs/diagrams/<name>.html
-python3 scripts/export_svg.py <repo>/docs/diagrams/<name>.html <repo>/docs/diagrams/<name>.svg --system-fonts
+python3 /path/to/diagram-design/scripts/self_check.py docs/diagrams/<name>.html
+python3 /path/to/diagram-design/scripts/verify_geometry.py docs/diagrams/<name>.html
+uv run --no-project docs/diagrams/export-diagrams.py /path/to/diagram-design/scripts/export_svg.py
 ```
 
 ## Copies in the app template
@@ -35,6 +33,7 @@ Some diagrams also ship in each generated app, in `templates/mini-app/template/{
 | `one-api-three-doors` | README, architecture, beginner guide, generated apps with a web app |
 | `create-app-flow` | README, architecture |
 | `google-sign-in-sequence` | Google sign-in walkthrough, Google auth design guide |
+| `cli-login-sequence` | CLI login walkthrough |
 | `google-console-setup` | Google sign-in walkthrough |
 | `auth-decision` | architecture, generated Google apps |
 | `data-model` | architecture, beginner guide, generated apps with a database |
