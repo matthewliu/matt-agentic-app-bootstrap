@@ -61,7 +61,7 @@ Copy `X-Request-ID` from a response. Search for that ID in the {% if deploy_targ
 
 {% if include_frontend %}## Umami web analytics
 
-The app sends no analytics until you set `UMAMI_WEBSITE_ID`. Use the [Umami setup guide](https://github.com/matthewliu/matt-agentic-app-bootstrap/blob/main/docs/umami-setup.md) to choose Umami Cloud, connect an existing instance, or host Umami on Render. Create one website for this app in Umami. Copy its public website ID.
+The app sends no analytics until you set `UMAMI_WEBSITE_ID`. For a new Umami instance, we recommend self-hosting it on Render. The [Umami setup guide](https://github.com/matthewliu/matt-agentic-app-bootstrap/blob/main/docs/umami-setup.md) explains how to host it, connect an existing instance, or use Umami Cloud. Create one website for this app in Umami. Copy its public website ID.
 
 1. Set `UMAMI_WEBSITE_ID` {% if deploy_target == 'render' %}on the Render service's **Environment** page{% else %}in the Railway service's **Variables** tab{% endif %}. For local development, use the app's `.env`.
 2. For self-hosted Umami, set `UMAMI_SEND_URL` to your instance's HTTPS `/api/send` URL. Umami Cloud uses `https://gateway.umami.is/api/send` by default.
