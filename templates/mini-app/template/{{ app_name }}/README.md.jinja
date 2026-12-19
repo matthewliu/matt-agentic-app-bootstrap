@@ -61,12 +61,13 @@ Copy `X-Request-ID` from a response. Search for that ID in the {% if deploy_targ
 
 {% if include_frontend %}## Umami web analytics
 
-The app sends no analytics until you set `UMAMI_WEBSITE_ID`. Create one website for this app in Umami. Copy its website ID. A website ID is public.
+The app sends no analytics until you set `UMAMI_WEBSITE_ID`. Use the [Umami setup guide](https://github.com/matthewliu/matt-agentic-app-bootstrap/blob/main/docs/umami-setup.md) to choose Umami Cloud, connect an existing instance, or host Umami on Render. Create one website for this app in Umami. Copy its public website ID.
 
 1. Set `UMAMI_WEBSITE_ID` {% if deploy_target == 'render' %}on the Render service's **Environment** page{% else %}in the Railway service's **Variables** tab{% endif %}. For local development, use the app's `.env`.
 2. For self-hosted Umami, set `UMAMI_SEND_URL` to your instance's HTTPS `/api/send` URL. Umami Cloud uses `https://gateway.umami.is/api/send` by default.
-3. Finish configuring sign-in for the web app.
-4. Open the sign-in page. Check **Realtime** in Umami for a page view.
+3. Restart the local backend or redeploy the hosted service with the new settings.
+4. Finish configuring sign-in for the web app.
+5. Open the sign-in page. Check **Realtime** in Umami for a page view.
 
 The app tracks the sign-in screen and the signed-in welcome screen. To add a screen, use `usePageView` in `frontend/src/analytics.ts` with a fixed label. It sends the hostname and route. It leaves out query strings, fragments, referrers, and user IDs. Umami receives the browser's connection details. Keep the list limited to routes that contain no personal data. Self-hosted collectors must allow browser requests from your app's origin. See the [Umami data collection guide](https://docs.umami.is/docs/api/sending-stats).
 
@@ -273,10 +274,13 @@ Do not create or change these resources by hand in the dashboard.
 
 ### First deploy
 
+Sign in to your [Render account](https://dashboard.render.com/). If an agent helps with the setup, complete sign-in and approve the resources yourself.
+
 1. Push this repo to GitHub.
 2. Open `https://render.com/deploy?repo=<github-url>`. Replace `<github-url>` with the URL of this repo. You can also use New > Blueprint in the Render dashboard.
 3. Read the plans and the monthly cost. Then apply the Blueprint.
 4. If no deploy starts, start one manual deploy from the service page.
+5. {% if include_backend %}Open the service URL followed by `/health`. Check that it returns HTTP 200.{% else %}Open the service URL. Check that the page loads.{% endif %}
 
 ### After the first deploy
 

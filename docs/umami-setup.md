@@ -1,0 +1,47 @@
+# Set up Umami analytics
+
+Apps with a FastAPI backend and a web frontend include Umami page view tracking. Tracking is off by default. Give each app its own website in Umami. One Umami instance can track several apps.
+
+Set up your app and verify sign-in first. Use an Umami instance you can access, create an Umami Cloud account, or run your own instance on Render.
+
+## Use Umami Cloud
+
+1. [Sign up for Umami Cloud](https://docs.umami.is/docs/cloud/sign-up).
+2. Verify your email in Umami. Choose where Umami stores your data.
+3. Check the plan and limits for your account. Then [connect your app](#connect-your-app).
+
+Umami manages the service, database, and updates. The app uses `https://gateway.umami.is/api/send` by default. [Umami Cloud guide](https://docs.umami.is/docs/cloud)
+
+## Host Umami on Render
+
+The person who owns the Render account approves the cost of the separate web service and database. Keep the Umami project separate from the app's Blueprint.
+
+1. Sign in to [Render](https://dashboard.render.com/) and choose your workspace. Select **New > Project**. Give the project a name such as `Analytics`. Add both resources below to its Production environment. [Render projects guide](https://render.com/docs/projects)
+2. Create a Postgres database for Umami. Choose a region and review the plan. Disable external access in the database's **Networking** settings. Copy its **Internal Database URL** from the database page. This URL contains credentials. [Render Postgres guide](https://render.com/docs/postgresql-creating-connecting)
+3. Create a **Web Service**. Choose **Existing Image** and enter `docker.umami.is/umami-software/umami:latest`. Use the same region as the database. Review the compute plan. [Umami installation guide](https://docs.umami.is/docs/install) · [Render image deploy guide](https://render.com/docs/deploying-an-image)
+4. In the Umami service's **Environment** settings, add the values below. Enter secrets in Render. Keep them out of Git and agent chat. [Umami environment variables](https://docs.umami.is/docs/environment-variables)
+
+   | Setting | Value |
+   | --- | --- |
+   | `DATABASE_URL` | The internal URL of the Umami database. |
+   | `APP_SECRET` | A unique secret. Generate it locally with `openssl rand -hex 32`. |
+   | `PORT` | `3000` |
+
+5. Deploy the service. Open its HTTPS URL. Sign in with Umami's initial administrator account and change its password immediately. Keep the new password in your password manager. [Umami login guide](https://docs.umami.is/docs/login)
+6. Copy the service's HTTPS URL for the next section. Back up the Umami database before you update the image. [Umami update guide](https://docs.umami.is/docs/updates)
+
+## Connect your app
+
+1. In Umami, open **Websites** and select **Add website**. Give the website a name. Enter your app's domain without `https://` or a path. Save the website. [Umami website guide](https://docs.umami.is/docs/add-a-website)
+2. Edit the website and open **Tracking code**. Copy the value of `data-website-id`. The Bootstrap app has its own tracker. Adding Umami's script as well can count the same visit twice. [Umami tracking code guide](https://docs.umami.is/docs/collect-data)
+3. Set `UMAMI_WEBSITE_ID` to the website ID. On Render, add it to the **Environment** page for your app's web service. For a local test, add it to the app's gitignored `.env`. Use a separate Umami website if you want to keep local visits out of production reports.
+4. For a self-hosted instance, also set `UMAMI_SEND_URL` to its HTTPS URL followed by `/api/send`. For example, use `https://analytics.example.com/api/send`. For Umami Cloud, remove any custom send URL to use the default. The website ID is public. The tracker needs no Umami API key. [Umami collection endpoint](https://docs.umami.is/docs/api/sending-stats)
+5. On Render, use **Save and deploy** to apply these settings to the existing build. For a local app, restart the backend. [Render environment settings](https://render.com/docs/configure-environment-variables)
+
+## Verify a page view
+
+1. Open the app's sign-in page in a browser. In Umami, open the website's **Realtime** view and check for a visit.
+2. If no visit appears, check the browser's **Network** panel. `GET /api/analytics/config` should return the expected website ID and send URL. If it returns `null`, check the app settings. The ID must be a UUID and the send URL must use HTTPS.
+3. Check for a successful `POST` to the collector's `/api/send`. The browser can block it through a privacy setting or an extension. A self-hosted collector or proxy must accept requests from the app's origin. If the request succeeds, check that you selected the same website in Umami.
+
+The starter sends the app hostname and a fixed label for the sign-in or welcome page. To turn off tracking, remove `UMAMI_WEBSITE_ID` from the app settings and apply the change. Existing data stays in Umami.
