@@ -187,13 +187,8 @@ def _sanitized_env() -> dict[str, str]:
 
 
 def _default_output_dir() -> Path:
-    """Return the folder that holds the agentic-app-bootstrap checkout.
-
-    New apps become siblings of the checkout, wherever it is cloned. This is
-    the same folder that ``list-apps`` and ``teardown`` scan by default. Do not
-    use a fixed home-directory path: other people clone the repo elsewhere.
-    """
-    return Path(__file__).resolve().parents[2].parent
+    """Use the same default directory as ``list-apps`` and ``teardown``."""
+    return template.default_output_dir()
 
 
 def default_state_path(slug: str, output_dir: Path | None) -> Path:
@@ -544,12 +539,11 @@ def orchestrate_create_app(
       scaffolded_by: §R18 — ``agent`` or ``manual``. Persisted in state file
         and surfaced in the result envelope so agent callers + list-apps
         can distinguish.
-      output_dir: Where Copier renders the template. ``None`` ⇒ a sibling
-        directory next to the agentic-app-bootstrap repo.
+      output_dir: Where Copier renders the template. By default, use the
+        checkout's parent for an editable install or the current directory for a wheel.
       state_path: Where the ``.bootstrap-state.json`` lives. ``None`` ⇒
         ``<output_dir>/<slug>/.bootstrap-state.json``.
-      template_dir: Copier source. ``None`` ⇒ the repo's
-        ``templates/mini-app`` directory.
+      template_dir: Copier source. Defaults to the bundled or checkout template.
       raise_on_failure: True (default) ⇒ ``SystemExit(exit_code)`` on
         failure with the envelope stashed on the exception. False ⇒
         return the failure envelope dict.
@@ -869,8 +863,7 @@ def orchestrate_create_app(
     app_dir.mkdir(parents=True, exist_ok=True)
 
     if template_dir is None:
-        # Find the repo-local templates/mini-app directory.
-        template_dir = Path(__file__).resolve().parents[2] / "templates" / "mini-app"
+        template_dir = template.default_template_dir()
     template_dir = Path(template_dir)
 
     # ------------------------------------------------------------------

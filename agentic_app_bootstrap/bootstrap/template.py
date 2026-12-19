@@ -32,6 +32,27 @@ from copier import run_copy
 VALID_VARIANTS = frozenset({"full", "lightweight-api", "static-dashboard"})
 
 
+_PACKAGE_DIR = Path(__file__).resolve().parents[1]
+_BUNDLED_TEMPLATE = _PACKAGE_DIR / "_template"
+_CHECKOUT_TEMPLATE = _PACKAGE_DIR.parent / "templates" / "mini-app"
+
+
+def default_template_dir() -> Path:
+    """Use the template shipped in the wheel, or the editable checkout template."""
+    if (_BUNDLED_TEMPLATE / "copier.yml").is_file():
+        return _BUNDLED_TEMPLATE
+    if (_CHECKOUT_TEMPLATE / "copier.yml").is_file():
+        return _CHECKOUT_TEMPLATE
+    return _BUNDLED_TEMPLATE
+
+
+def default_output_dir() -> Path:
+    """Create siblings of an editable checkout, or apps in the current directory."""
+    if default_template_dir() == _CHECKOUT_TEMPLATE:
+        return _PACKAGE_DIR.parent.parent
+    return Path.cwd()
+
+
 def render_template(
     template_dir: Path,
     output_dir: Path,

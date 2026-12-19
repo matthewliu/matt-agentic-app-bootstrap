@@ -1,7 +1,6 @@
 """Registry lister for ``agentic-app-bootstrap list-apps`` (spec §R18).
 
-Pure read-only scan of sibling app directories: walks the parent dir of the
-agentic-app-bootstrap checkout, finds each subdirectory containing a
+Pure read-only scan of the app directory: finds each subdirectory containing a
 ``.bootstrap-state.json`` file, parses it, and emits a structured registry.
 
 §R18 — NO live status checks
@@ -33,24 +32,15 @@ from pathlib import Path
 from typing import Any
 
 from agentic_app_bootstrap.bootstrap import state as state_mod
+from agentic_app_bootstrap.bootstrap.template import default_output_dir
 from agentic_app_bootstrap.output_schema import ListAppsEntry, ListAppsEnvelope
 
 
-# Repo-relative resolver: agentic-app-bootstrap/ lives as a sibling alongside the apps,
-# so the parent of our package directory is the directory to scan. Wrapped in
-# a function so tests can monkeypatch a tmp_path target without touching the
-# real filesystem.
 def _resolve_sibling_root(override: Path | None = None) -> Path:
-    """Default scan root: the parent of the agentic-app-bootstrap checkout.
-
-    ``override`` (typically from ``--root-dir``) wins when supplied. Otherwise
-    we walk up two levels from this file: ``agentic_app_bootstrap/list_apps.py`` →
-    ``agentic_app_bootstrap/`` → repo root → parent (siblings live here).
-    """
+    """Scan the override or the directory where the CLI creates apps."""
     if override is not None:
         return Path(override).expanduser().resolve()
-    repo_root = Path(__file__).resolve().parent.parent
-    return repo_root.parent
+    return default_output_dir()
 
 
 def _build_block(

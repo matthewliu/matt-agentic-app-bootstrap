@@ -33,6 +33,40 @@ jobs:
       - name: ruff check
         run: ruff check .
 
+  wheel:
+    name: installed wheel smoke test
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: pyproject.toml
+
+      - name: Build and install the wheel
+        run: |
+          python -m pip install build
+          python -m build --outdir "$RUNNER_TEMP/bootstrap-dist"
+          python -m venv "$RUNNER_TEMP/bootstrap-venv"
+          "$RUNNER_TEMP/bootstrap-venv/bin/pip" install "$RUNNER_TEMP"/bootstrap-dist/*.whl
+
+      - name: Generate an app outside the checkout
+        run: |
+          mkdir "$RUNNER_TEMP/bootstrap-apps"
+          cd "$RUNNER_TEMP/bootstrap-apps"
+          "$RUNNER_TEMP/bootstrap-venv/bin/agentic-core" --help
+          "$RUNNER_TEMP/bootstrap-venv/bin/agentic-app-bootstrap" create-app wheel-smoke \
+            --no-github --no-deploy
+          test -f wheel-smoke/app/main.py
+          test -f wheel-smoke/frontend/src/App.tsx
+          test -f wheel-smoke/render.yaml
+          test -f wheel-smoke/.github/workflows/ci.yml
+          test -f wheel-smoke/.copier-answers.yml
+          "$RUNNER_TEMP/bootstrap-venv/bin/agentic-app-bootstrap" list-apps |
+            python -c 'import json, pathlib, sys; assert pathlib.Path(json.load(sys.stdin)["scanned_dir"]) == pathlib.Path.cwd()'
+
   test:
     name: pytest (py${{ matrix.python-version }})
     runs-on: ubuntu-latest

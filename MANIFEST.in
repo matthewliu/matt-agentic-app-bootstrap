@@ -1,0 +1,2 @@
+graft templates/mini-app
+global-exclude *.py[cod] .DS_Store .env

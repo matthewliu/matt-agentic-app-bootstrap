@@ -80,8 +80,13 @@ requires = ["setuptools>=68.0"]
 build-backend = "setuptools.build_meta"
 
 [tool.setuptools]
-# Explicit package list — repo is flat-layout with sibling dirs
-# (templates/, tests/) that look like packages to setuptools'
-# auto-discovery but aren't. Only `agentic_app_bootstrap` ships as the importable
-# package; `templates/` is a Copier source tree, not a Python module.
-packages = ["agentic_app_bootstrap"]
+# Keep the Copier source at its existing path in the checkout. Ship the same
+# files as data inside the installed package, including hidden config files.
+packages = [
+    "agentic_app_bootstrap",
+    "agentic_app_bootstrap.bootstrap",
+    "agentic_app_bootstrap._template",
+]
+
+[tool.setuptools.package-dir]
+"agentic_app_bootstrap._template" = "templates/mini-app"
