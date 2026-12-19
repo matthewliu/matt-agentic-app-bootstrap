@@ -300,8 +300,8 @@ def create_app_cmd(  # noqa: PLR0913 — Typer params, not internal kwargs
         None,
         "--output-dir",
         help=(
-            "Parent directory for the generated app (the app goes in "
-            "<output-dir>/<slug>). Default: the folder that holds the bootstrap checkout."
+            "Parent directory for the generated app. Defaults to the checkout's parent "
+            "for an editable install or the current directory for a wheel."
         ),
     ),
     railway_workspace: str | None = typer.Option(
@@ -778,9 +778,8 @@ def list_apps_cmd(
         None,
         "--root-dir",
         help=(
-            "Override the directory scanned for sibling apps. Defaults to the "
-            "parent of the agentic-app-bootstrap checkout. Useful for tests and "
-            "agent-sandbox setups that keep apps in a non-standard location."
+            "Override the directory scanned for apps. Defaults to the checkout's parent "
+            "for an editable install or the current directory for a wheel."
         ),
     ),
 ) -> None:
@@ -822,9 +821,8 @@ def teardown_cmd(
         None,
         "--root-dir",
         help=(
-            "Override the directory scanned for the app's "
-            "``.bootstrap-state.json``. Defaults to the parent of the "
-            "agentic-app-bootstrap checkout."
+            "Override the directory scanned for the app's state file. Defaults to the "
+            "checkout's parent for an editable install or the current directory for a wheel."
         ),
     ),
 ) -> None:
