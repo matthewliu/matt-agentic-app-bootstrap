@@ -8,6 +8,7 @@ Start with the [README](../README.md). Then read only the guides that match your
 | --- | --- |
 | [beginner-guide.md](beginner-guide.md) | You are new to Python, virtual environments, Postgres, FastAPI, or the command line. Agents use it to explain concepts. |
 | [google-oauth-walkthrough.md](google-oauth-walkthrough.md) | You create the Google client ID and secret, and set the redirect URIs. |
+| [umami-setup.md](umami-setup.md) | You connect analytics for a web app or host Umami on Render. |
 | [architecture.md](architecture.md) | You want to know why the stack serves people and agents, how the API checks each request, and the starting data model. |
 | [choosing-options.md](choosing-options.md) | You consider Logto instead of Google, or Railway instead of Render. |
 

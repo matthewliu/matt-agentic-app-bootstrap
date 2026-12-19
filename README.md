@@ -4,6 +4,15 @@ Bootstrap a web app with built-in access for people and AI agents. One command g
 
 The default command validates `render.yaml`, the Render Blueprint, and pushes the scaffold to a private GitHub repo. Apply the Blueprint in Render to deploy the app for the first time. Set up Google sign-in to unlock protected routes.
 
+## What you need
+
+| Goal | What to install or set up |
+| --- | --- |
+| Run a local preview | Install Git and Python 3.12 or newer. Use Docker for local Postgres. Add Node.js and pnpm for the web frontend. Start with the [local quick start](#quick-start-on-your-computer). |
+| Host on Render | Create GitHub and Render accounts. Install and sign in to both CLIs if you use the hosted Bootstrap command. Then review and apply the Blueprint in Render. See [Render setup](#create-an-app-with-github-and-render). |
+| Enable Google sign-in | After Render gives you the app URL, create a Google OAuth client for that URL. See [Google sign-in](#set-up-google-sign-in). |
+| Enable web analytics | Use Umami Cloud or an Umami instance you can access. You can also host Umami in its own Render project. The app already has tracking code. Set a website ID to enable it. See [Umami setup](docs/umami-setup.md). |
+
 ## Let your agent set it up
 
 Give this repo link to a coding agent with terminal access on your computer. Paste this prompt. The agent can run the commands for you.
@@ -91,7 +100,18 @@ Once the web starter runs, [set up your design workflow](#change-how-an-app-look
 
 ## Create an app with GitHub and Render
 
-For a new hosted app, sign in to the GitHub and Render CLIs first. Run `gh auth status` and `render whoami` to check your logins. Choose a new app name and run the command from the bootstrap checkout.
+### Before you run the hosted command
+
+1. Create or sign in to your [GitHub account](https://github.com/signup) and [Render account](https://dashboard.render.com/register).
+2. Install the [GitHub CLI](https://cli.github.com/) and the [Render CLI](https://render.com/docs/cli#setup) on the computer that runs Bootstrap.
+3. Run `gh auth login` and `render login` if you need to sign in. If an agent runs the commands for you, complete the browser sign-in and approve access yourself.
+4. Run `gh auth status` and `render whoami` to check your accounts. Run `render workspace current` to check the workspace. Use `render workspace set` if you need to switch.
+
+The hosted Bootstrap command uses both CLIs. You can apply the Blueprint for [an app you already created](#deploy-an-app-you-already-created) in the Render dashboard.
+
+### Generate the hosted app
+
+Choose a new app name. Run the command from the Bootstrap checkout.
 
 ```bash
 cd ~/Apps/agentic-app-bootstrap
@@ -113,8 +133,9 @@ cd ~/Apps/agentic-app-bootstrap
 3. Review the web service, Postgres database, and cost.
 4. Click **Deploy Blueprint** to start the first deploy.
 5. Copy the service URL from Render.
+6. Open the service URL followed by `/health`. Check that it returns HTTP 200.
 
-The Blueprint sets later code deploys to run after CI passes.
+Next, [set up Google sign-in](#set-up-google-sign-in). If you want analytics, [set up Umami](docs/umami-setup.md) after sign-in works. The Blueprint sets later code deploys to run after CI passes.
 
 <details>
 <summary>See the Render dashboard</summary>
@@ -192,7 +213,7 @@ FastAPI apps include `/llms.txt` and `/llms-openapi.json`. Both return 404 until
 
 **Backend logs are on by default.** Start the backend in a Herdr terminal with the [local setup command](#run-the-app). Call `curl -i http://localhost:8000/health` from a second terminal. Copy `X-Request-ID` from the response and find that ID in the backend terminal's JSON logs. On Render, use the service's **Logs** page. The logs include status and duration. They leave out raw URLs, credentials, and request bodies.
 
-**Umami page views are opt-in.** Create a website in Umami and set its public ID as `UMAMI_WEBSITE_ID` in the generated app's gitignored `.env` for local runs or in Render's **Environment** settings for production. For self-hosted Umami, also set `UMAMI_SEND_URL` to its HTTPS `/api/send` URL. Restart the backend. Open the sign-in screen and check **Realtime** in Umami. The generated README has more setup details.
+**Umami page views are opt-in.** The generated web app includes tracking. Use [the Umami setup guide](docs/umami-setup.md) to connect an existing instance, use Umami Cloud, or host Umami in a separate Render project.
 
 ## Let agents use your app
 
