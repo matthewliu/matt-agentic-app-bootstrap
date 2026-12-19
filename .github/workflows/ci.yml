@@ -43,7 +43,7 @@ jobs:
         # actually been exercised — the suite was only ever run on the
         # maintainer's 3.14. Testing both means the floor is verified rather
         # than asserted.
-        python-version: ["3.12", "3.14"]
+        python-version: ["3.12", "3.14", "3.15"]
 
     steps:
       - uses: actions/checkout@v4

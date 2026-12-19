@@ -26,7 +26,8 @@ def test_db_app_gets_local_postgres_that_matches_env_example(copier_copy, deploy
     compose = yaml.safe_load((app / "compose.yaml").read_text())
     db = compose["services"]["db"]
 
-    assert db["image"].startswith("postgres:16")
+    assert db["image"] == "postgres:19-alpine"
+    assert db["volumes"] == ["db-data:/var/lib/postgresql"]
     # Bound to the loopback address only: other computers cannot connect.
     assert db["ports"] == ["127.0.0.1:5432:5432"]
     env = db["environment"]

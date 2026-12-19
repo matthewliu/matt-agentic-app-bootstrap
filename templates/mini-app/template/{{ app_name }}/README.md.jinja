@@ -6,7 +6,7 @@ Fill in `PRODUCT.md` first. It tells people and coding agents what this app is f
 
 ## Quick Start
 
-This app needs Python 3.12 or newer. Check with `python3 --version`. If it shows an older version, use a newer Python's command (for example `python3.12`) in place of `python3`.
+This app needs Python 3.12 or newer. Check with `python3 --version`. If it shows an older version, use a newer Python's command (for example `python3.15`) in place of `python3`.
 
 ```bash
 # Create virtual environment (Python 3.12 or newer).
@@ -31,7 +31,7 @@ uvicorn app.main:app --reload --no-access-log
 
 The API is now running at [http://localhost:8000](http://localhost:8000).
 {% if include_db %}
-`compose.yaml` runs Postgres 16 on `127.0.0.1:5432`. `.env.example` already holds the matching `DATABASE_URL`. These are fixed local values, not secrets. `docker compose down` stops Postgres and keeps the data. `docker compose down -v` deletes the data. If port 5432 is in use, change the left port in `compose.yaml` and the port in `DATABASE_URL`. The tests use SQLite in memory, so `pytest` needs no Postgres.
+`compose.yaml` runs Postgres 19 on `127.0.0.1:5432`. `.env.example` already holds the matching `DATABASE_URL`. These are fixed local values, not secrets. `docker compose down` stops Postgres and keeps the data. `docker compose down -v` deletes the data. If port 5432 is in use, change the left port in `compose.yaml` and the port in `DATABASE_URL`. The tests use SQLite in memory, so `pytest` needs no Postgres.
 {% endif %}
 ## API Documentation
 

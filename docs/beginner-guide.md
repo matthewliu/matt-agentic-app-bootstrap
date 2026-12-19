@@ -36,15 +36,15 @@ Install each tool once. The commands are for macOS with [Homebrew](https://brew.
 
 | Tool | What it does | macOS | Ubuntu | Check |
 | --- | --- | --- | --- | --- |
-| Python 3.12 or newer | Runs `agentic-app-bootstrap` and the app backend | `brew install python@3.12` | `sudo apt install python3 python3-venv` (Ubuntu 24.04 has 3.12) | `python3 --version` |
+| Python 3.12 or newer | Runs `agentic-app-bootstrap` and the app backend | `brew install python@3.15` | `sudo apt install python3 python3-venv` (Ubuntu 24.04 has 3.12) | `python3 --version` |
 | Git | Keeps the history of your code | `brew install git` | `sudo apt install git` | `git --version` |
-| Node.js 22 or newer | Builds and runs the web app | `brew install node@22` | See [nodejs.org](https://nodejs.org/en/download) | `node --version` |
+| Node.js 26 LTS | Builds and runs the web app | `brew install node@26` | See [nodejs.org](https://nodejs.org/en/download) | `node --version` |
 | pnpm 10 | Installs the web app packages | `npm install -g pnpm@10` | `npm install -g pnpm@10` | `pnpm --version` |
 | Docker | Runs Postgres on your computer | [Docker Desktop](https://www.docker.com/products/docker-desktop/) | [Docker Engine](https://docs.docker.com/engine/install/ubuntu/) | `docker compose version` |
 | GitHub CLI | Creates the GitHub repo for a new app | `brew install gh`, then `gh auth login` | See [cli.github.com](https://cli.github.com) | `gh auth status` |
 | Render CLI (optional) | Checks `render.yaml` before you deploy | See [Render CLI docs](https://render.com/docs/cli) | See [Render CLI docs](https://render.com/docs/cli) | `render whoami` |
 
-If `python3 --version` shows a version older than 3.12, you can also use [uv](https://docs.astral.sh/uv/). It installs the correct Python for you: `uv venv --python 3.12 --seed .venv`.
+If `python3 --version` shows a version older than 3.12, you can also use [uv](https://docs.astral.sh/uv/). It installs the correct Python for you: `uv venv --python 3.15 --seed .venv`.
 
 ## Python and virtual environments
 
@@ -72,7 +72,9 @@ The tests do not need Postgres. They use a temporary SQLite database in memory.
 
 ### Option A: Docker (recommended)
 
-Each app with a database has a `compose.yaml` file. It starts Postgres 16, the same major version that Render uses.
+Each app with a database has a `compose.yaml` file. It starts Postgres 19. The generated Render Blueprint asks for the same major version. Railway supplies its own database image. [Render Postgres versions](https://render.com/docs/postgresql-creating-connecting) · [Railway Postgres](https://docs.railway.com/databases/postgresql)
+
+If you already have a local database from an older app, keep its existing container version until you plan an upgrade. Postgres 19 uses a different volume layout. Back up the database before you migrate it. [Postgres image and volume documentation](https://hub.docker.com/_/postgres)
 
 ```bash
 docker compose up -d db      # start Postgres in the background
@@ -88,8 +90,8 @@ docker compose ps            # wait until STATUS shows "healthy"
 ### Option B: Postgres from Homebrew (macOS)
 
 ```bash
-brew install postgresql@16
-brew services start postgresql@16
+brew install postgresql@19
+brew services start postgresql@19
 createdb my-app
 ```
 

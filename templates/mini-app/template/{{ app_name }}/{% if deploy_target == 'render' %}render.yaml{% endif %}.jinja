@@ -55,7 +55,7 @@ databases:
   - name: {{ app_name }}-db
     plan: 0.1c-256mb
     region: oregon
-    postgresMajorVersion: "16"
+    postgresMajorVersion: "19"
     diskSizeGB: 1
     # Empty list: no connections from outside Render's private network.
     # Omitting the key would allow connections from any IP address.

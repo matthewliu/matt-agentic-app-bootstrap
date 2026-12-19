@@ -12,10 +12,10 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - name: Set up Python 3.12
+      - name: Set up Python 3.15
         uses: actions/setup-python@v5
         with:
-          python-version: "3.12"
+          python-version: "3.15"
 
       - name: Install dependencies
         run: |
@@ -39,10 +39,10 @@ jobs:
         with:
           version: 10
 
-      - name: Set up Node 22
+      - name: Set up Node 26 LTS
         uses: actions/setup-node@v4
         with:
-          node-version: "22"
+          node-version: "26"
           # No `cache: "pnpm"` here: setup-node derives its cache key from a
           # lockfile and hard-errors ("Dependencies lock file is not found")
           # when there is none — before install even runs. Restore it together

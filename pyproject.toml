@@ -44,7 +44,7 @@ dev = [
     # happened to be installed for another reason — a fresh checkout or CI
     # runner got ModuleNotFoundError. Keep in sync with the template's
     # pyproject.toml.jinja `dependencies`.
-    "fastapi>=0.115",
+    "fastapi>=0.168.3",
     "pydantic-settings>=2.0",
     "pyjwt[crypto]>=2.8",
     "cryptography>=42.0",

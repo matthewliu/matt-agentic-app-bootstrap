@@ -4,9 +4,19 @@ Bootstrap a web app with built-in access for people and AI agents. One command g
 
 The default command validates `render.yaml`, the Render Blueprint, and pushes the scaffold to a private GitHub repo. Apply the Blueprint in Render to deploy the app for the first time. Set up Google sign-in to unlock protected routes.
 
+## Let your agent set it up
+
+Give this README to a coding agent with terminal access on your computer. Ask it to summarize the setup, explain the choices, and check which tools you have. It can install the package, run the bootstrap command, and start a local preview. Tell it the app name and where to create the app. You can read the steps below and let the agent run the commands.
+
+> Read this README and summarize what I need to decide. Check the tools on this computer. Install what we need and create my app locally first. Show me the running app. Ask me before creating a GitHub repo or setting up hosting.
+
+Complete any sign-in through the provider's browser or app.
+
 ## Quick start on your computer
 
-Use Git and Python 3.12 or newer to create the scaffold. Start Docker to run Postgres. Install Node.js 22 or newer and pnpm if you want the web frontend. On Windows, run these commands in [WSL](https://learn.microsoft.com/windows/wsl/install). The [beginner guide](docs/beginner-guide.md#install-the-tools) has setup steps.
+Use Git and Python 3.12 or newer to create the scaffold. Start Docker to run Postgres. Install Node.js 26 LTS and pnpm if you want the web frontend. On Windows, run these commands in [WSL](https://learn.microsoft.com/windows/wsl/install). The [beginner guide](docs/beginner-guide.md#install-the-tools) has setup steps.
+
+New apps use Python 3.15 in Docker and CI, FastAPI 0.168.3 or newer, and Postgres 19 for local development and new Render databases. Use Python 3.15 for the local app if available. The package still accepts Python 3.12 or newer.
 
 ### Install once
 
@@ -25,7 +35,7 @@ If you installed the old `agentic-core` package, pull the new code. Run these co
 .venv/bin/pip install -e .
 ```
 
-If `python3` points to an older version, use `python3.12` or run `uv venv --python 3.12 --seed .venv`.
+If `python3` points to an older version, use `python3.15` or run `uv venv --python 3.15 --seed .venv`.
 
 ### Create an app
 

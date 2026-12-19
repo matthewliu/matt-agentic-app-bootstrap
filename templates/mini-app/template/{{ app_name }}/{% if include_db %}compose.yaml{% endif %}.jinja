@@ -12,7 +12,7 @@
 # "127.0.0.1:5433:5432") and the port in DATABASE_URL in .env.
 services:
   db:
-    image: postgres:16-alpine
+    image: postgres:19-alpine
     environment:
       POSTGRES_USER: postgres
       POSTGRES_PASSWORD: postgres
@@ -20,7 +20,8 @@ services:
     ports:
       - "127.0.0.1:5432:5432"
     volumes:
-      - db-data:/var/lib/postgresql/data
+      # Postgres 18+ stores its data in a major-specific directory inside this mount.
+      - db-data:/var/lib/postgresql
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U postgres -d {{ app_name }}"]
       interval: 2s
