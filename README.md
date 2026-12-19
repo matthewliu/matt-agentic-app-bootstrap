@@ -6,11 +6,25 @@ The default command validates `render.yaml`, the Render Blueprint, and pushes th
 
 ## Let your agent set it up
 
-Give this README to a coding agent with terminal access on your computer. Ask it to summarize the setup, explain the choices, and check which tools you have. It can install the package, run the bootstrap command, and start a local preview. Tell it the app name and where to create the app. You can read the steps below and let the agent run the commands.
+Give this repo link to a coding agent with terminal access on your computer. Paste this prompt. The agent can run the commands for you.
 
-> Read this README and summarize what I need to decide. Check the tools on this computer. Install what we need and create my app locally first. Show me the running app. Ask me before creating a GitHub repo or setting up hosting.
+> Read the README for Agentic App Bootstrap. Ask for my app name and the folder where I keep my projects if I have not given them. Check my tools. Follow the local bootstrap steps below. Run the commands for me and show me the running app. Ask me before creating a GitHub repo, setting up sign-in, or deploying.
 
-Complete any sign-in through the provider's browser or app.
+### Local bootstrap steps for coding agents
+
+1. Confirm the app name and the parent folder. Use a name like `my-first-app`. Check that the target folder is unused. Ask for a different name or folder if the target already exists.
+2. Check Git and Python before you install Bootstrap. Check Docker Compose and confirm Docker is running before you start Postgres. Check Node.js and pnpm if you will start the web frontend. Use the [tool guide](docs/beginner-guide.md#install-the-tools) for missing tools.
+3. Install Bootstrap with [Install once](#install-once). Clone the repo URL the user gave you, or use their existing checkout. Run the following command from that folder. Replace the example name and parent folder with the user's choices.
+
+   ```bash
+   .venv/bin/agentic-app-bootstrap --json create-app my-first-app \
+     --scaffolded-by agent --no-github --no-deploy --output-dir "$HOME/Apps"
+   ```
+
+4. Check that the command succeeded. Open the new app's folder and read its `README.md` and `AGENTS.md`. Follow [Run the app](#run-the-app) with the correct folder and app name. Start Postgres, run the database migrations, and start the API. Start the frontend if the app includes one.
+5. Check `http://localhost:8000/health` for HTTP 200. Open `http://localhost:5173` if you started the frontend. Give the user the app path and the URLs that work. If a step fails, say what failed and what you need from the user.
+
+The local command skips GitHub and hosting. The preview works before Google sign-in is set up. After the user approves hosting, follow [Deploy an app you already created](#deploy-an-app-you-already-created). Let the user complete sign-in through the provider's browser or app.
 
 ## Quick start on your computer
 
@@ -51,7 +65,7 @@ The command writes the scaffold to `~/Apps/my-first-app` and skips GitHub and Re
 cd ../my-first-app
 python3 -m venv .venv
 .venv/bin/pip install -e '.[dev]'
-cp .env.example .env
+test -f .env || cp .env.example .env
 docker compose up -d --wait db
 .venv/bin/my-first-app-migrate
 .venv/bin/uvicorn app.main:app --reload --no-access-log
@@ -113,7 +127,14 @@ Screenshots from the [Render Blueprint guide](https://render.com/docs/infrastruc
 
 </details>
 
-To deploy a scaffold you already created locally, push it to GitHub first. See the [Render Blueprint guide](https://render.com/docs/infrastructure-as-code) and [GitHub connection guide](https://render.com/docs/git-provider).
+### Deploy an app you already created
+
+1. Work in the existing app folder. If the app has no Git repo, run `git init -b main` there.
+2. Check that Git ignores `.env` with `git check-ignore .env`. Review the files before you commit.
+3. Confirm the GitHub account or organization with the user. Push the app to a private GitHub repo after the user approves it.
+4. Follow [Start the first deploy in Render](#start-the-first-deploy-in-render) with that repo.
+
+See the [Render Blueprint guide](https://render.com/docs/infrastructure-as-code) and [GitHub connection guide](https://render.com/docs/git-provider).
 
 ### Set up Google sign-in
 
@@ -271,7 +292,7 @@ Keep keys out of Git, frontend code, logs, and agent chat. An agent can prepare 
 ## For agents
 
 - Any coding agent that can run shell commands works: Claude Code, Codex, Grok, Muse, Antigravity, and others.
-- Agents run `agentic-app-bootstrap --json create-app <name> --scaffolded-by agent` and read one JSON result.
+- To start a new app, follow the [local bootstrap steps](#local-bootstrap-steps-for-coding-agents). The CLI returns one JSON result.
 - Every app has its own CLI and MCP server. With Google sign-in they use agent keys, never Google tokens.
 - To explain a concept to a person who is new to coding, use the [beginner guide](docs/beginner-guide.md).
 - See the [agent manual](docs/agent-manual.md).
