@@ -11,7 +11,7 @@ The default command validates `render.yaml`, the Render Blueprint, and pushes th
 | Run a local preview | Install Git and Python 3.12 or newer. Use Docker for local Postgres. Add Node.js and pnpm for the web frontend. Start with the [local quick start](#quick-start-on-your-computer). |
 | Host on Render | Create GitHub and Render accounts. Install and sign in to both CLIs if you use the hosted Bootstrap command. Then review and apply the Blueprint in Render. See [Render setup](#create-an-app-with-github-and-render). |
 | Enable Google sign-in | After Render gives you the app URL, create a Google OAuth client for that URL. See [Google sign-in](#set-up-google-sign-in). |
-| Enable web analytics | Use Umami Cloud or an Umami instance you can access. You can also host Umami in its own Render project. The app already has tracking code. Set a website ID to enable it. See [Umami setup](docs/umami-setup.md). |
+| Enable web analytics | For a new Umami instance, we recommend [hosting it in its own Render project](docs/umami-setup.md#host-umami-on-render). You can try it on Render's free plans. Free Render Postgres expires after 30 days. Set a website ID to enable the app's built-in tracker. |
 
 ## Let your agent set it up
 
@@ -213,7 +213,7 @@ FastAPI apps include `/llms.txt` and `/llms-openapi.json`. Both return 404 until
 
 **Backend logs are on by default.** Start the backend in a Herdr terminal with the [local setup command](#run-the-app). Call `curl -i http://localhost:8000/health` from a second terminal. Copy `X-Request-ID` from the response and find that ID in the backend terminal's JSON logs. On Render, use the service's **Logs** page. The logs include status and duration. They leave out raw URLs, credentials, and request bodies.
 
-**Umami page views are opt-in.** The generated web app includes tracking. Use [the Umami setup guide](docs/umami-setup.md) to connect an existing instance, use Umami Cloud, or host Umami in a separate Render project.
+**Umami page views are opt-in.** The generated web app includes tracking. We recommend self-hosting Umami on Render so you control its domain, settings, and updates. The [Umami setup guide](docs/umami-setup.md) also covers connecting an existing instance or using Umami Cloud.
 
 ## Let agents use your app
 

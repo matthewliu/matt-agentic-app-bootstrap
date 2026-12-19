@@ -2,19 +2,13 @@
 
 Apps with a FastAPI backend and a web frontend include Umami page view tracking. Tracking is off by default. Give each app its own website in Umami. One Umami instance can track several apps.
 
-Set up your app and verify sign-in first. Use an Umami instance you can access, create an Umami Cloud account, or run your own instance on Render.
-
-## Use Umami Cloud
-
-1. [Sign up for Umami Cloud](https://docs.umami.is/docs/cloud/sign-up).
-2. Verify your email in Umami. Choose where Umami stores your data.
-3. Check the plan and limits for your account. Then [connect your app](#connect-your-app).
-
-Umami manages the service, database, and updates. The app uses `https://gateway.umami.is/api/send` by default. [Umami Cloud guide](https://docs.umami.is/docs/cloud)
+Set up your app and verify sign-in first. If you already have access to an Umami instance, [connect your app](#connect-your-app). For a new instance, we recommend self-hosting on Render.
 
 ## Host Umami on Render
 
-The person who owns the Render account approves the cost of the separate web service and database. Keep the Umami project separate from the app's Blueprint.
+Umami is free, open-source software. When you host it yourself, you can use your own domain, change its settings, and choose when to update it. Keep the Umami project separate from the app's Blueprint. [Umami source](https://github.com/umami-software/umami) · [Umami settings](https://docs.umami.is/docs/environment-variables)
+
+You can try this setup on Render's free plans. A free web service sleeps after 15 minutes without traffic. Free Render Postgres expires after 30 days. For ongoing analytics, budget for a web service that stays available and a database that keeps your data. Review both plans with the Render account owner before deployment. [Render free-tier limits](https://render.com/docs/free)
 
 1. Sign in to [Render](https://dashboard.render.com/) and choose your workspace. Select **New > Project**. Give the project a name such as `Analytics`. Add both resources below to its Production environment. [Render projects guide](https://render.com/docs/projects)
 2. Create a Postgres database for Umami. Choose a region and review the plan. Disable external access in the database's **Networking** settings. Copy its **Internal Database URL** from the database page. This URL contains credentials. [Render Postgres guide](https://render.com/docs/postgresql-creating-connecting)
@@ -28,7 +22,15 @@ The person who owns the Render account approves the cost of the separate web ser
    | `PORT` | `3000` |
 
 5. Deploy the service. Open its HTTPS URL. Sign in with Umami's initial administrator account and change its password immediately. Keep the new password in your password manager. [Umami login guide](https://docs.umami.is/docs/login)
-6. Copy the service's HTTPS URL for the next section. Back up the Umami database before you update the image. [Umami update guide](https://docs.umami.is/docs/updates)
+6. Copy the service's HTTPS URL and [connect your app](#connect-your-app). Back up the Umami database before you update the image. [Umami update guide](https://docs.umami.is/docs/updates)
+
+## Use Umami Cloud
+
+Choose this option if you want Umami to manage the service, database, and updates. [Umami Cloud guide](https://docs.umami.is/docs/cloud)
+
+1. [Sign up for Umami Cloud](https://docs.umami.is/docs/cloud/sign-up).
+2. Verify your email in Umami. Choose where Umami stores your data.
+3. Check the plan and limits for your account. Then [connect your app](#connect-your-app). The app uses `https://gateway.umami.is/api/send` by default.
 
 ## Connect your app
 
