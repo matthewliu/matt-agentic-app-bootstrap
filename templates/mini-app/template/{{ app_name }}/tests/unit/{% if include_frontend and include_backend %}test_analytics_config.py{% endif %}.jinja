@@ -35,4 +35,17 @@ def test_analytics_config_exposes_only_website_and_collection_endpoint(monkeypat
         "send_url": "https://collector.example/api/send",
     }
     assert response.headers["cache-control"] == "no-store"
-    assert "/api/analytics/config" not in app.openapi()["paths"]
+    assert "/api/analytics/config" not in app.openapi()["paths"]{% if auth_provider == 'google' %}
+
+@pytest.mark.parametrize("provider", ["off", "posthog"])
+async def test_other_providers_pause_umami(monkeypatch, provider):
+    import httpx
+
+    from app import analytics
+
+    monkeypatch.setattr(analytics.policy, "provider", provider)
+    monkeypatch.setattr(settings, "umami_website_id", WEBSITE_ID)
+    monkeypatch.setattr(analytics, "base_url", lambda: "https://sample-app.example")
+    assert TestClient(app).get("/api/analytics/config").json() is None
+    async with httpx.AsyncClient() as client:
+        assert analytics._umami_sender(client) is None{% endif %}

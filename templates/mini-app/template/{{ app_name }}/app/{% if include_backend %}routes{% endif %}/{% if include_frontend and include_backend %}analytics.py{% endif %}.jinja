@@ -1,4 +1,15 @@
-from uuid import UUID
+{% if auth_provider == 'google' %}from fastapi import APIRouter, Response
+
+from app.analytics import UmamiConfig, umami_config
+
+router = APIRouter()
+
+
+@router.get("/analytics/config", include_in_schema=False)
+async def analytics_config(response: Response) -> UmamiConfig | None:
+    response.headers["Cache-Control"] = "no-store"
+    return umami_config()
+{% else %}from uuid import UUID
 
 from fastapi import APIRouter, Response
 from pydantic import BaseModel, HttpUrl, ValidationError
@@ -29,3 +40,4 @@ async def analytics_config(response: Response) -> AnalyticsConfig | None:
     if url.scheme != "https" or url.username or url.password or url.query or url.fragment:
         return None
     return config
+{% endif %}

@@ -4,13 +4,21 @@ import base64
 import hmac
 from contextvars import ContextVar, Token
 from dataclasses import dataclass, field
+from datetime import UTC, datetime
 from typing import Literal
 
+from fastapi import Request
 from pydantic import SecretStr
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 CallerKind = Literal["web", "cli", "mcp", {% if use_expo %}"mobile", {% endif %}"unknown"]
 AGENT_CALLER_HEADER = "X-Agent-Caller"
+STANDARD_EVENTS = frozenset({
+    "sign_in_succeeded", "agent_key_approved", "items_listed",
+    "item_created", "item_updated", "item_deleted",
+})
+# Register fixed business event names here. Never use request data as a name.
+APP_EVENTS: frozenset[str] = frozenset()
 
 
 class TelemetrySettings(BaseSettings):
@@ -27,6 +35,13 @@ class RequestContext:
     request_id: str
     user_id: str | None = None
     caller_kind: CallerKind = "unknown"
+
+
+@dataclass(frozen=True, slots=True)
+class ProductEvent:
+    name: str
+    timestamp: datetime
+    context: RequestContext
 
 
 @dataclass(slots=True)
@@ -98,3 +113,15 @@ def current_actor_email() -> str | None:
     """
     state = _request_state.get()
     return state.actor_email if state is not None and state.active else None
+
+
+def track(name: str, *, request: Request) -> None:
+    """Queue a registered business event after an authenticated action succeeds."""
+    submit = getattr(request.app.state, "submit_analytics_event", None)
+    if submit is None or (name not in STANDARD_EVENTS and name not in APP_EVENTS):
+        return
+    if request.headers.get("sec-gpc") == "1" or request.headers.get("dnt") == "1":
+        return
+    context = get_request_context()
+    if context is not None and context.user_id is not None:
+        submit(ProductEvent(name, datetime.now(UTC), context))

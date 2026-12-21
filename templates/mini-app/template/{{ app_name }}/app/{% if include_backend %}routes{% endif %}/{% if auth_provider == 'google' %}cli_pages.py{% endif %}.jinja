@@ -34,6 +34,7 @@ from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import HTMLResponse, RedirectResponse, Response
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app import telemetry
 from app.auth import middleware as auth
 from app.db.engine import get_db
 from app.services import cli_login_service as service
@@ -382,6 +383,7 @@ async def approve_action(request: Request, db: AsyncSession = Depends(get_db)):
     elif action == "approve":
         if await service.approve(db, typed, approver_sub=person, approver_email=claims["email"],
                                  grant_write=form.get("write") == "1"):
+            telemetry.track("agent_key_approved", request=request)
             answer = _page(200, "Approved",
                            "<p>Go back to your terminal. It gets its key in a few seconds and "
                            "finishes the login.</p>"

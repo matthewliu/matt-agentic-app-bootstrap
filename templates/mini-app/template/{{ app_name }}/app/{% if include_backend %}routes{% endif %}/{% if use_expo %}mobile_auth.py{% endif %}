@@ -250,6 +250,7 @@ async def exchange(request: Request, db: AsyncSession = Depends(get_db)) -> Toke
             auth_method="native", sub=None, decision=f"{error.status_code}:{error.detail}"
         )
         raise
+    telemetry.track("sign_in_succeeded", request=request)
     return TokenResponse(access_token=token)
 
 

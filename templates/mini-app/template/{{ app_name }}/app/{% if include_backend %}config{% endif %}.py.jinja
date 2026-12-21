@@ -22,7 +22,7 @@ class Settings({{ "HostedSettings" if use_file_config else "BaseSettings" }}):
 
     app_name: str = "{{ app_name }}"
     app_version: str = "0.1.0"
-{% if include_frontend %}
+{% if include_frontend or auth_provider == 'google' %}
     umami_website_id: str = ""
     umami_send_url: str = "https://gateway.umami.is/api/send"
 {% endif %}

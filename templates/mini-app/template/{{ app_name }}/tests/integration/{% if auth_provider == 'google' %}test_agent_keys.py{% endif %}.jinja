@@ -22,6 +22,7 @@ from app import request_logging, telemetry
 from app.auth import agent_keys, key_store, middleware
 from app.auth.agent_keys import AgentKeyRejected, create_agent_key, hash_secret
 from app.db.models import AgentKey
+from app.main import app
 from tests import google_fake
 from tests.conftest import TestSessionLocal, test_engine
 from tests.google_fake import sign_in
@@ -146,6 +147,45 @@ async def test_actor_email_follows_each_passed_credential_check(
     assert reply.status_code == 200
     assert emails[-1] == google_fake.OWNER_EMAIL
     assert telemetry.current_actor_email() is None
+
+
+async def test_product_events_follow_successful_http_actions(
+    google, google_client, keys, monkeypatch,
+):
+    monkeypatch.setattr(telemetry.settings, "telemetry_id_secret", SecretStr("test-event-secret"))
+    events = []
+    monkeypatch.setattr(app.state, "submit_analytics_event", events.append, raising=False)
+
+    assert (await google_client.get("/api/items")).status_code == 401
+    login = await sign_in(google_client, google)
+    assert login.status_code == 302
+    assert (await google_client.get("/auth/session")).status_code == 200
+    assert [event.name for event in events] == ["sign_in_succeeded"]
+    assert events[0].context.request_id == login.headers["X-Request-ID"]
+    assert events[0].context.caller_kind == "web"
+
+    read = _headers(keys["alice_read"], ALICE) | {"X-Agent-Caller": "cli"}
+    write = _headers(keys["alice_write"], ALICE) | {"X-Agent-Caller": "mcp"}
+    denied = await google_client.post("/api/items", headers=read, json={"name": "no"})
+    assert denied.status_code == 403
+    opted_out = await google_client.get("/api/items", headers=read | {"Sec-GPC": "1"})
+    assert opted_out.status_code == 200
+    assert (await google_client.get("/api/items", headers=read)).status_code == 200
+    created = await google_client.post("/api/items", headers=write, json={"name": "item-canary"})
+    assert created.status_code == 201
+    path = "/api/items/" + created.json()["id"]
+    updated = await google_client.put(path, headers=write, json={"name": "edited"})
+    assert updated.status_code == 200
+    assert (await google_client.delete(path, headers=write)).status_code == 204
+    assert (await google_client.delete(path, headers=write)).status_code == 404
+
+    assert [(event.name, event.context.caller_kind) for event in events[1:]] == [
+        ("items_listed", "cli"), ("item_created", "mcp"),
+        ("item_updated", "mcp"), ("item_deleted", "mcp"),
+    ]
+    assert events[2].context.request_id == created.headers["X-Request-ID"]
+    assert "item-canary" not in repr(events)
+    assert created.json()["id"] not in repr(events)
 
 
 async def test_write_key_creates_items_owned_by_its_actor(keys, google_client):

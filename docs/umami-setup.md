@@ -46,4 +46,6 @@ Choose this option if you want Umami to manage the service, database, and update
 2. If no visit appears, check the browser's **Network** panel. `GET /api/analytics/config` should return the expected website ID and send URL. If it returns `null`, check the app settings. The ID must be a UUID and the send URL must use HTTPS.
 3. Check for a successful `POST` to the collector's `/api/send`. The browser can block it through a privacy setting or an extension. A self-hosted collector or proxy must accept requests from the app's origin. If the request succeeds, check that you selected the same website in Umami.
 
-The starter sends the app hostname and a fixed label for the sign-in or welcome page. To turn off tracking, clear the website ID in the app settings and apply the change. Existing data stays in Umami.
+The browser sends the app hostname and a fixed page label. A Google app also sends successful sign-in, agent-key approval, and sample Item events from the API. These server events include an opaque account ID, the request ID, and the caller kind. They require `TELEMETRY_ID_SECRET` and an Umami website ID. The app leaves out email addresses and Item contents.
+
+Set `[analytics].provider` to `off` to stop browser and server events in an app with shared analytics. Legacy environment-configured Google apps use `ANALYTICS_PROVIDER=off`. You can also clear the Umami website ID. Existing data stays in Umami.

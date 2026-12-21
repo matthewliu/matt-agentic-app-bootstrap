@@ -584,8 +584,10 @@ def _published(seen, reply, kind: str) -> bool:
 
 
 async def test_request_context_labels_the_phone_app_mobile(
-    google, google_client, native, callback, unlisted_route, seen
+    google, google_client, native, callback, unlisted_route, seen, monkeypatch,
 ):
+    events = []
+    monkeypatch.setattr(app.state, "submit_analytics_event", events.append, raising=False)
     code = await _grant(google_client, google, callback)
     # The consent page is a browser request, published after its CSRF check.
     owner = telemetry.telemetry_user_id(google_fake.OWNER_ID)
@@ -614,6 +616,11 @@ async def test_request_context_labels_the_phone_app_mobile(
     assert reused.status_code == 400
     assert _anonymous(seen, reused)
 
+    assert [(event.name, event.context.caller_kind) for event in events] == [
+        ("sign_in_succeeded", "web"),
+        ("sign_in_succeeded", "mobile"),
+        ("items_listed", "mobile"),
+    ]
     ended = await native.post("/auth/mobile/logout", headers=headers)
     assert ended.status_code == 204
     assert _published(seen, ended, "mobile")
