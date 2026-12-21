@@ -27,10 +27,12 @@ GUARD_TEST = Path("tests") / "unit" / "test_render_blueprint.py"
 
 @pytest.fixture
 def render_full(copier_copy):
-    """`full` variant, frontend on, database on, deploy target Render."""
+    """`full` variant, Logto (the Copier default), database on, deploy target
+    Render. No frontend: the Expo app needs Google sign-in. The Google
+    Blueprint is checked in test_template_google_auth.py."""
     return copier_copy(
         app_name=SLUG,
-        include_frontend=True,
+        include_frontend=False,
         deploy_target="render",
     )
 
@@ -97,7 +99,8 @@ class TestRenderBlueprintFull:
 class TestRenderBlueprintNoDb:
     def test_no_database_no_predeploy_no_env_vars(self, copier_copy):
         app_dir = copier_copy(
-            app_name=SLUG, include_frontend=True,
+            # The Expo frontend needs a database, so this app has none.
+            app_name=SLUG, include_frontend=False,
             deploy_target="render", with_db=False,
         )
         bp = _blueprint(app_dir)
@@ -124,7 +127,8 @@ VARIANTS = [
     pytest.param("full", True, id="full"),
     pytest.param("full", False, id="full-no-frontend"),
     pytest.param("lightweight-api", False, id="lightweight-api"),
-    pytest.param("static-dashboard", True, id="static-dashboard"),
+    # The Expo app needs the backend, so static-dashboard has no frontend.
+    pytest.param("static-dashboard", False, id="static-dashboard"),
 ]
 
 
@@ -146,6 +150,11 @@ def _render_variant(tmp_path, variant, include_frontend, target) -> Path:
             "github_user": "testuser",
             "logto_endpoint": "https://logto.example.com",
             "deploy_target": target,
+            # Every frontend is the Expo app, which needs Google sign-in.
+            **(
+                {"frontend_framework": "expo", "auth_provider": "google"}
+                if include_frontend else {}
+            ),
         },
         variant=variant,
     )
@@ -185,13 +194,11 @@ class TestDockerfileCaAdvisory:
         assert re.search(r"apt-get install[^\n]*ca-certificates", run)
         assert "rm -rf /var/lib/apt/lists/*" in run
 
-        # Every ARG is VITE_* and lives in the Node stage only.
+        # No build-time ARG: the Expo web build needs no secret or setting,
+        # and an ARG would put a value in the image history.
         for stage in stages:
             args = re.findall(r"^ARG\s+(\w+)", stage, flags=re.M)
-            if stage.startswith("node:"):
-                assert all(a.startswith("VITE_") for a in args), args
-            else:
-                assert not args, f"ARG outside the Node stage: {args}"
+            assert not args, f"Dockerfile ARG found: {args}"
 
     def test_pyproject_requires_certifi_floor(self, copier_copy):
         text = (copier_copy() / "pyproject.toml").read_text()

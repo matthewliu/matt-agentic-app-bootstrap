@@ -31,7 +31,7 @@ Give this repo link to a coding agent with terminal access on your computer. Pas
    ```
 
 4. Check that the command succeeded. Open the new app's folder and read its `README.md` and `AGENTS.md`. Follow [Run the app](#run-the-app) with the correct folder and app name. Start Postgres, run the database migrations, and start the API. Start the frontend if the app includes one.
-5. Check `http://localhost:8000/health` for HTTP 200. Open `http://localhost:8081` if you started the frontend (`http://localhost:5173` for a `--frontend vite` app). Give the user the app path and the URLs that work. If a step fails, say what failed and what you need from the user.
+5. Check `http://localhost:8000/health` for HTTP 200. Open `http://localhost:8081` if you started the frontend. Give the user the app path and the URLs that work. If a step fails, say what failed and what you need from the user.
 
 The local command skips GitHub and hosting. The preview works before Google sign-in is set up. After the user approves hosting, follow [Deploy an app you already created](#deploy-an-app-you-already-created). Let the user complete sign-in through the provider's browser or app.
 
@@ -66,7 +66,7 @@ If `python3` points to an older version, use `python3.15` or run `uv venv --pyth
 .venv/bin/agentic-app-bootstrap create-app my-first-app --no-github --no-deploy
 ```
 
-The command writes the scaffold to `~/Apps/my-first-app` and skips GitHub and Render calls. Add `--no-frontend` if you only need the API, CLI, and MCP server. Add `--frontend vite` for a web-only Vite frontend instead of Expo.
+The command writes the scaffold to `~/Apps/my-first-app` and skips GitHub and Render calls. Add `--no-frontend` if you only need the API, CLI, and MCP server.
 
 ### Run the app
 
@@ -95,8 +95,6 @@ Open http://localhost:8081. The app shows "Sign-in is not configured" until you 
 To run the iOS or Android app, follow "Run the iOS or Android app" in the generated app's README. The phone app must use the same address as the app base URL.
 
 ![Run an app on your computer: the browser and the iOS simulator or Android emulator both use the Expo dev server on port 8081, which forwards /api and /auth to FastAPI on port 8000; FastAPI uses Postgres in Docker on port 5432 and reads settings from the .env file.](docs/diagrams/local-dev-setup-expo.svg)
-
-A `--frontend vite` app uses `pnpm -C frontend dev` and port 5173 instead. Its README has the steps.
 
 Run `.venv/bin/pytest` from the generated app folder to test the backend. Run `pnpm test:client` to test the frontend on the web, iOS, and Android. The generated app's README has the commands for your app.
 
@@ -201,7 +199,7 @@ Screenshot from the [Render environment variables guide](https://render.com/docs
 | --- | --- |
 | API | FastAPI, typed requests and responses, a health route, and interactive OpenAPI docs at `/docs`. The sample Items API lets each signed-in user list, create, edit, and delete their own items. |
 | Database | One Postgres database per app, SQLAlchemy, and Alembic migrations. Use Docker Compose for the local database. |
-| Website and phone app | Expo, React Native, React Native Web, TypeScript, and NativeWind in `client/`. One codebase builds the website, the iOS app, and the Android app. The scaffold includes a landing page, sign-in, a signed-in home screen, light and dark modes, responsive layouts, static HTML for search engines, and accessibility checks. `--frontend vite` gives a web-only React and Vite app instead. |
+| Website and phone app | Expo, React Native, React Native Web, TypeScript, and NativeWind in `client/`. One codebase builds the website, the iOS app, and the Android app. The scaffold includes a landing page, sign-in, a signed-in home screen, light and dark modes, responsive layouts, static HTML for search engines, and accessibility checks. |
 | Sign-in | Google sign-in with an email allowlist and signed session cookies. The phone app signs in through the system browser and keeps a device credential. Each app has its own credentials. |
 | Agent access | An app-specific CLI with JSON output and an MCP server that runs locally over standard input and output. Both call the API with scoped agent keys in Google mode. |
 | Deploy and checks | A Dockerfile, a Render Blueprint, backend and frontend tests, lint checks, and GitHub Actions CI. |
@@ -241,7 +239,7 @@ Choose the sign-in provider and hosting provider independently. Google sign-in a
 
 | Choice | Default | Other option | When to use the other option |
 | --- | --- | --- | --- |
-| Sign-in | Google | Logto (`--auth-provider logto`) | You need one login across many apps. You must host Logto yourself. |
+| Sign-in | Google | Logto (`--auth-provider logto`) | You need one login across many apps. You must host Logto yourself. A Logto app has no frontend: add `--no-frontend`. |
 | Hosting | Render | Railway (`--deploy-target railway`) | You already use Railway. The CLI can create paid Railway resources without asking for confirmation. See the [hosting trade-offs](docs/choosing-options.md#hosting-render-or-railway). |
 
 Read [choosing-options.md](docs/choosing-options.md) before you choose an option other than the default. The setup steps are in [Other options: Logto and Railway](#other-options-logto-and-railway).
@@ -254,10 +252,9 @@ Read [choosing-options.md](docs/choosing-options.md) before you choose an option
 | `--no-github` | Do not create a GitHub repo. |
 | `--no-deploy` | Do not call Render. `render.yaml` is still created. |
 | `--output-dir PATH` | Choose the parent folder for the generated app. The default is the folder that holds `agentic-app-bootstrap`. |
-| `--frontend vite` | A web-only React and Vite frontend in `frontend/` instead of the Expo app. Logto apps use Vite by default. |
-| `--no-frontend` | Backend only. No frontend and no `DESIGN.md`. |
+| `--no-frontend` | Backend only. No frontend and no `DESIGN.md`. A Logto app and a `--no-db` app need it. |
 | `--variant lightweight-api` | Generate FastAPI, Postgres, the app CLI, and MCP without a frontend. |
-| `--auth-provider logto` | Use Logto for sign-in. See [choosing-options.md](docs/choosing-options.md). |
+| `--auth-provider logto` | Use Logto for sign-in. Add `--no-frontend`: a Logto app has no frontend. See [choosing-options.md](docs/choosing-options.md). |
 | `--deploy-target railway` | Deploy on Railway. See the risks in [choosing-options.md](docs/choosing-options.md). |
 | `--dry-run` | Show the plan. Make no changes. |
 | `--preflight` | Check your logins and tools. Make no changes. |
@@ -289,21 +286,8 @@ Open the generated app folder in your coding agent. Set up the [Impeccable skill
 
 1. Run `$impeccable init` in the agent. Update `PRODUCT.md` with who will use the app and what they need to do.
 2. Run `$impeccable shape <screen>` to plan the first screen. Agree on the visual direction with the agent. Record that direction in the starter `DESIGN.md`.
-3. Ask the agent to apply the design to the frontend. Keep shared design values such as colors, fonts, and spacing in `client/src/design/tokens.ts` (`frontend/src/design/tokens.ts` in a Vite app).
+3. Ask the agent to apply the design to the frontend. Keep shared design values such as colors, fonts, and spacing in `client/src/design/tokens.ts`.
 4. Open the web dev server in a browser. Check light and dark mode at desktop and phone widths. Check the phone app in the iOS simulator or Android emulator too.
-
-<details>
-<summary>See the generated frontend</summary>
-
-| Sign-in in dark mode | Welcome in light mode |
-| --- | --- |
-| ![Default Google sign-in screen in dark mode](docs/screenshots/sign-in-dark.png) | ![Default signed-in welcome screen in light mode](docs/screenshots/welcome-light.png) |
-
-[Setup screen before Google is configured](docs/screenshots/setup-light.png) · [Welcome screen at phone width in dark mode](docs/screenshots/welcome-mobile-dark.png)
-
-These are local captures of the generated app. The welcome screens use a sample user. They show the `--frontend vite` starter; the Expo starter has a different layout.
-
-</details>
 
 ## Add an AI provider
 
@@ -340,11 +324,11 @@ The default bootstrap uses your existing `gh` and `render` logins. Put the produ
    .venv/bin/agentic-app-bootstrap admin init-keystore
    ```
 
-5. Create the app. Use your own domain for the API identifiers (`https://<app>.<domain>/api`):
+5. Create the app. Use your own domain for the API identifiers (`https://<app>.<domain>/api`). A Logto app has no frontend, because the Expo app needs Google sign-in:
 
    ```bash
    .venv/bin/agentic-app-bootstrap create-app my-app --deploy-target railway --auth-provider logto \
-     --platform-domain your-domain.example --railway-workspace "your workspace"
+     --no-frontend --platform-domain your-domain.example --railway-workspace "your workspace"
    ```
 
 The Railway target also needs `railway login`. It needs no Railway token in any file, and the CLI ignores an exported `RAILWAY_TOKEN` or `RAILWAY_API_TOKEN`. If your Railway login has more than one workspace, pass `--railway-workspace`. Railway is risky: read [choosing-options.md](docs/choosing-options.md) first. See [docs/logto-setup-guide.md](docs/logto-setup-guide.md) and [docs/README.md](docs/README.md).

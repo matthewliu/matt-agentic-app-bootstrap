@@ -25,7 +25,7 @@ Each app has one API. People use the API through the website or the iOS and Andr
 | API | A program that answers requests over HTTP. Each request goes to a path such as `/api/items`. | `app/` |
 | FastAPI | The Python library that the API uses. It checks request data and makes the API reference page at `/docs`. | `app/main.py`, `app/routes/` |
 | Database | Postgres. It keeps the data after the app stops. | Hosted by Render, or local in Docker |
-| Client | The screens that a person uses: the website and the iOS and Android app. It is one Expo app, built with React Native. With `--frontend vite`, the app has a web-only `frontend/` folder instead. | `client/` |
+| Client | The screens that a person uses: the website and the iOS and Android app. It is one Expo app, built with React Native. | `client/` |
 | CLI | A command-line tool, for example `my-app items list`. People and agents run it in a terminal. | `app/cli/` |
 | MCP server | A program that gives an AI agent a list of tools. Each tool calls the API. | `app/mcp_server/` |
 | Sign-in | Google sign-in for people. Agent keys for agents. | `app/auth/`, `app/routes/auth.py` |
@@ -134,7 +134,6 @@ Open http://localhost:8081. The app shows "Sign-in is not configured" until you 
 - `--reload` restarts the backend each time you save a Python file.
 - The Expo dev server reloads the page each time you save a client file.
 - To see the phone app, follow "Run the iOS or Android app" in the app's README. You need Xcode for iOS or Android Studio for Android.
-- A `--frontend vite` app uses `pnpm -C frontend dev` and http://localhost:5173 instead.
 - http://localhost:8000/docs shows every API route.
 - Press Ctrl+C in a terminal to stop its server.
 

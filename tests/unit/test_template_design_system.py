@@ -1,7 +1,13 @@
 """Generated apps ship one design-token source, light and dark mode, named
-mobile-first breakpoints, and a DESIGN.md that explains them."""
+breakpoints, and a DESIGN.md that explains them.
+
+The frontend is the Expo app in `client/` (web, iOS, and Android). Its token
+file is `client/src/design/tokens.ts`.
+"""
 
 from __future__ import annotations
+
+import re
 
 import pytest
 
@@ -16,46 +22,44 @@ def google_app(copier_copy):
     )
 
 
+def _tokens(app) -> str:
+    return (app / "client" / "src" / "design" / "tokens.ts").read_text()
+
+
 def test_tokens_hold_every_design_category(google_app):
-    tokens = (google_app / "frontend" / "src" / "design" / "tokens.ts").read_text()
-    for name in ("themes", "fonts", "spacing", "radii", "motion", "breakpoints", "layout"):
-        assert f"export const {name}" in tokens, name
-    assert "light: {" in tokens and "dark: {" in tokens
-    for breakpoint in ("phone: 0", "tablet: 640", "desktop: 1024", "wide: 1280"):
-        assert breakpoint in tokens, breakpoint
+    tokens = _tokens(google_app)
+    assert "export const tokens = {" in tokens
+    for name in ("light", "dark", "radius", "space", "font", "motion", "breakpoints", "shadow"):
+        assert f"  {name}: " in tokens, name
+    assert "breakpoints: { md: 768, lg: 1024 }" in tokens
 
 
 def test_tailwind_config_holds_no_design_values(google_app):
     """Values live in tokens.ts only, so one edit changes the whole app."""
-    config = (google_app / "frontend" / "tailwind.config.ts").read_text()
-    assert "#" not in config.split("export default", 1)[1]
-    assert "Urbanist" not in config
-    for prefix in ("tablet:", "desktop:", "wide:"):
-        assert f"{prefix} px(breakpoints." in config, prefix
+    config = (google_app / "client" / "tailwind.config.ts").read_text()
+    assert not re.search(r"#[0-9a-fA-F]{3,8}\b", config)
+    assert "screens: px(tokens.breakpoints)" in config
 
 
 def test_theme_is_applied_before_first_paint(google_app):
-    html = (google_app / "frontend" / "index.html").read_text()
-    assert '<meta name="color-scheme" content="light dark" />' in html
-    assert 'localStorage.getItem("theme")' in html
-    assert 'setAttribute("data-theme", theme)' in html
-    theme = (google_app / "frontend" / "src" / "theme.ts").read_text()
-    assert 'export const STORAGE_KEY = "theme";' in theme
+    html = (google_app / "client" / "src" / "app" / "+html.tsx").read_text()
+    assert 'localStorage.getItem("appearance")' in html
+    assert "prefers-color-scheme: dark" in html
+    assert 'classList.toggle("dark",d)' in html
 
 
-def test_google_header_has_the_theme_toggle(google_app):
-    layout = (google_app / "frontend" / "src" / "components" / "Layout.tsx").read_text()
-    assert 'import ThemeToggle from "./ThemeToggle";' in layout
-    assert "<ThemeToggle />" in layout
+def test_pages_have_the_appearance_toggle(google_app):
+    page = (google_app / "client" / "src" / "components" / "page.tsx").read_text()
+    assert "AppearanceToggle" in page
 
 
 def test_design_md_explains_tokens_themes_breakpoints_and_impeccable(google_app):
     design = (google_app / "DESIGN.md").read_text()
     assert design.startswith("# dapp design\n")
-    assert "frontend/src/design/tokens.ts" in design
-    assert "prefers-color-scheme" in design
-    assert "| tablet | 640 px | `tablet:` |" in design
+    assert "client/src/design/tokens.ts" in design
+    assert "| tablet | 768 px | `md:` |" in design
     assert "/impeccable" in design
+    assert "frontend/" not in design
 
 
 def test_backend_only_app_has_no_design_md(copier_copy):
@@ -67,12 +71,10 @@ def test_agents_md_points_to_design_md(google_app):
     assert "DESIGN.md" in (google_app / "AGENTS.md").read_text()
 
 
-def _hex_pairs(tokens: str, theme: str) -> dict[str, str]:
+def _theme_colors(tokens: str, theme: str) -> dict[str, str]:
     """Read one theme's color map from tokens.ts (the file is plain data)."""
-    import re
-
-    block = tokens.split(f"  {theme}: {{", 1)[1].split("shadows:", 1)[0]
-    return dict(re.findall(r'"?([a-z-]+)"?: "(#[0-9a-f]{6})"', block))
+    block = tokens.split(f"  {theme}: {{", 1)[1].split("} satisfies ColorTokens", 1)[0]
+    return dict(re.findall(r'(\w+): "(#[0-9a-f]{6})"', block))
 
 
 def _contrast(a: str, b: str) -> float:
@@ -88,20 +90,18 @@ def _contrast(a: str, b: str) -> float:
 @pytest.mark.parametrize("theme", ["light", "dark"])
 def test_text_colors_meet_wcag_aa_in_both_themes(google_app, theme):
     """DESIGN.md promises 4.5:1 for text. Check every text and background pair."""
-    tokens = (google_app / "frontend" / "src" / "design" / "tokens.ts").read_text()
-    c = _hex_pairs(tokens, theme)
+    c = _theme_colors(_tokens(google_app), theme)
     pairs = [
-        ("text-primary", "bg-primary"),
-        ("text-secondary", "bg-primary"),
-        ("text-muted", "bg-primary"),
-        ("text-muted", "bg-secondary"),
-        ("accent-contrast", "accent"),
-        ("accent-contrast", "accent-hover"),
-        ("error", "bg-primary"),
-        ("signin-text", "signin-bg"),
-        ("signin-muted", "signin-bg"),
-        ("signin-error", "signin-bg"),
-        ("google-text", "google-bg"),
+        ("ink", "canvas"),
+        ("ink", "surface"),
+        ("ink2", "canvas"),
+        ("ink2", "surface"),
+        ("muted", "canvas"),
+        ("muted", "surface"),
+        ("danger", "canvas"),
+        ("danger", "surface"),
+        ("onAccent", "accent"),
+        ("signinInk", "signinBg"),
     ]
     for fg, bg in pairs:
         ratio = _contrast(c[fg], c[bg])
@@ -109,6 +109,6 @@ def test_text_colors_meet_wcag_aa_in_both_themes(google_app, theme):
 
 
 def test_google_login_button_uses_the_brand_tokens(google_app):
-    page = (google_app / "frontend" / "src" / "pages" / "LoginPage.tsx").read_text()
-    assert "bg-google-bg" in page and "text-google-text" in page
+    page = (google_app / "client" / "src" / "app" / "login.tsx").read_text()
+    assert "bg-signin-bg" in page and "text-signin-ink" in page
     assert "text-white" not in page

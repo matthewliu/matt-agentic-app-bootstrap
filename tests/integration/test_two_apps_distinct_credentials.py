@@ -366,6 +366,7 @@ def test_two_consecutive_create_app_runs_produce_distinct_credentials(
 
     common_kwargs: dict = dict(
         variant="full",
+        with_frontend=False,  # Logto: the Expo frontend needs Google sign-in.
         with_railway=False,
         with_github=False,
         with_logto=True,

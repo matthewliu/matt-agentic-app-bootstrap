@@ -327,6 +327,7 @@ def test_invalid_slug_exits_one_before_external_calls(bad_slug, monkeypatch, tmp
     with pytest.raises(SystemExit) as exc_info:
         orchestrator.orchestrate_create_app(
             slug=bad_slug,
+            with_frontend=False,  # Logto: the Expo frontend needs Google sign-in.
             description="x",
             keystore_path=tmp_path / "admin.keystore.json",
         )
@@ -358,6 +359,7 @@ def test_valid_slug_proceeds_past_validation(good_slug, monkeypatch, tmp_path):
     output_dir = tmp_path / "out"
     result = orchestrator.orchestrate_create_app(
         slug=good_slug,
+        with_frontend=False,  # Logto: the Expo frontend needs Google sign-in.
         description="x",
         keystore_path=tmp_path / "admin.keystore.json",
         passphrase_fd=None,
@@ -380,6 +382,7 @@ def test_decrypt_called_exactly_once(monkeypatch, tmp_path):
     mocks = _patch_all(monkeypatch, tmp_path)
     orchestrator.orchestrate_create_app(
         slug="foo",
+        with_frontend=False,  # Logto: the Expo frontend needs Google sign-in.
         description="x",
         keystore_path=tmp_path / "admin.keystore.json",
         passphrase_fd=None,
@@ -398,6 +401,7 @@ def test_decrypt_not_called_when_with_logto_false(monkeypatch, tmp_path):
     mocks = _patch_all(monkeypatch, tmp_path)
     orchestrator.orchestrate_create_app(
         slug="foo",
+        with_frontend=False,  # Logto: the Expo frontend needs Google sign-in.
         description="x",
         variant="static-dashboard",
         with_auth=False,
@@ -421,6 +425,7 @@ def test_full_variant_passes_all_four_booleans_true(monkeypatch, tmp_path):
     mocks = _patch_all(monkeypatch, tmp_path)
     orchestrator.orchestrate_create_app(
         slug="foo",
+        with_frontend=False,  # Logto: the Expo frontend needs Google sign-in.
         description="x",
         variant="full",
         with_railway=False,
@@ -441,6 +446,7 @@ def test_lightweight_api_variant_skips_spa(monkeypatch, tmp_path):
     mocks = _patch_all(monkeypatch, tmp_path)
     orchestrator.orchestrate_create_app(
         slug="foo",
+        with_frontend=False,  # Logto: the Expo frontend needs Google sign-in.
         description="x",
         variant="lightweight-api",
         with_railway=False,
@@ -461,6 +467,7 @@ def test_static_dashboard_with_auth_only_spa_and_user(monkeypatch, tmp_path):
     mocks = _patch_all(monkeypatch, tmp_path)
     orchestrator.orchestrate_create_app(
         slug="foo",
+        with_frontend=False,  # Logto: the Expo frontend needs Google sign-in.
         description="x",
         variant="static-dashboard",
         with_auth=True,
@@ -482,6 +489,7 @@ def test_static_dashboard_no_auth_skips_logto_entirely(monkeypatch, tmp_path):
     mocks = _patch_all(monkeypatch, tmp_path)
     orchestrator.orchestrate_create_app(
         slug="foo",
+        with_frontend=False,  # Logto: the Expo frontend needs Google sign-in.
         description="x",
         variant="static-dashboard",
         with_auth=False,
@@ -510,6 +518,7 @@ def test_logto_failure_returns_failure_envelope_and_state_records_partial(
     with pytest.raises(SystemExit) as exc_info:
         orchestrator.orchestrate_create_app(
             slug="foo",
+            with_frontend=False,  # Logto: the Expo frontend needs Google sign-in.
             description="x",
             with_railway=True,
             with_github=True,
@@ -537,6 +546,7 @@ def test_github_failure_returns_failure_envelope(monkeypatch, tmp_path):
     with pytest.raises(SystemExit) as exc_info:
         orchestrator.orchestrate_create_app(
             slug="foo",
+            with_frontend=False,  # Logto: the Expo frontend needs Google sign-in.
             description="x",
             with_railway=True,
             with_github=True,
@@ -601,6 +611,7 @@ def test_resume_skips_already_done_steps(monkeypatch, tmp_path):
 
     result = orchestrator.orchestrate_create_app(
         slug="foo",
+        with_frontend=False,  # Logto: the Expo frontend needs Google sign-in.
         description="x",
         with_railway=True,
         with_github=True,
@@ -636,6 +647,7 @@ def test_idempotent_orchestrator_does_not_dedupe_logic(monkeypatch, tmp_path):
     for _ in range(2):
         orchestrator.orchestrate_create_app(
             slug="foo",
+            with_frontend=False,  # Logto: the Expo frontend needs Google sign-in.
             description="x",
             variant="full",
             with_railway=False,
@@ -664,6 +676,7 @@ def test_subprocess_env_excludes_admin_passphrase(monkeypatch, tmp_path, env_var
 
     orchestrator.orchestrate_create_app(
         slug="foo",
+        with_frontend=False,  # Logto: the Expo frontend needs Google sign-in.
         description="x",
         with_logto=False,
         with_railway=False,
@@ -696,6 +709,7 @@ def test_git_push_failure_stops_pipeline_and_remains_retryable(monkeypatch, tmp_
 
     result = orchestrator.orchestrate_create_app(
         slug="foo",
+        with_frontend=False,  # Logto: the Expo frontend needs Google sign-in.
         description="x",
         with_logto=False,
         with_railway=False,
@@ -720,6 +734,7 @@ def test_dry_run_skips_all_external_calls(monkeypatch, tmp_path):
     mocks = _patch_all(monkeypatch, tmp_path)
     result = orchestrator.orchestrate_create_app(
         slug="foo",
+        with_frontend=False,  # Logto: the Expo frontend needs Google sign-in.
         description="x",
         variant="full",
         dry_run=True,
@@ -753,6 +768,7 @@ def test_scaffolded_by_recorded_in_state(monkeypatch, tmp_path):
     state_path = tmp_path / ".bootstrap-state.json"
     orchestrator.orchestrate_create_app(
         slug="foo",
+        with_frontend=False,  # Logto: the Expo frontend needs Google sign-in.
         description="x",
         scaffolded_by="agent",
         with_railway=False,
@@ -771,6 +787,7 @@ def test_scaffolded_by_recorded_in_state(monkeypatch, tmp_path):
     with pytest.raises(SystemExit):
         orchestrator.orchestrate_create_app(
             slug="bar",
+            with_frontend=False,  # Logto: the Expo frontend needs Google sign-in.
             description="x",
             scaffolded_by="agent",
             with_railway=False,
@@ -792,6 +809,7 @@ def test_success_envelope_has_required_fields(monkeypatch, tmp_path):
     _patch_all(monkeypatch, tmp_path)
     result = orchestrator.orchestrate_create_app(
         slug="foo",
+        with_frontend=False,  # Logto: the Expo frontend needs Google sign-in.
         description="A test app",
         variant="full",
         with_railway=True,
@@ -835,6 +853,7 @@ def test_failure_envelope_has_required_fields(monkeypatch, tmp_path):
     with pytest.raises(SystemExit) as exc_info:
         orchestrator.orchestrate_create_app(
             slug="foo",
+            with_frontend=False,  # Logto: the Expo frontend needs Google sign-in.
             description="x",
             with_railway=False,
             with_github=False,
@@ -858,6 +877,7 @@ def test_render_template_receives_variant(monkeypatch, tmp_path):
     mocks = _patch_all(monkeypatch, tmp_path)
     orchestrator.orchestrate_create_app(
         slug="foo",
+        with_frontend=False,  # Logto: the Expo frontend needs Google sign-in.
         description="x",
         variant="lightweight-api",
         with_railway=False,
@@ -919,6 +939,7 @@ def test_existing_failure_path_envelope_is_retryable_and_schema_valid(monkeypatc
     _patch_all(monkeypatch, tmp_path, raise_in="logto")
     envelope = orchestrator.orchestrate_create_app(
         slug="foo",
+        with_frontend=False,  # Logto: the Expo frontend needs Google sign-in.
         description="x",
         with_railway=False,
         with_github=False,
@@ -956,6 +977,7 @@ def test_preflight_failure_aborts_before_any_external_call(monkeypatch, tmp_path
     )
     envelope = orchestrator.orchestrate_create_app(
         slug="foo",
+        with_frontend=False,  # Logto: the Expo frontend needs Google sign-in.
         description="x",
         with_railway=True,
         with_github=True,
@@ -1001,6 +1023,7 @@ def test_preflight_failure_raises_systemexit_by_default(monkeypatch, tmp_path):
     with pytest.raises(SystemExit) as exc_info:
         orchestrator.orchestrate_create_app(
             slug="foo",
+            with_frontend=False,  # Logto: the Expo frontend needs Google sign-in.
             description="x",
             keystore_path=tmp_path / "admin.keystore.json",
             output_dir=tmp_path / "out",
@@ -1020,6 +1043,7 @@ def test_preflight_skipped_on_dry_run(monkeypatch, tmp_path):
     mocks = _patch_all(monkeypatch, tmp_path)
     result = orchestrator.orchestrate_create_app(
         slug="foo",
+        with_frontend=False,  # Logto: the Expo frontend needs Google sign-in.
         description="x",
         dry_run=True,
         keystore_path=tmp_path / "admin.keystore.json",
@@ -1036,6 +1060,7 @@ def test_preflight_receives_provider_flags(monkeypatch, tmp_path):
     mocks = _patch_all(monkeypatch, tmp_path)
     orchestrator.orchestrate_create_app(
         slug="foo",
+        with_frontend=False,  # Logto: the Expo frontend needs Google sign-in.
         description="x",
         variant="static-dashboard",
         with_auth=False,
@@ -1059,6 +1084,7 @@ def test_structural_failure_path_marks_non_retryable(monkeypatch, tmp_path):
     _patch_all(monkeypatch, tmp_path)
     envelope = orchestrator.orchestrate_create_app(
         slug="Bad Slug",  # fails §R5 → structural, non-retryable
+        with_frontend=False,  # Logto: the Expo frontend needs Google sign-in.
         description="x",
         with_railway=False,
         with_github=False,
@@ -1103,6 +1129,7 @@ def test_railway_project_id_from_init_persisted_to_state(monkeypatch, tmp_path):
     with pytest.raises(SystemExit):
         orchestrator.orchestrate_create_app(
             slug="foo",
+            with_frontend=False,  # Logto: the Expo frontend needs Google sign-in.
             description="x",
             with_railway=True,
             with_github=False,
@@ -1143,6 +1170,7 @@ def test_railway_adopts_existing_linked_project_and_skips_init(monkeypatch, tmp_
     with pytest.raises(SystemExit):
         orchestrator.orchestrate_create_app(
             slug="foo",
+            with_frontend=False,  # Logto: the Expo frontend needs Google sign-in.
             description="x",
             with_railway=True,
             with_github=False,
@@ -1180,6 +1208,7 @@ def test_railway_linked_project_name_mismatch_fails_non_retryable(monkeypatch, t
     state_path = tmp_path / ".bootstrap-state.json"
     envelope = orchestrator.orchestrate_create_app(
         slug="foo",
+        with_frontend=False,  # Logto: the Expo frontend needs Google sign-in.
         description="x",
         with_railway=True,
         with_github=False,
@@ -1221,6 +1250,7 @@ def test_railway_linked_project_name_none_fails_mismatch(monkeypatch, tmp_path):
     )
     envelope = orchestrator.orchestrate_create_app(
         slug="foo",
+        with_frontend=False,  # Logto: the Expo frontend needs Google sign-in.
         description="x",
         with_railway=True,
         with_github=False,
@@ -1265,6 +1295,7 @@ def test_railway_project_id_uuid_survives_entropy_gate(monkeypatch, tmp_path):
     with pytest.raises(SystemExit):
         orchestrator.orchestrate_create_app(
             slug="foo",
+            with_frontend=False,  # Logto: the Expo frontend needs Google sign-in.
             description="x",
             with_railway=True,
             with_github=False,
@@ -1292,6 +1323,7 @@ def test_railway_creates_service_after_init(monkeypatch, tmp_path):
     mocks = _patch_all(monkeypatch, tmp_path)
     orchestrator.orchestrate_create_app(
         slug="foo",
+        with_frontend=False,  # Logto: the Expo frontend needs Google sign-in.
         description="x",
         with_railway=True,
         with_github=False,
@@ -1322,6 +1354,7 @@ def test_railway_creates_service_on_adopt_path(monkeypatch, tmp_path):
     )
     orchestrator.orchestrate_create_app(
         slug="foo",
+        with_frontend=False,  # Logto: the Expo frontend needs Google sign-in.
         description="x",
         with_railway=True,
         with_github=False,
@@ -1352,6 +1385,7 @@ def test_railway_service_failure_is_retryable(monkeypatch, tmp_path):
     with pytest.raises(SystemExit) as exc_info:
         orchestrator.orchestrate_create_app(
             slug="foo",
+            with_frontend=False,  # Logto: the Expo frontend needs Google sign-in.
             description="x",
             with_railway=True,
             with_github=False,
@@ -1374,6 +1408,7 @@ def test_railway_env_calls_pass_service(monkeypatch, tmp_path):
     mocks = _patch_all(monkeypatch, tmp_path)
     orchestrator.orchestrate_create_app(
         slug="foo",
+        with_frontend=False,  # Logto: the Expo frontend needs Google sign-in.
         description="x",
         with_railway=True,
         with_github=False,
@@ -1395,6 +1430,7 @@ def test_railway_deploy_targets_project_service_and_app_dir(monkeypatch, tmp_pat
     output_dir = tmp_path / "out"
     orchestrator.orchestrate_create_app(
         slug="foo",
+        with_frontend=False,  # Logto: the Expo frontend needs Google sign-in.
         description="x",
         with_railway=True,
         with_github=False,
@@ -1430,6 +1466,7 @@ def test_all_railway_provisioning_targets_app_dir(monkeypatch, tmp_path):
 
     orchestrator.orchestrate_create_app(
         slug="foo",
+        with_frontend=False,  # Logto: the Expo frontend needs Google sign-in.
         description="x",
         with_railway=True,
         with_github=False,
@@ -1463,6 +1500,7 @@ def test_multiline_description_is_normalized_before_rendering(monkeypatch, tmp_p
 
     orchestrator.orchestrate_create_app(
         slug="foo",
+        with_frontend=False,  # Logto: the Expo frontend needs Google sign-in.
         description="competitor intelligence, and\n    lead generation",
         with_railway=False,
         with_github=False,
@@ -1484,6 +1522,7 @@ def test_blank_description_uses_the_template_default(monkeypatch, tmp_path, desc
 
     orchestrator.orchestrate_create_app(
         slug="foo",
+        with_frontend=False,  # Logto: the Expo frontend needs Google sign-in.
         description=description,
         with_railway=False,
         with_github=True,
@@ -1513,6 +1552,7 @@ def test_progress_reports_completed_and_long_running_steps(monkeypatch, tmp_path
 
     orchestrator.orchestrate_create_app(
         slug="foo",
+        with_frontend=False,  # Logto: the Expo frontend needs Google sign-in.
         with_railway=True,
         with_github=True,
         keystore_path=tmp_path / "admin.keystore.json",
@@ -1540,6 +1580,7 @@ def test_failed_railway_build_stops_before_health_verification(monkeypatch, tmp_
 
     result = orchestrator.orchestrate_create_app(
         slug="foo",
+        with_frontend=False,  # Logto: the Expo frontend needs Google sign-in.
         with_railway=True,
         with_github=False,
         keystore_path=tmp_path / "admin.keystore.json",
@@ -1558,6 +1599,7 @@ def test_wiring_get_prod_domain_passes_service(monkeypatch, tmp_path):
     mocks = _patch_all(monkeypatch, tmp_path)
     orchestrator.orchestrate_create_app(
         slug="foo",
+        with_frontend=False,  # Logto: the Expo frontend needs Google sign-in.
         description="x",
         with_railway=True,
         with_github=False,
@@ -1592,6 +1634,7 @@ def test_railway_service_id_persisted_to_state(monkeypatch, tmp_path):
     with pytest.raises(SystemExit):
         orchestrator.orchestrate_create_app(
             slug="foo",
+            with_frontend=False,  # Logto: the Expo frontend needs Google sign-in.
             description="x",
             with_railway=True,
             with_github=False,
@@ -1616,6 +1659,7 @@ def test_orchestrator_passes_persist_callback_to_provision_app(monkeypatch, tmp_
     mocks = _patch_all(monkeypatch, tmp_path)
     orchestrator.orchestrate_create_app(
         slug="foo",
+        with_frontend=False,  # Logto: the Expo frontend needs Google sign-in.
         description="x",
         variant="full",
         with_railway=False,
@@ -1652,6 +1696,7 @@ def test_orchestrator_persists_logto_ids_incrementally_on_midsequence_failure(
     with pytest.raises(SystemExit):
         orchestrator.orchestrate_create_app(
             slug="foo",
+            with_frontend=False,  # Logto: the Expo frontend needs Google sign-in.
             description="x",
             with_railway=False,
             with_github=False,
@@ -1682,6 +1727,7 @@ def test_postgres_provisioned_when_with_db_and_no_existing_db(monkeypatch, tmp_p
     mocks = _patch_all(monkeypatch, tmp_path)
     orchestrator.orchestrate_create_app(
         slug="foo",
+        with_frontend=False,  # Logto: the Expo frontend needs Google sign-in.
         description="x",
         with_db=True,
         with_railway=True,
@@ -1712,6 +1758,7 @@ def test_postgres_skipped_when_with_db_false(monkeypatch, tmp_path):
     mocks = _patch_all(monkeypatch, tmp_path)
     orchestrator.orchestrate_create_app(
         slug="foo",
+        with_frontend=False,  # Logto: the Expo frontend needs Google sign-in.
         description="x",
         with_db=False,
         with_railway=True,
@@ -1735,6 +1782,7 @@ def test_postgres_resume_with_existing_db_skips_add(monkeypatch, tmp_path):
     )
     orchestrator.orchestrate_create_app(
         slug="foo",
+        with_frontend=False,  # Logto: the Expo frontend needs Google sign-in.
         description="x",
         with_db=True,
         with_railway=True,
@@ -1765,6 +1813,7 @@ def test_postgres_add_failure_is_retryable_and_step_not_marked(monkeypatch, tmp_
     with pytest.raises(SystemExit) as exc_info:
         orchestrator.orchestrate_create_app(
             slug="foo",
+            with_frontend=False,  # Logto: the Expo frontend needs Google sign-in.
             description="x",
             with_db=True,
             with_railway=True,
@@ -1804,6 +1853,7 @@ def test_postgres_marker_persisted_not_database_url(monkeypatch, tmp_path):
     with pytest.raises(SystemExit):
         orchestrator.orchestrate_create_app(
             slug="foo",
+            with_frontend=False,  # Logto: the Expo frontend needs Google sign-in.
             description="x",
             with_db=True,
             with_railway=True,
@@ -1839,6 +1889,7 @@ def test_wiring_sets_cors_and_merges_prod_redirect_uri(monkeypatch, tmp_path):
     mocks = _patch_all(monkeypatch, tmp_path)
     orchestrator.orchestrate_create_app(
         slug="foo",
+        with_frontend=False,  # Logto: the Expo frontend needs Google sign-in.
         description="x",
         variant="full",
         with_railway=True,
@@ -1889,6 +1940,7 @@ def test_wiring_records_domain_in_state(monkeypatch, tmp_path):
     with pytest.raises(SystemExit):
         orchestrator.orchestrate_create_app(
             slug="foo",
+            with_frontend=False,  # Logto: the Expo frontend needs Google sign-in.
             description="x",
             with_railway=True,
             with_github=False,
@@ -1910,6 +1962,7 @@ def test_wiring_skipped_when_no_railway(monkeypatch, tmp_path):
     mocks = _patch_all(monkeypatch, tmp_path)
     orchestrator.orchestrate_create_app(
         slug="foo",
+        with_frontend=False,  # Logto: the Expo frontend needs Google sign-in.
         description="x",
         with_railway=False,
         with_github=False,
@@ -1927,6 +1980,7 @@ def test_wiring_redirect_skipped_when_no_spa(monkeypatch, tmp_path):
     mocks = _patch_all(monkeypatch, tmp_path)
     orchestrator.orchestrate_create_app(
         slug="foo",
+        with_frontend=False,  # Logto: the Expo frontend needs Google sign-in.
         description="x",
         variant="static-dashboard",
         with_auth=False,
@@ -1965,6 +2019,7 @@ def test_wiring_silent_redirect_noop_fails_non_retryable(monkeypatch, tmp_path):
     state_path = tmp_path / ".bootstrap-state.json"
     envelope = orchestrator.orchestrate_create_app(
         slug="foo",
+        with_frontend=False,  # Logto: the Expo frontend needs Google sign-in.
         description="x",
         with_railway=True,
         with_github=False,
@@ -1999,6 +2054,7 @@ def test_wiring_domain_capture_failure_is_retryable(monkeypatch, tmp_path):
     with pytest.raises(SystemExit) as exc_info:
         orchestrator.orchestrate_create_app(
             slug="foo",
+            with_frontend=False,  # Logto: the Expo frontend needs Google sign-in.
             description="x",
             with_railway=True,
             with_github=False,
@@ -2043,6 +2099,7 @@ def test_wiring_resume_adopts_spa_id_from_state(monkeypatch, tmp_path):
 
     orchestrator.orchestrate_create_app(
         slug="foo",
+        with_frontend=False,  # Logto: the Expo frontend needs Google sign-in.
         description="x",
         with_railway=True,
         with_github=False,
@@ -2075,6 +2132,7 @@ def test_verify_runs_after_deploy_and_deletes_state_on_success(monkeypatch, tmp_
     state_path = tmp_path / ".bootstrap-state.json"
     result = orchestrator.orchestrate_create_app(
         slug="foo",
+        with_frontend=False,  # Logto: the Expo frontend needs Google sign-in.
         description="x",
         with_railway=True,
         with_github=False,
@@ -2100,6 +2158,7 @@ def test_verify_receives_app_m2m_minter_on_fresh_run(monkeypatch, tmp_path):
     mocks = _patch_all(monkeypatch, tmp_path)
     orchestrator.orchestrate_create_app(
         slug="foo",
+        with_frontend=False,  # Logto: the Expo frontend needs Google sign-in.
         description="x",
         with_railway=True,
         with_github=False,
@@ -2129,6 +2188,7 @@ def test_verify_structural_failure_is_non_retryable(monkeypatch, tmp_path):
     state_path = tmp_path / ".bootstrap-state.json"
     envelope = orchestrator.orchestrate_create_app(
         slug="foo",
+        with_frontend=False,  # Logto: the Expo frontend needs Google sign-in.
         description="x",
         with_railway=True,
         with_github=False,
@@ -2165,6 +2225,7 @@ def test_verify_transient_failure_is_retryable(monkeypatch, tmp_path):
     with pytest.raises(SystemExit) as exc_info:
         orchestrator.orchestrate_create_app(
             slug="foo",
+            with_frontend=False,  # Logto: the Expo frontend needs Google sign-in.
             description="x",
             with_railway=True,
             with_github=False,
@@ -2186,6 +2247,7 @@ def test_verify_skipped_when_no_railway(monkeypatch, tmp_path):
     mocks = _patch_all(monkeypatch, tmp_path)
     orchestrator.orchestrate_create_app(
         slug="foo",
+        with_frontend=False,  # Logto: the Expo frontend needs Google sign-in.
         description="x",
         with_railway=False,
         with_github=False,
@@ -2212,6 +2274,7 @@ def test_verify_runs_after_deploy_marked_done(monkeypatch, tmp_path):
     with pytest.raises(SystemExit):
         orchestrator.orchestrate_create_app(
             slug="foo",
+            with_frontend=False,  # Logto: the Expo frontend needs Google sign-in.
             description="x",
             with_railway=True,
             with_github=False,
@@ -2246,6 +2309,7 @@ def test_wiring_logto_auth_error_is_non_retryable(monkeypatch, tmp_path):
     state_path = tmp_path / ".bootstrap-state.json"
     envelope = orchestrator.orchestrate_create_app(
         slug="foo",
+        with_frontend=False,  # Logto: the Expo frontend needs Google sign-in.
         description="x",
         with_railway=True,
         with_github=False,
@@ -2277,6 +2341,7 @@ def test_wiring_generic_logto_error_stays_retryable(monkeypatch, tmp_path):
     with pytest.raises(SystemExit) as exc_info:
         orchestrator.orchestrate_create_app(
             slug="foo",
+            with_frontend=False,  # Logto: the Expo frontend needs Google sign-in.
             description="x",
             with_railway=True,
             with_github=False,
@@ -2330,6 +2395,7 @@ def test_verify_no_domain_fails_loud_non_retryable(monkeypatch, tmp_path):
 
     envelope = orchestrator.orchestrate_create_app(
         slug="foo",
+        with_frontend=False,  # Logto: the Expo frontend needs Google sign-in.
         description="x",
         with_railway=True,
         with_github=False,
@@ -2376,6 +2442,7 @@ def test_railway_env_pushes_unprefixed_backend_vars_fresh(monkeypatch, tmp_path)
     mocks = _patch_all(monkeypatch, tmp_path)
     orchestrator.orchestrate_create_app(
         slug="foo",
+        with_frontend=False,  # Logto: the Expo frontend needs Google sign-in.
         description="x",
         with_railway=True,
         with_github=False,
@@ -2420,6 +2487,7 @@ def test_railway_env_pushes_unprefixed_backend_vars_on_resume(monkeypatch, tmp_p
     mocks = _patch_all(monkeypatch, tmp_path)
     result = orchestrator.orchestrate_create_app(
         slug="foo",
+        with_frontend=False,  # Logto: the Expo frontend needs Google sign-in.
         description="x",
         variant="static-dashboard",
         with_auth=True,
@@ -2455,6 +2523,7 @@ def test_logto_endpoint_env_used_for_provisioning_and_wiring(monkeypatch, tmp_pa
     mocks = _patch_all(monkeypatch, tmp_path)
     orchestrator.orchestrate_create_app(
         slug="foo",
+        with_frontend=False,  # Logto: the Expo frontend needs Google sign-in.
         description="x",
         with_railway=True,
         with_github=False,
@@ -2487,6 +2556,7 @@ def test_logto_secret_unrecoverable_is_non_retryable(monkeypatch, tmp_path):
     )
     envelope = orchestrator.orchestrate_create_app(
         slug="foo",
+        with_frontend=False,  # Logto: the Expo frontend needs Google sign-in.
         description="x",
         with_railway=False,
         with_github=False,
@@ -2517,6 +2587,7 @@ def test_success_envelope_strips_m2m_secret(monkeypatch, tmp_path):
     _patch_all(monkeypatch, tmp_path)
     result = orchestrator.orchestrate_create_app(
         slug="foo",
+        with_frontend=False,  # Logto: the Expo frontend needs Google sign-in.
         description="x",
         with_railway=True,
         with_github=True,
@@ -2554,6 +2625,7 @@ def test_mark_propagates_state_file_entropy_error(monkeypatch, tmp_path):
     with pytest.raises(state_mod.StateFileEntropyError):
         orchestrator.orchestrate_create_app(
             slug="foo",
+            with_frontend=False,  # Logto: the Expo frontend needs Google sign-in.
             description="x",
             with_logto=False,
             with_railway=False,
@@ -2590,6 +2662,7 @@ def test_persist_logto_id_propagates_state_file_entropy_error(monkeypatch, tmp_p
     with pytest.raises(state_mod.StateFileEntropyError):
         orchestrator.orchestrate_create_app(
             slug="foo",
+            with_frontend=False,  # Logto: the Expo frontend needs Google sign-in.
             description="x",
             with_railway=False,
             with_github=False,
@@ -2642,6 +2715,7 @@ def test_resume_health_only_verify_reports_auth_not_checked(monkeypatch, tmp_pat
     )
     result = orchestrator.orchestrate_create_app(
         slug="foo",
+        with_frontend=False,  # Logto: the Expo frontend needs Google sign-in.
         description="x",
         with_railway=True,
         with_github=False,
@@ -2911,7 +2985,7 @@ def test_resume_with_different_deploy_target_fails_and_keeps_state(monkeypatch, 
         '{"schema_version": 1, "app_slug": "foo", "variant": "full", '
         '"scaffolded_by": "manual", "created_at": "2026-11-01T00:00:00Z", '
         '"checkpoints": {"keystore": true}, "resource_ids": {}, '
-        '"last_completed_step": "keystore"}'
+        '"last_completed_step": "keystore", "frontend": "none"}'
     )
     before = state_path.read_text()
     mocks = _patch_all(monkeypatch, tmp_path, preflight_result=_RENDER_PREFLIGHT_OK)
@@ -2939,7 +3013,8 @@ def test_resume_target_mismatch_fails_before_preflight(
         '{"schema_version": 1, "app_slug": "foo", "variant": "full", '
         '"scaffolded_by": "manual", "created_at": "2026-11-01T00:00:00Z", '
         '"checkpoints": {"template": true}, "resource_ids": {}, '
-        f'"last_completed_step": "template", "deploy_target": "{recorded}"}}'
+        f'"last_completed_step": "template", "deploy_target": "{recorded}", '
+        '"frontend": "none"}'
     )
     before = state_path.read_text()
     mocks = _patch_all(monkeypatch, tmp_path, preflight_result=_RENDER_PREFLIGHT_OK)
@@ -3011,7 +3086,7 @@ def test_render_resume_before_push_validates_blueprint_again(monkeypatch, tmp_pa
         '"checkpoints": {"template": true, "render_validate": true}, '
         '"resource_ids": {}, "last_completed_step": "render_validate", '
         '"last_failure_retryable": true, "last_failure_code": "GH_CLI_ERROR", '
-        '"deploy_target": "render"}'
+        '"deploy_target": "render", "frontend": "expo"}'
     )
     mocks = _patch_all(monkeypatch, tmp_path, preflight_result=_RENDER_PREFLIGHT_OK)
     manager = mock.Mock()
@@ -3045,7 +3120,7 @@ def test_render_resume_revalidation_failure_stops_before_github(monkeypatch, tmp
         '"scaffolded_by": "manual", "created_at": "2026-11-01T00:00:00Z", '
         '"checkpoints": {"template": true, "render_validate": true}, '
         '"resource_ids": {}, "last_completed_step": "render_validate", '
-        '"deploy_target": "render"}'
+        '"deploy_target": "render", "frontend": "expo"}'
     )
     mocks = _patch_all(
         monkeypatch,
@@ -3073,6 +3148,7 @@ def test_default_arguments_keep_railway_envelope(monkeypatch, tmp_path):
     mocks = _patch_all(monkeypatch, tmp_path)
     result = orchestrator.orchestrate_create_app(
         slug="foo",
+        with_frontend=False,  # Logto: the Expo frontend needs Google sign-in.
         description="x",
         railway_workspace="agent-sandbox",
         keystore_path=tmp_path / "admin.keystore.json",
@@ -3104,6 +3180,7 @@ def test_legacy_python_railway_default_keeps_logto(monkeypatch, tmp_path):
     mocks = _patch_all(monkeypatch, tmp_path)
     orchestrator.orchestrate_create_app(
         slug="foo",
+        with_frontend=False,  # Logto: the Expo frontend needs Google sign-in.
         variant="full",
         with_railway=False,
         with_github=False,
@@ -3160,7 +3237,7 @@ def test_railway_google_deploys_without_contacting_logto(monkeypatch, tmp_path):
 
 def test_render_logto_renders_without_provisioning_credentials(monkeypatch, tmp_path):
     mocks = _patch_all(monkeypatch, tmp_path, preflight_result=_RENDER_PREFLIGHT_OK)
-    result = _render_run(tmp_path, auth_provider="logto")
+    result = _render_run(tmp_path, auth_provider="logto", with_frontend=False)
 
     assert result["status"] == "success"
     assert result["auth"]["provider"] == "logto"
@@ -3182,6 +3259,7 @@ def test_resume_refuses_to_switch_auth_provider_before_preflight(monkeypatch, tm
         "last_completed_step": "template",
         "deploy_target": "railway",
         "auth_provider": "google",
+        "frontend": "none",
     })
     state_path.write_text(before)
     mocks = _patch_all(monkeypatch, tmp_path)
@@ -3212,6 +3290,7 @@ def test_default_output_dir_is_the_checkout_parent():
 def _create_app_with_github(tmp_path):
     orchestrator.orchestrate_create_app(
         slug="foo",
+        with_frontend=False,  # Logto: the Expo frontend needs Google sign-in.
         with_railway=False,
         with_github=True,
         keystore_path=tmp_path / "admin.keystore.json",
@@ -3264,6 +3343,7 @@ def test_no_github_run_never_calls_gh_for_the_owner(monkeypatch, tmp_path):
     monkeypatch.setattr(orchestrator.github, "logged_in_login", _fail)
     orchestrator.orchestrate_create_app(
         slug="foo",
+        with_frontend=False,  # Logto: the Expo frontend needs Google sign-in.
         with_railway=False,
         with_github=False,
         keystore_path=tmp_path / "admin.keystore.json",
@@ -3280,6 +3360,7 @@ def test_platform_domain_has_no_built_in_value(monkeypatch, tmp_path):
     monkeypatch.delenv("PLATFORM_DOMAIN", raising=False)
     orchestrator.orchestrate_create_app(
         slug="foo",
+        with_frontend=False,  # Logto: the Expo frontend needs Google sign-in.
         with_railway=False,
         with_github=False,
         keystore_path=tmp_path / "admin.keystore.json",
@@ -3296,6 +3377,7 @@ def test_platform_domain_comes_from_the_arg_then_the_env(monkeypatch, tmp_path):
     monkeypatch.setenv("PLATFORM_DOMAIN", "env.example")
     orchestrator.orchestrate_create_app(
         slug="foo",
+        with_frontend=False,  # Logto: the Expo frontend needs Google sign-in.
         with_railway=False,
         with_github=False,
         keystore_path=tmp_path / "admin.keystore.json",
@@ -3306,6 +3388,7 @@ def test_platform_domain_comes_from_the_arg_then_the_env(monkeypatch, tmp_path):
 
     orchestrator.orchestrate_create_app(
         slug="foo",
+        with_frontend=False,  # Logto: the Expo frontend needs Google sign-in.
         with_railway=False,
         with_github=False,
         keystore_path=tmp_path / "admin.keystore.json",
@@ -3322,6 +3405,7 @@ def test_dry_run_of_a_logto_plan_without_a_domain_fails(monkeypatch, tmp_path):
     monkeypatch.delenv("PLATFORM_DOMAIN", raising=False)
     result = orchestrator.orchestrate_create_app(
         slug="foo",
+        with_frontend=False,  # Logto: the Expo frontend needs Google sign-in.
         dry_run=True,
         deploy_target="railway",
         auth_provider="logto",
@@ -3352,6 +3436,7 @@ def test_resume_with_a_different_domain_is_refused(monkeypatch, tmp_path):
 
     result = orchestrator.orchestrate_create_app(
         slug="foo",
+        with_frontend=False,  # Logto: the Expo frontend needs Google sign-in.
         with_railway=False,
         with_github=False,
         keystore_path=tmp_path / "admin.keystore.json",
@@ -3388,6 +3473,7 @@ def test_resume_without_a_domain_reuses_the_recorded_one(monkeypatch, tmp_path):
     )
     orchestrator.orchestrate_create_app(
         slug="foo",
+        with_frontend=False,  # Logto: the Expo frontend needs Google sign-in.
         with_railway=False,
         with_github=False,
         keystore_path=tmp_path / "admin.keystore.json",
@@ -3409,6 +3495,7 @@ def test_railway_workspace_reaches_preflight(monkeypatch, tmp_path, workspace):
     _patch_all(monkeypatch, tmp_path)
     orchestrator.orchestrate_create_app(
         slug="foo",
+        with_frontend=False,  # Logto: the Expo frontend needs Google sign-in.
         with_railway=True,
         with_github=False,
         keystore_path=tmp_path / "admin.keystore.json",
@@ -3445,6 +3532,7 @@ def test_resume_without_a_workspace_reuses_the_recorded_one(monkeypatch, tmp_pat
     _write_railway_state(state_path, railway_workspace="First WS")
     orchestrator.orchestrate_create_app(
         slug="foo",
+        with_frontend=False,  # Logto: the Expo frontend needs Google sign-in.
         with_github=False,
         keystore_path=tmp_path / "admin.keystore.json",
         output_dir=tmp_path / "out",
@@ -3470,6 +3558,7 @@ def test_resume_after_the_railway_step_needs_no_workspace(monkeypatch, tmp_path)
     )
     orchestrator.orchestrate_create_app(
         slug="foo",
+        with_frontend=False,  # Logto: the Expo frontend needs Google sign-in.
         with_github=False,
         keystore_path=tmp_path / "admin.keystore.json",
         output_dir=tmp_path / "out",
@@ -3497,6 +3586,7 @@ def test_railway_workspace_is_stripped_once(monkeypatch, tmp_path, given, expect
     monkeypatch.setattr(orchestrator.state, "write_state", spy_write)
     orchestrator.orchestrate_create_app(
         slug="foo",
+        with_frontend=False,  # Logto: the Expo frontend needs Google sign-in.
         with_github=False,
         keystore_path=tmp_path / "admin.keystore.json",
         output_dir=tmp_path / "out",

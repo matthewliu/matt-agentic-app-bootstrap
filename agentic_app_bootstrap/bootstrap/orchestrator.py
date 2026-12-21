@@ -302,7 +302,7 @@ def _success_envelope(
     auth_provider: Literal["google", "logto"] = "logto",
     planned_steps: list[str] | None = None,
     file_config: bool = False,
-    frontend: Literal["expo", "vite"] | None = None,
+    frontend: Literal["expo"] | None = None,
 ) -> dict[str, Any]:
     """Build the §A2/§R3 success envelope.
 
@@ -326,8 +326,8 @@ def _success_envelope(
         "variant": variant,
         "scaffolded_by": scaffolded_by,
         "deploy_target": deploy_target,
-        # ``expo`` (universal client in client/), ``vite`` (web frontend in
-        # frontend/), or None when the app has no frontend.
+        # ``expo`` (universal client in client/), or None when the app has
+        # no frontend.
         "frontend": frontend,
         "completed_steps": completed_steps,
         "logto": _sanitize_logto_block(logto_result),
@@ -427,23 +427,33 @@ def _frontend_conflict(
     provider: str,
     with_db: bool,
 ) -> str | None:
-    """Return a usage error for an explicit ``frontend`` choice, or None."""
+    """Return a usage error for the ``frontend`` choice, or None.
+
+    ``frontend`` is the explicit ``--frontend`` value when one is given, else
+    the resolved choice: ``expo`` for an app with a frontend, None without.
+    """
     if frontend is None:
         return None
+    if frontend != "expo":
+        return (
+            f"--frontend {frontend} is not available: the Vite frontend was removed. "
+            "Every frontend is the Expo app. Remove --frontend. "
+            "For an app without a frontend, also add --no-frontend."
+        )
     if not has_frontend:
         return (
             f"--frontend {frontend} needs the full variant with a frontend. "
             "Remove --no-frontend and use the default --variant full, or remove --frontend."
         )
-    if frontend == "expo" and provider != "google":
+    if provider != "google":
         return (
-            "--frontend expo needs Google sign-in. "
-            "Use --frontend vite with --auth-provider logto."
+            "The frontend (the Expo app) needs Google sign-in. "
+            "Add --no-frontend for a Logto app."
         )
-    if frontend == "expo" and not with_db:
+    if not with_db:
         return (
-            "The Expo frontend (the default for Google apps) needs a database "
-            "for native sign-in. Remove --no-db, or add --frontend vite."
+            "The frontend (the Expo app) needs a database for native sign-in. "
+            "Remove --no-db, or add --no-frontend."
         )
     return None
 
@@ -562,7 +572,7 @@ def orchestrate_create_app(
     deploy_target: Literal["railway", "render"] = "railway",
     auth_provider: Literal["google", "logto"] | None = None,
     with_deploy: bool = True,
-    frontend: Literal["expo", "vite"] | None = None,
+    frontend: Literal["expo"] | None = None,
 ) -> dict[str, Any]:
     """Scaffold + provision + deploy a new mini-app end-to-end.
 
@@ -628,12 +638,13 @@ def orchestrate_create_app(
       with_deploy: Render target only. False skips the Render preflight
         checks and the Blueprint validation. ``render.yaml`` is still
         rendered. The Railway target ignores it and uses ``with_railway``.
-      frontend: ``expo`` (universal client in ``client/``) or ``vite`` (web
-        frontend in ``frontend/``). ``None`` ⇒ the recorded value on
-        ``--resume``, else ``expo`` for a Google app and ``vite`` for a
-        Logto app. Only the ``full`` variant with a frontend takes it.
-        A resolved ``expo`` needs Google sign-in and a database, so a Google
-        app with ``with_db=False`` must pass ``frontend="vite"``.
+      frontend: ``expo`` (universal client in ``client/``) or ``None``.
+        Every frontend is the Expo app, so ``None`` gives the same result.
+        Any other value fails: the Vite frontend was removed. Only the
+        ``full`` variant with a frontend takes it. The frontend needs Google
+        sign-in and a database, so a Logto app or an app with
+        ``with_db=False`` must pass ``with_frontend=False``. A ``--resume``
+        of a run that rendered Vite fails.
 
     Returns:
       Success envelope (§R3 shape) on success, failure envelope on failure
@@ -716,33 +727,56 @@ def orchestrate_create_app(
         # default, so only an explicit --frontend asks for a change (refused below).
         with_frontend = False
     has_frontend = variant == "full" and with_frontend
-    selected_frontend: Literal["expo", "vite"] | None = None
-    if has_frontend:
-        if frontend is not None:
-            selected_frontend = frontend
-        elif recorded_frontend in ("expo", "vite"):
-            selected_frontend = recorded_frontend
-        else:
-            # A new run, or a resume of a run without a frontend (refused
-            # below as a mismatch).
-            selected_frontend = "expo" if provider == "google" else "vite"
+    # Every frontend is the Expo app. An explicit value other than "expo"
+    # is refused below (_frontend_conflict).
+    selected_frontend: Literal["expo"] | None = "expo" if has_frontend else None
     # A resume must keep the first run's choice, including "no frontend".
-    # Older state files (frontend None) record no "none"; they resume as
-    # Vite, or as no frontend when --no-frontend is given again.
+    # Older state files (frontend None) record no "none"; they resolve to
+    # Vite. Such a run resumes as no frontend only when --no-frontend is
+    # given again and the app folder holds no Vite tree (`frontend/`): the
+    # state cannot tell an old Vite run from an old backend-only run, but
+    # the rendered folder can. A run that rendered Vite cannot resume: the
+    # Vite frontend was removed.
     resumed_choice = selected_frontend or "none"
+    legacy_backend_only = (
+        recorded_state is not None
+        and recorded_state.frontend is None
+        and resumed_choice == "none"
+        and not (resume_path.parent / "frontend").exists()
+    )
     if recorded_frontend is not None and recorded_frontend != resumed_choice and not (
-        recorded_state.frontend is None and resumed_choice == "none"
+        legacy_backend_only
     ):
-        started_with = (
-            "--no-frontend" if recorded_frontend == "none"
-            else f"--frontend {recorded_frontend}"
-        )
+        if recorded_state.frontend is None:
+            refusal = (
+                "--resume refused: this run's state file is from an older "
+                "version and records no frontend choice, so it is treated as "
+                "a Vite run, which this version no longer has. If the first "
+                "run used --no-frontend and its folder has no frontend/, "
+                "resume with --no-frontend. Otherwise create a new app."
+            )
+        elif recorded_frontend == "vite":
+            refusal = (
+                "--resume refused: this run started with the Vite frontend, "
+                "which this version no longer has. Create a new app."
+            )
+        else:
+            started_with = (
+                "--no-frontend" if recorded_frontend == "none"
+                else "a frontend (the Expo app)"
+            )
+            refusal = f"--resume refused: this run started with {started_with}."
+        if target == "railway" and recorded_state.frontend in (None, "vite"):
+            refusal += (
+                " The Railway project can already exist: remove it with "
+                "`agentic-app-bootstrap teardown`."
+            )
         return _fail(
             app_slug=slug,
             checkpoint="resume",
             exit_code=1,
             error_code="FRONTEND_MISMATCH",
-            error_message=f"--resume refused: this run started with {started_with}.",
+            error_message=refusal,
             completed_steps=[k for k, v in recorded_state.checkpoints.items() if v],
             state_path=None,
             state_obj=None,
@@ -750,7 +784,7 @@ def orchestrate_create_app(
             retryable=False,
         )
     frontend_conflict = _frontend_conflict(
-        frontend if not has_frontend else selected_frontend,
+        frontend if frontend is not None else selected_frontend,
         has_frontend=has_frontend,
         provider=provider,
         with_db=with_db,
@@ -1636,22 +1670,6 @@ def orchestrate_create_app(
             ("LOGTO_M2M_AGENT_APP_ID", m2m_id_val),
             ("LOGTO_APP_ID", spa_id_val),
         ]
-        # Frontend BUILD-TIME vars. Vite bakes import.meta.env.VITE_* into the
-        # JS bundle at BUILD time (config.ts throws if VITE_LOGTO_ENDPOINT /
-        # VITE_LOGTO_APP_ID are missing). Railway passes service variables to the
-        # Docker build as build args (the Dockerfile declares matching ARGs), so
-        # these must be set on the service BEFORE the deploy build. Only the
-        # "full" variant renders a frontend (include_frontend). Without these the
-        # frontend builds with empty Logto config and the SPA errors on load
-        # (live-surfaced: blank page in the browser though /health is 200).
-        if variant == "full":
-            env_pairs.extend(
-                [
-                    ("VITE_LOGTO_ENDPOINT", endpoint_val),
-                    ("VITE_LOGTO_APP_ID", spa_id_val),
-                    ("VITE_LOGTO_API_RESOURCE", api_resource_val),
-                ]
-            )
         if with_m2m:
             m2m_secret_val = lr.get("m2m_app_secret", "")
             if m2m_secret_val:
@@ -1930,8 +1948,9 @@ def orchestrate_create_app(
             "platform_domain": platform_domain,
             "logto_endpoint": _resolve_logto_endpoint(logto_endpoint, platform_domain),
             "include_frontend": variant == "full" and with_frontend,
-            # Copier asks this only when include_frontend is true.
-            "frontend_framework": selected_frontend or "vite",
+            # Copier asks this only when include_frontend is true, and its
+            # validator refuses "vite".
+            "frontend_framework": "expo",
             "with_auth": with_auth and provider == "logto" and (with_logto or is_render),
             "with_db": with_db,
             "deploy_target": target,

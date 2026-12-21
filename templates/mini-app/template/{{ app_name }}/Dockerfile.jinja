@@ -1,4 +1,4 @@
-{% set web_dir = 'client' if use_expo else 'frontend' %}{% if include_frontend %}
+{% set web_dir = 'client' %}{% if include_frontend %}
 # Stage 1: Build frontend (pnpm monorepo)
 # Use a patched Node 26 LTS image with the updated CA bundle.
 FROM node:26.15.1-slim AS frontend-build
@@ -11,12 +11,8 @@ WORKDIR /build
 # Pinned to the major for reproducible builds.
 RUN npm i -g pnpm@10
 
-{% if auth_provider == 'logto' %}# VITE_ vars must be present at build time (baked into the JS bundle)
-ARG VITE_LOGTO_ENDPOINT
-ARG VITE_LOGTO_APP_ID
-ARG VITE_LOGTO_API_RESOURCE
-{% else %}# Google sign-in needs no build-time values: the browser asks the backend.
-{% endif %}
+# Google sign-in needs no build-time values: the browser asks the backend.
+
 # Copy workspace config first (for layer caching). No committed pnpm-lock.yaml
 # is shipped by the scaffold, so the lockfile is generated at build time.
 COPY package.json pnpm-workspace.yaml .npmrc ./
@@ -30,18 +26,12 @@ RUN pnpm install --no-frozen-lockfile
 # Copy source files
 COPY {{ web_dir }}/ {{ web_dir }}/
 COPY shared/ shared/
-{% if use_expo %}
+
 # Export the web build: one static HTML file per route in client/dist, plus
 # the JavaScript and CSS under client/dist/_expo. app/web_client.py serves it.
 ENV CI=1 EXPO_NO_TELEMETRY=1
 RUN cd client && pnpm run export:web
-{% else %}
-# Symlink shared node_modules to frontend's for peer dep resolution (lesson #22)
-RUN cd shared && ln -s /build/frontend/node_modules node_modules
 
-# Build frontend
-RUN cd frontend && pnpm run build
-{% endif %}
 {% endif %}
 # Stage 2: Python runtime
 FROM python:3.15-slim

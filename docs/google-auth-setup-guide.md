@@ -8,7 +8,7 @@ New apps use Google sign-in by default. Choose Logto with `--auth-provider logto
 |---|---|---|
 | `agentic-app-bootstrap create-app <name>` (Render, the default) | `google` | Google sign-in, agent keys for the CLI and MCP server |
 | `agentic-app-bootstrap create-app <name> --deploy-target railway` | `google` | Same sign-in, with manual settings on Railway |
-| `agentic-app-bootstrap create-app <name> --auth-provider logto` | `logto` | Manual setup on Render. Add `--deploy-target railway` for automated setup. |
+| `agentic-app-bootstrap create-app <name> --auth-provider logto --no-frontend` | `logto` | Manual setup on Render, with no frontend. Add `--deploy-target railway` for automated setup. |
 | `copier update` on an app made before this change | `logto` | Unchanged. The Copier default stays `logto`. |
 
 The provider flags apply to new apps. They do not migrate a deployed app.
@@ -27,7 +27,7 @@ For each step in Google Cloud Console, see the [Google sign-in walkthrough](goog
 - **CSRF.** Browser writes must send the session's CSRF token in `X-CSRF-Token`.
 - **Redirects.** The redirect URI is `<APP_BASE_URL>/auth/callback`, built from configuration and never from the request `Host` header. After sign-in the browser returns only to a path on the same app.
 - **Fail closed.** While a required setting is missing or invalid, every protected route and every `/auth/*` route return 503 `auth_not_configured`. `/health` returns 200. The required settings are `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, `SESSION_SECRET` (at least 32 characters), `AUTH_ALLOWED_EMAILS` (at least one email), and a valid base URL (`APP_BASE_URL`, else `RENDER_EXTERNAL_URL`).
-- **Frontend.** The web app asks `GET /auth/session` who is signed in. It stores no sign-in data in `localStorage` or `sessionStorage`. The only stored value is the light or dark theme choice, under the `localStorage` key `theme`.
+- **Frontend.** The web app asks `GET /auth/session` who is signed in. It stores no sign-in data in `localStorage` or `sessionStorage`. The only stored value is the light or dark theme choice, under the `localStorage` key `appearance`.
 
 ## Machine access: agent keys
 
@@ -88,7 +88,6 @@ The `create-app --json` result for a Google app with a backend has an `auth` blo
 
 ## Not supported yet
 
-- A native iOS or Android app in a Vite app. The Vite frontend supports mobile browsers only. The Expo frontend (the default) builds iOS and Android apps with their own sign-in; see "Native app sign-in" in `docs/SECURITY.md`.
 - A Google Workspace domain allowlist (the `hd` claim).
 - Revoking one session. Removing the email from the allowlist ends that person's browser access at the next request after the service restarts. Rotating `SESSION_SECRET` ends all sessions.
 - Revoking env keys through the allowlist. An env key has no email. To end a person's access, also remove every `AGENT_CREDENTIALS` entry whose `actor` is that person. Login keys stop when the email leaves the allowlist.

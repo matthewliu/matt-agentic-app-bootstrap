@@ -1,6 +1,5 @@
 """Tests for template rendering with different variable combinations."""
 
-import re
 import subprocess
 
 
@@ -327,105 +326,13 @@ class TestUserProfileTemplate:
 
 
 class TestFrontendScaffold:
-    """Tests for frontend auth and design system template files."""
-
-    def test_app_tsx_has_router(self, copier_copy):
-        """App.tsx contains BrowserRouter and route definitions."""
-        result_dir = copier_copy(include_frontend=True)
-        content = (result_dir / "frontend" / "src" / "App.tsx").read_text()
-        assert "BrowserRouter" in content
-        assert "Routes" in content
-        assert "LoginPage" in content
-        assert "CallbackPage" in content
-        assert "ProtectedLayout" in content
-
-    def test_layout_has_auth_guard(self, copier_copy):
-        """Layout.tsx has auth guard with useLogto and useRef."""
-        result_dir = copier_copy(include_frontend=True)
-        content = (result_dir / "frontend" / "src" / "components" / "Layout.tsx").read_text()
-        assert "useLogto" in content
-        assert "isAuthenticated" in content
-        assert "signOut" in content
-        assert "useRef" in content
-        assert "wasAuthenticated" in content
-        assert "Outlet" in content
-
-    def test_config_ts_has_runtime_guard(self, copier_copy):
-        """config.ts reports missing VITE_* vars as a not-configured result."""
-        result_dir = copier_copy(include_frontend=True)
-        content = (result_dir / "frontend" / "src" / "config.ts").read_text()
-        assert "VITE_LOGTO_ENDPOINT" in content
-        assert "VITE_LOGTO_APP_ID" in content
-        assert "configured: false" in content
-        assert "getLogtoConfig" in content
-
-    def test_useapi_has_timezone(self, copier_copy):
-        """useApi.ts sends X-Timezone header."""
-        result_dir = copier_copy(include_frontend=True)
-        content = (result_dir / "frontend" / "src" / "hooks" / "useApi.ts").read_text()
-        assert "X-Timezone" in content
-        assert "Authorization" in content
-        assert "Bearer" in content
-
-    def test_login_page_exists(self, copier_copy):
-        """LoginPage.tsx exists with sign-in button."""
-        result_dir = copier_copy(include_frontend=True)
-        content = (result_dir / "frontend" / "src" / "pages" / "LoginPage.tsx").read_text()
-        assert "signIn" in content
-        assert "Sign In" in content
-
-    def test_callback_page_has_error_state(self, copier_copy):
-        """CallbackPage.tsx handles errors with retry link."""
-        result_dir = copier_copy(include_frontend=True)
-        content = (result_dir / "frontend" / "src" / "pages" / "CallbackPage.tsx").read_text()
-        assert "useHandleSignInCallback" in content
-        assert "error" in content
-        assert "Try again" in content
-
-    def test_design_tokens_in_tailwind(self, copier_copy):
-        """tailwind.config.ts reads every design value from src/design/tokens.ts."""
-        result_dir = copier_copy(include_frontend=True)
-        frontend = result_dir / "frontend"
-        config = (frontend / "tailwind.config.ts").read_text()
-        assert 'from "./src/design/tokens"' in config
-        assert "var(--color-${name})" in config
-        tokens = (frontend / "src" / "design" / "tokens.ts").read_text()
-        assert '"bg-primary"' in tokens
-        assert "accent" in tokens
-        assert "Urbanist" in tokens
-        assert "Figtree" in tokens
-
-    def test_css_has_dark_and_light_themes(self, copier_copy):
-        """Tokens hold a light and a dark value; the config applies the OS
-        setting and a manual data-theme override; index.css holds no colors."""
-        result_dir = copier_copy(include_frontend=True)
-        frontend = result_dir / "frontend"
-        tokens = (frontend / "src" / "design" / "tokens.ts").read_text()
-        assert "#0a0a0f" in tokens  # dark bg
-        assert "#fafafa" in tokens  # light bg
-        config = (frontend / "tailwind.config.ts").read_text()
-        assert "prefers-color-scheme: dark" in config
-        assert ':root:not([data-theme="light"])' in config
-        assert ':root[data-theme="dark"]' in config
-        assert "prefers-reduced-motion: reduce" in config
-        css = (frontend / "src" / "index.css").read_text()
-        assert re.search(r"#[0-9a-fA-F]{3,8}\b", css) is None, "colors belong in tokens.ts"
-
-    def test_google_fonts_in_html(self, copier_copy):
-        """The font URL lives in tokens.ts; vite.config.ts injects it into index.html."""
-        result_dir = copier_copy(include_frontend=True)
-        frontend = result_dir / "frontend"
-        tokens = (frontend / "src" / "design" / "tokens.ts").read_text()
-        assert "export const fontStylesheet" in tokens
-        assert "fonts.googleapis.com" in tokens and "Urbanist" in tokens
-        vite = (frontend / "vite.config.ts").read_text()
-        assert 'import { fontStylesheet } from "./src/design/tokens";' in vite
-        assert "preconnect" in vite and "designTokenFonts()" in vite
-        assert "fonts.googleapis.com/css2" not in (frontend / "index.html").read_text()
+    """The Expo client (`client/`) is checked in test_expo_client_template.py
+    and by the generated app's own client tests. The Vite frontend was removed."""
 
     def test_no_frontend_excludes_frontend_files(self, copier_copy):
         """include_frontend=false excludes all frontend files."""
         result_dir = copier_copy(include_frontend=False)
+        assert not (result_dir / "client").exists()
         assert not (result_dir / "frontend").exists()
         # Backend files should still exist
         assert (result_dir / "app" / "auth" / "dependencies.py").exists()
@@ -433,38 +340,42 @@ class TestFrontendScaffold:
 
 
 class TestSpaRouting:
-    """Tests for SPA fallback routing in main.py template."""
+    """The web build is served by app/web_client.py. The generated app's
+    tests/integration/test_web_client.py checks its behavior."""
 
-    def test_spa_catchall_route_present(self, copier_copy):
-        """Generated main.py contains catch-all route for SPA routing."""
+    def test_web_client_is_the_router_fallback(self, copier_copy):
+        """web_client.mount sets the router fallback; it adds no catch-all route."""
         result_dir = copier_copy(include_frontend=True)
-        content = (result_dir / "app" / "main.py").read_text()
-        assert "/{path:path}" in content
-        assert "serve_spa" in content
+        main = (result_dir / "app" / "main.py").read_text()
+        assert "web_client.mount(app)" in main
+        assert "/{path:path}" not in main
+        client = (result_dir / "app" / "web_client.py").read_text()
+        assert "app.router.default = serve_web_client" in client
 
     def test_spa_path_traversal_protection(self, copier_copy):
-        """Generated main.py has resolve() + is_relative_to() path containment check."""
+        """web_client.py has a resolve() + is_relative_to() path containment check."""
         result_dir = copier_copy(include_frontend=True)
-        content = (result_dir / "app" / "main.py").read_text()
+        content = (result_dir / "app" / "web_client.py").read_text()
         assert ".resolve()" in content
         assert "is_relative_to(" in content
 
     def test_no_staticfiles_html_true(self, copier_copy):
-        """Generated main.py does NOT use StaticFiles(html=True) mount at root."""
+        """No StaticFiles(html=True) mount at the root."""
         result_dir = copier_copy(include_frontend=True)
-        content = (result_dir / "app" / "main.py").read_text()
-        assert 'html=True' not in content
+        for name in ("main.py", "web_client.py"):
+            assert "html=True" not in (result_dir / "app" / name).read_text()
 
-    def test_assets_mount_conditional(self, copier_copy):
-        """Generated main.py mounts /assets conditionally on directory existing."""
+    def test_bundle_mount_conditional(self, copier_copy):
+        """web_client.py mounts /_expo only when the export folder exists."""
         result_dir = copier_copy(include_frontend=True)
-        content = (result_dir / "app" / "main.py").read_text()
-        assert '"/assets"' in content
-        assert "_assets_dir.is_dir()" in content
+        content = (result_dir / "app" / "web_client.py").read_text()
+        assert '(root / "_expo").is_dir()' in content
+        assert 'app.mount("/_expo"' in content
 
     def test_no_spa_routes_without_frontend(self, copier_copy):
-        """When include_frontend=false, no SPA routes in main.py."""
+        """When include_frontend=false, nothing serves a web build."""
         result_dir = copier_copy(include_frontend=False)
         content = (result_dir / "app" / "main.py").read_text()
-        assert "serve_spa" not in content
+        assert "web_client" not in content
         assert "/{path:path}" not in content
+        assert not (result_dir / "app" / "web_client.py").exists()

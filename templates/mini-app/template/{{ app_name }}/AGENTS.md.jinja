@@ -19,7 +19,6 @@ This file is the project guide for every coding agent. `CLAUDE.md` imports it, s
 - **Auth:** {% if auth_provider == 'google' %}Google sign-in (server-side OpenID Connect with Authlib) and a signed session cookie for people; agent keys for the CLI and MCP server{% else %}Logto JWT middleware (ES384, JWKS caching){% endif %}
 - **Database:** PostgreSQL (production), SQLite/aiosqlite (testing)
 {% if use_expo %}- **Client:** Expo universal app in `client/`: web, iOS, and Android from one React Native + React Native Web codebase. Expo Router, NativeWind, `@rn-primitives`. Read `DESIGN.md` before UI work; all design values live in `client/src/design/tokens.ts`.
-{% elif include_frontend %}- **Frontend:** Vite + React + TypeScript + Tailwind CSS + shadcn/ui. Read `DESIGN.md` before UI work; all design values live in `frontend/src/design/tokens.ts`.
 {% endif %}
 ## Commands
 ```bash
@@ -31,10 +30,6 @@ ruff check .                        # Lint
 pnpm test:client && pnpm typecheck:client  # Client tests (web, node, iOS, Android), then type-check (MUST pass)
 pnpm export:web && pnpm test:a11y   # Static web build, then axe, keyboard, and title checks
 cd client && pnpm ios               # iOS simulator dev build (needs Xcode)
-{% elif include_frontend %}cd frontend && pnpm run dev           # Frontend dev server
-cd frontend && pnpm test            # Frontend tests
-cd frontend && npx tsc --noEmit     # Type-check (MUST pass before deploy)
-npx shadcn@latest add button card input badge dialog dropdown-menu  # Add UI components
 {% endif %}```
 
 ## Architecture
@@ -48,7 +43,6 @@ npx shadcn@latest add button card input badge dialog dropdown-menu  # Add UI com
 | `app/config.py` | {% if use_file_config %}App policy in TOML and credentials in environment settings{% else %}Pydantic Settings (env vars / .env){% endif %} |
 {% if include_cli %}| `app/cli/`{% if include_backend %}, `app/mcp_server/`{% endif %} | Per-app CLI{% if include_backend %} and stdio MCP server (`{{ app_name }}-mcp`){% endif %}. `cli/operations.py` holds the shared typed operations; `cli/client.py` is the only HTTP client |
 {% endif %}{% if use_expo %}| `client/` | Expo app; routes in `src/app/`. Web signs in through the backend cookie; iOS and Android use the system browser and a device credential (`src/session/`) |
-{% elif include_frontend %}| `frontend/` | Vite + React SPA with {% if auth_provider == 'google' %}Google sign-in through the backend (`src/auth.tsx`){% else %}Logto auth{% endif %} |
 {% endif %}
 ## Key Patterns
 - **Auth:** Routes use `Depends(get_or_create_user_profile)` for user context. `require_scope()` exists but is not wired — **TODO: add scope enforcement before production**
@@ -61,7 +55,7 @@ npx shadcn@latest add button card input badge dialog dropdown-menu  # Add UI com
 - **Service layer:** Routes delegate to `app/services/` — keep routes thin
 {% if include_cli and include_backend %}- **Agent surface:** Every feature must work for people and agents. Each route's `operation_id` is a public name shared with `app/cli/operations.py`, the CLI, and the MCP server. To expose a route to agents, add an `Operation`, a CLI command, and (only if agents need it) an MCP tool. Write tools stay behind `{{ app_name.replace('-', '_').upper() }}_MCP_ALLOW_WRITES`; delete is never an MCP tool. The CLI and MCP server reach data only through the HTTP API, never the database. See README "CLI and MCP Server"
 {% endif %}{% if use_file_config %}- **Config:** Use `app.config`. Put policy in `config/*.toml`. Keep secrets and paired credential IDs in the server environment or this app's gitignored `.env`. Read host-supplied metadata from the process.{% else %}- **Config:** All settings via `app.config.settings` — never read env vars directly{% endif %}
-- **Timezone:** {% if use_expo %}The client sends the `X-Timezone` header (`client/src/session/provider.web.tsx` and `provider.tsx`). If you rename this header, update both, `main.py` CORS, `dependencies.py`{% else %}Frontend sends `X-Timezone` header (useApi hook). If you rename this header, update: `useApi.ts`, `main.py` CORS, `dependencies.py`{% endif %}
+- **Timezone:** {% if use_expo %}The client sends the `X-Timezone` header (`client/src/session/provider.web.tsx` and `provider.tsx`). If you rename this header, update both, `main.py` CORS, `dependencies.py`{% else %}The API reads the `X-Timezone` header in `dependencies.py`, and `main.py` CORS allows it. If you rename this header, update both{% endif %}
 - **Eager loading:** Every query that feeds a `*_to_response()` function MUST use `selectinload()` for all relationships. Missing eager loads cause empty arrays silently — no error, no warning
 {% if deploy_target == 'render' %}
 ## Deployment (Render)
@@ -74,18 +68,14 @@ npx shadcn@latest add button card input badge dialog dropdown-menu  # Add UI com
 ## Deployment (Railway)
 
 ### How it works
-1. **Dockerfile** handles Python+Node (Railpack can't do multi-language). Multi-stage: Node builds frontend, Python serves it
-2. **VITE_* vars** are build-time only — must be set as Railway env vars BEFORE deploying. Missing vars = auth silently broken. Railway auto-forwards env vars matching Dockerfile `ARG` names
-3. **SPA routing:** Catch-all route returns `index.html` for all non-API routes (React Router handles client-side)
-4. **CMD** uses shell form (`CMD uvicorn ... --port ${PORT:-8080}`) — exec form won't substitute `$PORT`
-{% if use_file_config %}5. Railway supplies its public domain. Set `[app].cors_origins` only when your app needs another origin.{% else %}5. **CORS_ORIGINS** must include your Railway domain after first deploy{% endif %}
-6. **Two Logto apps:** Traditional Web (backend server-side) + SPA (frontend PKCE). Both created by bootstrap script
-7. **Database:** Alembic manages schema via `railway.json` preDeployCommand. {% if use_file_config %}Keep `[app].auto_create_tables` false in production{% else %}Remove `AUTO_CREATE_TABLES=1` before production{% endif %}
+1. **Dockerfile** handles Python+Node (Railpack can't do multi-language). Multi-stage: Node exports the Expo web build, Python serves it
+2. **Web routing:** `app/web_client.py` serves `client/dist` only when no API route matches the request
+3. **CMD** uses shell form (`CMD uvicorn ... --port ${PORT:-8080}`) — exec form won't substitute `$PORT`
+{% if use_file_config %}4. Railway supplies its public domain. Set `[app].cors_origins` only when your app needs another origin.{% else %}4. **CORS_ORIGINS** must include your Railway domain after first deploy{% endif %}
+5. **Database:** Alembic manages schema via `railway.json` preDeployCommand. {% if use_file_config %}Keep `[app].auto_create_tables` false in production{% else %}Remove `AUTO_CREATE_TABLES=1` before production{% endif %}
 {% endif %}
-{% if use_expo %}**CRITICAL: type-check before you push.** `expo export` does not type-check, so the Docker build passes with type errors. CI runs `npx tsc --noEmit` in `client/`{% if deploy_target == 'render' %}, and Render deploys only after CI passes{% endif %}. **Before every push, run** `pnpm typecheck:client`.
-{% else %}### CRITICAL: tsc errors block {% if deploy_target == 'railway' %}Railway {% endif %}deploys
-`npm run build` runs `tsc && vite build`. Strict mode (`noUnusedLocals`, `noUnusedParameters`) fails the whole Docker build for an unused import, an unused destructured parameter, or a wrong prop type (for example a shadcn `asChild` that the type lacks). `npm run dev` does not run `tsc`, so these errors appear only in the Docker build. **Before every deploy, run** `cd frontend && npx tsc --noEmit`.
-{% endif %}{% if deploy_target == 'railway' %}
+**CRITICAL: type-check before you push.** `expo export` does not type-check, so the Docker build passes with type errors. CI runs `npx tsc --noEmit` in `client/`{% if deploy_target == 'render' %}, and Render deploys only after CI passes{% endif %}. **Before every push, run** `pnpm typecheck:client`.
+{% if deploy_target == 'railway' %}
 ### Railway CVE scanner
 Railway's security scanner checks `pnpm-lock.yaml` (or `package-lock.json`) for CVEs BEFORE building. It blocks deploys for ANY vulnerable package — including transitive dev-only dependencies that never reach the production Docker image.
 
@@ -98,7 +88,6 @@ If Railway blocks a deploy for a CVE:
 {% endif %}
 ### Type sync contract
 {% if use_expo %}When you add a field to a backend Pydantic model, update `app/models/`, the client type that reads it (Items: `client/src/app/(app)/home.tsx`), and the client tests that use it. CI type-checks the client; it does not catch a missed Pydantic field.
-{% else %}When you add a field to a backend Pydantic model, update three places: `app/models/`, the TypeScript interface (`shared/types/api.ts` in a monorepo, else `frontend/src/types/`), and the frontend test fixtures that use it. The Dockerfile `tsc` step catches a missed interface or fixture, but only after a wasted deploy. It does not catch a missed Pydantic field.
 {% endif %}{% endif %}
 {% if use_file_config %}## Settings
 Use `config/app.toml` locally. The deployed app reads only `config/{{ deploy_target }}.toml`.
@@ -116,8 +105,7 @@ See `.env.example`. Key ones:
 {% else %}- `LOGTO_ENDPOINT` / `LOGTO_APP_ID` / `LOGTO_APP_SECRET` — Auth credentials
 - `LOGTO_API_RESOURCE` — API resource identifier for token audience
 {% endif %}- `CORS_ORIGINS` — Comma-separated allowed origins{% if deploy_target == 'render' %}. Leave it unset on Render: the app then allows only `RENDER_EXTERNAL_URL`{% endif %}
-{% if include_frontend and auth_provider == 'logto' %}- `VITE_LOGTO_APP_ID` / `VITE_LOGTO_ENDPOINT` / `VITE_LOGTO_API_RESOURCE` — Frontend auth (in `frontend/.env`)
-{% endif %}{% endif %}
+{% endif %}
 ## Agentic App Bootstrap (Sibling Repo)
 
 This app was bootstrapped from the `agentic-app-bootstrap` checkout that created it (by default the sibling folder `../agentic-app-bootstrap/`). That repo holds:

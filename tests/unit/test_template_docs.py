@@ -61,6 +61,11 @@ def _render(
             "logto_endpoint": "https://logto.example.com",
             "with_auth": with_auth,
             "deploy_target": deploy_target,
+            # Every frontend is the Expo app, which needs Google sign-in.
+            **(
+                {"frontend_framework": "expo", "auth_provider": "google"}
+                if include_frontend else {}
+            ),
         },
         variant=variant,
     )
@@ -285,9 +290,10 @@ DOC_FILES = [
 
 
 def _render_target(tmp_path: Path, target: str) -> Path:
-    # The default Render shape: full variant, frontend on, mobile off.
+    # Full variant with Logto (the Copier default sign-in), so it has no
+    # frontend: the Expo frontend needs Google sign-in.
     return _render(
-        tmp_path, variant="full", include_frontend=True, deploy_target=target
+        tmp_path, variant="full", include_frontend=False, deploy_target=target
     )
 
 
@@ -352,7 +358,11 @@ class TestRailwayTargetDocs:
         assert "render.yaml" not in content
 
     def test_agents_md_keeps_railway_section(self, tmp_path: Path):
-        content = (_render_target(tmp_path, "railway") / "AGENTS.md").read_text()
+        # The Railway section renders only with a frontend (Google + Expo).
+        rendered = _render(
+            tmp_path, variant="full", include_frontend=True, deploy_target="railway"
+        )
+        content = (rendered / "AGENTS.md").read_text()
         assert "## Deployment (Railway)" in content
         assert "### Railway CVE scanner" in content
         assert "Deployment (Render)" not in content

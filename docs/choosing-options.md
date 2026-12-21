@@ -9,9 +9,9 @@ Any sign-in choice works with any host. Pass the flags to `agentic-app-bootstrap
 | Sign-in | Hosting | Flags |
 | --- | --- | --- |
 | Google | Render | none (the default) |
-| Logto | Render | `--auth-provider logto` |
+| Logto | Render | `--auth-provider logto --no-frontend` |
 | Google | Railway | `--deploy-target railway` |
-| Logto | Railway | `--deploy-target railway --auth-provider logto` |
+| Logto | Railway | `--deploy-target railway --auth-provider logto --no-frontend` |
 
 ## Sign-in: Google or Logto
 
@@ -63,22 +63,24 @@ If you choose Railway:
 
 See [bootstrap-process-flow.md](bootstrap-process-flow.md#railway-target-opt-in) for each Railway step.
 
-## Frontend: Expo or Vite
+## Frontend: Expo or none
 
 ### Expo (default)
 
 - One `client/` app builds the website, the iOS app, and the Android app from one React Native and React Native Web codebase.
 - The website is a static export. FastAPI serves it, so Render still runs one web service.
 - The phone app signs in through the system browser and Google. It keeps a device credential that works only on the API routes you list for it.
-- Expo needs Google sign-in and a database. `create-app` refuses Expo with `--auth-provider logto`, `--no-db`, or `--variant static-dashboard`.
+- Expo needs Google sign-in and a database. `create-app` refuses a frontend with `--auth-provider logto` or `--no-db`. Add `--no-frontend` for those apps.
 - Store builds, signing, and store review are not included. A phone app for the public also needs a verified HTTPS app link, which needs changes in the client and the backend.
 
-### Vite (option)
+### No frontend
 
-Pass `--frontend vite` for a web-only React and Vite app in `frontend/`. Choose it when one of these is true:
+Pass `--no-frontend` for the API, the CLI, and the MCP server only. The app has no `client/` and no `DESIGN.md`.
 
-- **You will never ship a phone app**, and you want the smaller web-only stack.
-- **You need a recipe's web screens.** The `chat-ui`, `customer-auth`, `lifecycle-email`, and `stripe-checkout` recipes have Vite web screens only, for now.
-- **You use Logto.** Logto apps get Vite by default.
+### Vite (removed)
 
-The choice applies when you create the app. There is no move from Vite to Expo for an existing app.
+The web-only Vite frontend in `frontend/` was removed. `create-app` refuses `--frontend vite`, and `--resume` refuses a run that started with Vite.
+
+- **An existing Vite app keeps working.** Its own code does not change.
+- **Copier stops on a Vite app** with a message. `copier update`, `copier recopy`, and `copier copy --data-file` do not change the app. Copier 9.8.0 or later is necessary; the template refuses older versions. `copier update` runs only on an app whose answers file records the template commit (`_commit`); apps made by `create-app` do not record it. To move to Expo, create a new app and copy your backend code into it.
+- **Recipe web screens.** The `chat-ui`, `customer-auth`, `lifecycle-email`, and `stripe-checkout` recipes had web screens for Vite only. They have no web screens in an Expo app until they move to the Expo client.

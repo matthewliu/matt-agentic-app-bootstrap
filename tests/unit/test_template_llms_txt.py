@@ -28,7 +28,8 @@ def test_frontend_catch_all_comes_after_the_route(copier_copy):
     app_dir = copier_copy(auth_provider="google", include_frontend=True)
     main = (app_dir / "app" / "main.py").read_text()
     route = main.index("app.include_router(llms_txt.router)")
-    assert route < main.index('@app.get("/{path:path}")')
+    # web_client.mount adds the catch-all that serves client/dist.
+    assert route < main.index("web_client.mount(app)")
 
 
 def test_llms_txt_settings_never_load_the_shared_env_file(copier_copy):

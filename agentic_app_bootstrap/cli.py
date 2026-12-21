@@ -63,13 +63,6 @@ class AuthProvider(StrEnum):
     logto = "logto"
 
 
-class Frontend(StrEnum):
-    """``--frontend`` choices."""
-
-    expo = "expo"
-    vite = "vite"
-
-
 def _from_command_line(ctx: typer.Context, name: str) -> bool:
     """True when parameter ``name`` was given on the command line.
 
@@ -295,17 +288,10 @@ def create_app_cmd(  # noqa: PLR0913 — Typer params, not internal kwargs
         case_sensitive=False,
         help="Sign-in provider: google (default) or logto.",
     ),
-    frontend: Frontend | None = typer.Option(
-        None,
-        "--frontend",
-        case_sensitive=False,
-        help=(
-            "Frontend for the `full` variant: expo (one Expo app for web, "
-            "iOS, and Android in client/; default for Google sign-in, needs "
-            "a database) or vite (web only, in frontend/; default for Logto). "
-            "A --resume uses the recorded choice."
-        ),
-    ),
+    # Hidden: every frontend is the Expo app. Older scripts and the recipe
+    # runner still pass `--frontend expo`, which changes nothing. Any other
+    # value fails with FRONTEND_CONFLICT (the Vite frontend was removed).
+    frontend: str | None = typer.Option(None, "--frontend", hidden=True),
     no_deploy: bool = typer.Option(
         False,
         "--no-deploy",
@@ -368,10 +354,12 @@ def create_app_cmd(  # noqa: PLR0913 — Typer params, not internal kwargs
     no_frontend: bool = typer.Option(
         False,
         "--no-frontend",
-        help="Skip React frontend scaffold (`full` variant only) (R11).",
+        help=(
+            "Skip the frontend (the Expo app for web, iOS, and Android). "
+            "Required with --auth-provider logto or --no-db (R11)."
+        ),
     ),
-    # Older scripts can still pass this flag. It changes nothing: use
-    # --frontend vite for a web-only app.
+    # Older scripts can still pass this flag. It changes nothing.
     _no_mobile: bool = typer.Option(False, "--no-mobile", hidden=True),
     no_railway: bool = typer.Option(
         False, "--no-railway", help="Skip Railway provisioning (local dev) (R11)."
@@ -628,6 +616,37 @@ def create_app_cmd(  # noqa: PLR0913 — Typer params, not internal kwargs
     # --preflight: validate creds/CLIs/tokens/keystore only, then exit (§R6)
     # ------------------------------------------------------------------
     if preflight_only:
+        # Refuse the frontend choices that a real run refuses, before any
+        # credential check. A plain --resume of a run that recorded "no
+        # frontend" replays it, as in the orchestrator. The resume
+        # mismatch check runs only in a real run.
+        pf_has_frontend = (
+            variant == "full"
+            and resolved_with_frontend
+            and not (
+                recorded is not None
+                and recorded.resolved_frontend == "none"
+                and frontend is None
+            )
+        )
+        pf_frontend_error = orchestrator._frontend_conflict(
+            frontend.lower() if frontend is not None else ("expo" if pf_has_frontend else None),
+            has_frontend=pf_has_frontend,
+            provider=selected_auth,
+            with_db=resolved_with_db,
+        )
+        if pf_frontend_error is not None:
+            _emit_failure(
+                json_mode=json_mode,
+                app_slug=slug,
+                variant=variant,
+                checkpoint="preflight",
+                exit_code=1,
+                error_code="FRONTEND_CONFLICT",
+                error_message=pf_frontend_error,
+                retryable=False,
+            )
+            raise typer.Exit(code=1)
         # Same workspace rules as a real run, so `--resume --preflight` agrees
         # with `--resume`.
         pf_workspace, pf_project_known = orchestrator.resolve_railway_workspace(
@@ -694,7 +713,7 @@ def create_app_cmd(  # noqa: PLR0913 — Typer params, not internal kwargs
             deploy_target=resolved_target,  # type: ignore[arg-type]
             auth_provider=selected_auth,
             with_deploy=resolved_with_deploy,
-            frontend=frontend.value if frontend is not None else None,  # type: ignore[arg-type]
+            frontend=frontend.lower() if frontend is not None else None,  # type: ignore[arg-type]
         )
     except SystemExit as exc:
         # The orchestrator stashes the §R3 failure envelope on .envelope and

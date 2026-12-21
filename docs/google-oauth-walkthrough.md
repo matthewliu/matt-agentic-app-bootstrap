@@ -52,7 +52,7 @@ Google needs the exact address of your app. Render gives the address only after 
 3. Do the Google steps below with that URL.
 4. Put the values into Render.
 
-For local development, skip steps 1 and 2. Use `http://localhost:8081` with the Expo dev server, `http://localhost:5173` with a Vite frontend, or `http://localhost:8000` with the backend alone. The phone app uses the same Google client and callback as the website: it needs no extra redirect URI in Google.
+For local development, skip steps 1 and 2. Use `http://localhost:8081` with the Expo dev server, or `http://localhost:8000` with the backend alone. The phone app uses the same Google client and callback as the website: it needs no extra redirect URI in Google.
 
 ## Before you start
 
@@ -119,7 +119,6 @@ The starter asks for `openid email`. These basic sign-in scopes do not require s
 | Render with a custom domain | `https://app.example.com/auth/callback` | `[auth].app_base_url` in `config/render.toml` |
 | Your computer, backend only | `http://localhost:8000/auth/callback` | Local default in `config/app.toml` |
 | Your computer, with the Expo dev server | `http://localhost:8081/auth/callback` | `[auth].app_base_url` in `config/app.toml` |
-| Your computer, with the Vite dev server | `http://localhost:5173/auth/callback` | `[auth].app_base_url` in `config/app.toml` |
 | Railway | `https://<public URL>/auth/callback` | Assigned by Railway, or `[auth].app_base_url` in `config/railway.toml` |
 
 The redirect URI must match exactly: `http` or `https`, the host, the port, and the path. A missing port or an extra `/` at the end gives the Google error `redirect_uri_mismatch`. Google can take a few minutes to apply a change.
@@ -159,7 +158,7 @@ GOOGLE_CLIENT_SECRET=<the local client secret>
 SESSION_SECRET=<at least 32 random characters>
 ```
 
-For a new app, set `auth_allowed_emails` and `app_base_url` under `[auth]` in `config/app.toml`. Use the Vite URL if you registered it with Google. An older app uses `AUTH_ALLOWED_EMAILS` and `APP_BASE_URL` in its local `.env`.
+For a new app, set `auth_allowed_emails` and `app_base_url` under `[auth]` in `config/app.toml`. Use the Expo dev server URL if you registered it with Google. An older app uses `AUTH_ALLOWED_EMAILS` and `APP_BASE_URL` in its local `.env`.
 Make a random `SESSION_SECRET` with this command:
 
 ```bash
@@ -212,7 +211,7 @@ The generated app's `README.md` has the full table of failure responses, includi
 - [ ] Branding: app name and support email. No logo.
 - [ ] Audience: Internal for the organization, or External for outside accounts. For a public release, publish the production app and complete any required Google verification.
 - [ ] A **Web application** client for production, with `<service URL>/auth/callback`.
-- [ ] A second client for your computer, with `http://localhost:8000/auth/callback`, `http://localhost:8081/auth/callback` (Expo), or `http://localhost:5173/auth/callback` (Vite).
+- [ ] A second client for your computer, with `http://localhost:8000/auth/callback` or `http://localhost:8081/auth/callback` (Expo).
 - [ ] The Google credentials are set on Render. The deployed app has a sign-in allowlist.
 - [ ] The local credentials and `SESSION_SECRET` are in `.env`. The local app has its own origin and allowlist.
 - [ ] Sign-in works, and `/auth/session` shows your `user_id`.

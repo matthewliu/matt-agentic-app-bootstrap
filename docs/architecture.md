@@ -13,7 +13,7 @@ Every app must be usable by a person and by an AI agent, with the same rules for
 - **Python for the backend.** Every app's backend is Python. FastAPI checks request types and makes the OpenAPI page with little code.
 - **Each app stands alone.** Each app has its own GitHub repo, database, Google client, secrets, and agent keys. A problem in one app cannot reach another app.
 
-![One API for people and agents: a person uses the web app, an AI agent uses the CLI or the MCP server, and all three call one FastAPI API that alone reads and writes Postgres.](diagrams/one-api-three-doors.svg)
+![One API for people and agents: a person uses the website or the iOS and Android app, an AI agent uses the CLI or the MCP server, and all of them call one FastAPI API that alone reads and writes Postgres.](diagrams/one-api-three-doors-expo.svg)
 
 ## What a new app contains
 
@@ -28,13 +28,12 @@ Every app must be usable by a person and by an AI agent, with the same rules for
 | `app/cli/` | The CLI. `operations.py` holds the typed operations that the CLI and the MCP server share. `client.py` is the only HTTP client. |
 | `app/mcp_server/` | The MCP server (`<app>-mcp`), which runs over stdio |
 | `client/` | The default Expo app. One React Native and React Native Web codebase builds the website, the iOS app, and the Android app. `src/design/tokens.ts` holds all colors, fonts, and spacing. The Docker image exports the website to `client/dist`, and FastAPI serves it. |
-| `frontend/` | The Vite web app, only with `--frontend vite`. `src/design/tokens.ts` holds all colors, fonts, and spacing. |
 | `tests/` | Backend tests. They use SQLite in memory and a fake Google provider, so they need no network. |
 | `compose.yaml` | Local Postgres for development |
 | `render.yaml` | The Render Blueprint: one web service and one Postgres database |
 | `README.md`, `AGENTS.md`, `CLAUDE.md`, `PRODUCT.md`, `DESIGN.md` | Instructions for people and coding agents. `AGENTS.md` is the agent guide; `CLAUDE.md` imports it. `PRODUCT.md` says what the app is for. |
 
-The `lightweight-api` variant has no web app. The `--no-frontend` option removes the web app from the `full` variant. An app has `client/` or `frontend/`, never both.
+The `lightweight-api` variant has no web app. The `--no-frontend` option removes the web app from the `full` variant. An app with a frontend has `client/`. An app without one has no frontend folder.
 
 ## How the API decides who you are
 

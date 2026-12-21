@@ -32,8 +32,9 @@ def _unset(monkeypatch, *names):
     [
         {"auth_provider": "google", "deploy_target": "render", "include_frontend": True},
         {"auth_provider": "google", "deploy_target": "railway", "include_frontend": False},
-        {"auth_provider": "logto", "deploy_target": "render", "include_frontend": True},
-        {"auth_provider": "logto", "deploy_target": "railway", "include_frontend": True},
+        # A Logto app has no frontend: the Expo app needs Google sign-in.
+        {"auth_provider": "logto", "deploy_target": "render", "include_frontend": False},
+        {"auth_provider": "logto", "deploy_target": "railway", "include_frontend": False},
     ],
     ids=["google-render", "google-railway", "logto-render", "logto-railway"],
 )

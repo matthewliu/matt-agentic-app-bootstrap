@@ -418,7 +418,8 @@ class TestCreateAppPreflightFlag:
         monkeypatch.setattr(preflight, "run_preflight", _capture)
         result = runner.invoke(
             cli.app,
-            ["create-app", "foo", "--preflight", "--no-railway", "--no-github"],
+            # The legacy Railway flags select Logto, which has no frontend.
+            ["create-app", "foo", "--preflight", "--no-railway", "--no-github", "--no-frontend"],
         )
         assert result.exit_code == 0
         assert captured.get("with_railway") is False
@@ -591,6 +592,8 @@ class TestDeployTargetResolution:
             "checkpoints": {"template": True},
             "resource_ids": {},
             "last_completed_step": "template",
+            # A state with no recorded frontend is a Vite run, which cannot resume.
+            "frontend": "none",
         }
         if deploy_target is not None:
             payload["deploy_target"] = deploy_target
@@ -778,7 +781,8 @@ class TestPreflightDeployTarget:
     def test_preflight_railway_workspace_selects_railway(self, runner, captured):
         result = runner.invoke(
             cli.app,
-            ["create-app", "foo", "--preflight", "--railway-workspace", "x"],
+            # The legacy Railway flags select Logto, which has no frontend.
+            ["create-app", "foo", "--preflight", "--railway-workspace", "x", "--no-frontend"],
         )
         assert result.exit_code == 0, result.stderr
         assert captured["deploy_target"] == "railway"

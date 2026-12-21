@@ -2,12 +2,15 @@
 
 Spec §A3 + R10 matrix for what each variant SHIPS:
 
-| variant                              | app/ (FastAPI) | frontend/ | app/cli/ |
+| variant                              | app/ (FastAPI) | client/   | app/cli/ |
 |--------------------------------------|----------------|-----------|----------|
 | full                                 | yes            | yes       | yes      |
 | lightweight-api                      | yes            | NO        | yes      |
-| static-dashboard, with_auth=true     | NO             | yes       | yes (R10)|
-| static-dashboard, with_auth=false    | NO             | yes       | NO       |
+| static-dashboard, with_auth=true     | NO             | NO        | yes (R10)|
+| static-dashboard, with_auth=false    | NO             | NO        | NO       |
+
+`client/` is the Expo app. It needs the FastAPI backend and Google sign-in, so
+only the full variant renders it. The Vite frontend was removed.
 
 The conditional gates live in copier.yml's computed variables (`include_backend`,
 `include_frontend`, `include_cli`) which the template uses in
@@ -46,7 +49,7 @@ def _render(
     real `create-app` command computes them from `variant`.
     """
     if include_frontend is None:
-        include_frontend = variant == "full" or variant == "static-dashboard"
+        include_frontend = variant == "full"
 
     out = tmp_path / "out"
     out.mkdir(exist_ok=True)
@@ -60,6 +63,11 @@ def _render(
             "github_user": "testuser",
             "logto_endpoint": "https://logto.example.com",
             "with_auth": with_auth,
+            # Every frontend is the Expo app, which needs Google sign-in.
+            **(
+                {"frontend_framework": "expo", "auth_provider": "google"}
+                if include_frontend else {}
+            ),
         },
         variant=variant,
     )
@@ -87,9 +95,10 @@ class TestFullVariant:
 
     def test_full_renders_frontend(self, tmp_path: Path):
         rendered = _render(tmp_path, variant="full")
-        assert (rendered / "frontend" / "package.json").exists(), (
-            "full variant must render frontend/"
+        assert (rendered / "client" / "package.json").exists(), (
+            "full variant must render client/ (the Expo app)"
         )
+        assert not (rendered / "frontend").exists()
 
     def test_full_omits_retired_native_files(self, tmp_path: Path):
         rendered = _render(tmp_path, variant="full")
@@ -120,6 +129,7 @@ class TestLightweightApiVariant:
 
     def test_no_frontend_dir(self, tmp_path: Path):
         rendered = _render(tmp_path, variant="lightweight-api")
+        assert not (rendered / "client").exists(), "lightweight-api must NOT render client/"
         assert not (rendered / "frontend").exists(), (
             "lightweight-api must NOT render frontend/"
         )
@@ -140,7 +150,7 @@ class TestLightweightApiVariant:
 
 
 class TestStaticDashboardVariant:
-    """AC: static-dashboard renders frontend/ but NO FastAPI backend."""
+    """AC: static-dashboard renders NO FastAPI backend and no frontend."""
 
     def test_no_app_main(self, tmp_path: Path):
         rendered = _render(tmp_path, variant="static-dashboard")
@@ -154,11 +164,11 @@ class TestStaticDashboardVariant:
             "static-dashboard must NOT render app/db/ by default (no Postgres)"
         )
 
-    def test_renders_frontend(self, tmp_path: Path):
+    def test_renders_no_frontend(self, tmp_path: Path):
+        # The Expo app needs the FastAPI backend, and the Vite frontend was removed.
         rendered = _render(tmp_path, variant="static-dashboard")
-        assert (rendered / "frontend" / "package.json").exists(), (
-            "static-dashboard must render frontend/ (the static bundle)"
-        )
+        assert not (rendered / "client").exists()
+        assert not (rendered / "frontend").exists()
 
     def test_no_mobile_dir(self, tmp_path: Path):
         rendered = _render(tmp_path, variant="static-dashboard")
@@ -222,6 +232,10 @@ class TestVariantRenderCleanliness:
         rendered = _render(tmp_path, variant=variant)
         for f in rendered.rglob("*"):
             text_suffixes = (".py", ".ini", ".yml", ".yaml", ".json", ".md", ".toml")
+            # mobile_auth.py is copied verbatim (no .jinja suffix); its "{{" is
+            # a Python f-string brace escape in the consent page's CSS.
+            if f.relative_to(rendered).as_posix() == "app/routes/mobile_auth.py":
+                continue
             if f.is_file() and f.suffix in text_suffixes:
                 content = f.read_text()
                 # Variable left un-substituted

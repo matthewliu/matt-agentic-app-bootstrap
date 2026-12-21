@@ -13,7 +13,7 @@ Google sign-in is for people in a browser only. The API never accepts a Google I
 ## Template answer
 
 - Copier answer: `auth_provider`. Values: `google` or `logto`. Default: `logto`.
-- `create-app` passes `google` for the Render target and `logto` for the Railway target.
+- `create-app` passes `google` unless `--auth-provider logto` is given. The legacy Railway flags (`--no-railway` or `--railway-workspace` without `--deploy-target`) still select `logto`.
 - `copier update` on an old app keeps `logto`, so its auth does not change.
 
 ## Logto mode (`auth_provider == logto`)
