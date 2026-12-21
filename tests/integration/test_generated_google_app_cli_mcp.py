@@ -69,6 +69,7 @@ def app_env(tmp_path_factory):
             "github_user": "testuser",
             "deploy_target": "render",
             "auth_provider": "google",
+            "file_config": True,
         },
         variant="full",
     )
@@ -112,15 +113,16 @@ def app_env(tmp_path_factory):
 
     port = _free_port()
     base_url = f"http://127.0.0.1:{port}"
+    (app_dir / "config/app.toml").write_text(
+        "[app]\nauto_create_tables = true\n[auth]\n"
+        f'auth_allowed_emails = "{OWNER_EMAIL}"\napp_base_url = "{base_url}"\n'
+    )
     server_env = {
         **base_env,
         "DATABASE_URL": f"sqlite+aiosqlite:///{root / 'e2e.db'}",
-        "AUTO_CREATE_TABLES": "1",
         "GOOGLE_CLIENT_ID": "test-client.apps.googleusercontent.com",
         "GOOGLE_CLIENT_SECRET": "test-secret",
         "SESSION_SECRET": SESSION_SECRET,
-        "AUTH_ALLOWED_EMAILS": OWNER_EMAIL,
-        "APP_BASE_URL": base_url,
         "AGENT_CREDENTIALS": json.dumps([entry for _, entry in keys.values()]),
     }
     server = subprocess.Popen(

@@ -59,6 +59,18 @@ class TestAgentsMd:
             f"AGENTS.md ({auth_provider}, frontend={include_frontend}) is {count} lines"
         )
 
+    @pytest.mark.parametrize("file_config", [True, False])
+    def test_expo_agents_md_under_line_limit(self, copier_copy, file_config):
+        result_dir = copier_copy(
+            auth_provider="google",
+            include_frontend=True,
+            frontend_framework="expo",
+            file_config=file_config,
+            deploy_target="render",
+        )
+        count = _line_count((result_dir / "AGENTS.md").read_text())
+        assert count < LINE_LIMIT, f"AGENTS.md (expo, file_config={file_config}) is {count} lines"
+
     def test_agents_md_includes_frontend_when_enabled(self, copier_copy):
         content = (copier_copy(include_frontend=True) / "AGENTS.md").read_text()
         assert "| `frontend/`" in content

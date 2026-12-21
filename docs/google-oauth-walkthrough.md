@@ -1,5 +1,29 @@
 # Google sign-in walkthrough: create the client ID and secret
 
+New Google apps use `config/app.toml` locally. A deployed app reads only `config/render.toml` or `config/railway.toml`. If your app has no `config/app.toml`, use the legacy environment names in this guide.
+
+### Migrate a legacy Google app
+
+1. Make a branch and record the old non-secret settings for rollback. Leave the running service configured.
+2. If you update from a versioned Copier template, pass `--data file_config=true` through your current update workflow. Run the update from the template's destination parent with `--answers-file <app>/.copier-answers.yml`. Check that the answers file records the new template revision and `file_config: true`. If you have an app repository that does not support that update layout, generate a fresh app with the same options in a scratch directory. Review and port the configuration changes into your branch.
+3. Move the existing policy to TOML. Use the deployed TOML file for service settings. Use `config/app.toml` for local settings. Keep credentials in their existing secret settings.
+
+   | Environment variable | TOML setting |
+   |---|---|
+   | `AUTH_ALLOWED_EMAILS` | `[auth].auth_allowed_emails` |
+   | `APP_BASE_URL` | `[auth].app_base_url` |
+   | `SESSION_MAX_AGE_SECONDS` | `[auth].session_max_age_seconds` |
+   | `CLI_KEY_TTL_DAYS` | `[auth].cli_key_ttl_days` |
+   | `CLIENT_IP_HEADER` | `[auth].client_ip_header` |
+   | `CORS_ORIGINS` | `[app].cors_origins` |
+   | `UMAMI_WEBSITE_ID` | `[app].umami_website_id` |
+   | `UMAMI_SEND_URL` | `[app].umami_send_url` |
+   | `LLMS_TXT_PUBLIC_URL` | `[llms_txt].llms_txt_public_url` |
+
+   Set `client_ip_header` only if your proxy sets the header and strips values from callers.
+4. Deploy the branch changes through the app's normal review and deployment workflow. Verify that an approved account can sign in and an unapproved account is refused. Keep the old policy variables until the rollback window ends.
+5. For a rollback after cleanup, restore the old policy variables before deploying the older build. A legacy Google Railway app needs its former `APP_BASE_URL` even when Railway supplies a public domain.
+
 This guide gives each step to make Google sign-in work for one app. It covers the Google Cloud Console, the redirect URIs, and where to put the client ID and the secret. Do it once for each app.
 
 For the design of the sign-in code, see [google-auth-setup-guide.md](google-auth-setup-guide.md). For the words in this guide, see the [glossary](beginner-guide.md#glossary).
@@ -28,7 +52,7 @@ Google needs the exact address of your app. Render gives the address only after 
 3. Do the Google steps below with that URL.
 4. Put the values into Render.
 
-For local development, skip steps 1 and 2. Use `http://localhost:5173` with the Vite frontend or `http://localhost:8000` with the backend alone.
+For local development, skip steps 1 and 2. Use `http://localhost:8081` with the Expo dev server, `http://localhost:5173` with a Vite frontend, or `http://localhost:8000` with the backend alone. The phone app uses the same Google client and callback as the website: it needs no extra redirect URI in Google.
 
 ## Before you start
 
@@ -75,7 +99,7 @@ Use a separate project for each app. For a public release, use separate projects
 3. Choose **External** when someone outside the organization needs to sign in. Keep the test project in **Testing** while you validate the flow. If Google requires a test-user list for your scopes, add your testers under **Test users**.
 4. For a public release, configure the production project as **External**. Click **Publish app** when it is ready for public sign-in.
 
-In every mode, the generated app permits only the email addresses in `AUTH_ALLOWED_EMAILS`. Keep this list limited to your testers during testing.
+In every mode, the generated app permits only the email addresses in its allowlist. Keep this list limited to your testers during testing.
 
 The starter asks for `openid email`. These basic sign-in scopes do not require sensitive-scope verification. For a public app, allow time for Google to verify the consent screen brand. If you add sensitive or restricted Google API permissions, submit them in **Verification Center** and wait for Google approval before using them in production. See [Google's OAuth verification rules](https://developers.google.com/identity/protocols/oauth2/production-readiness/overview).
 
@@ -92,10 +116,11 @@ The starter asks for `openid email`. These basic sign-in scopes do not require s
 | Where the app runs | Redirect URI | Also set |
 | --- | --- | --- |
 | Render | `https://my-app.onrender.com/auth/callback` | Nothing. The app reads `RENDER_EXTERNAL_URL`. |
-| Render with a custom domain | `https://app.example.com/auth/callback` | `APP_BASE_URL=https://app.example.com` on Render |
-| Your computer, backend only | `http://localhost:8000/auth/callback` | `APP_BASE_URL=http://localhost:8000` in `.env` |
-| Your computer, with the Vite dev server | `http://localhost:5173/auth/callback` | `APP_BASE_URL=http://localhost:5173` in `.env` |
-| Railway | `https://<public URL>/auth/callback` | `APP_BASE_URL=https://<public URL>` on Railway |
+| Render with a custom domain | `https://app.example.com/auth/callback` | `[auth].app_base_url` in `config/render.toml` |
+| Your computer, backend only | `http://localhost:8000/auth/callback` | Local default in `config/app.toml` |
+| Your computer, with the Expo dev server | `http://localhost:8081/auth/callback` | `[auth].app_base_url` in `config/app.toml` |
+| Your computer, with the Vite dev server | `http://localhost:5173/auth/callback` | `[auth].app_base_url` in `config/app.toml` |
+| Railway | `https://<public URL>/auth/callback` | Assigned by Railway, or `[auth].app_base_url` in `config/railway.toml` |
 
 The redirect URI must match exactly: `http` or `https`, the host, the port, and the path. A missing port or an extra `/` at the end gives the Google error `redirect_uri_mismatch`. Google can take a few minutes to apply a change.
 
@@ -119,8 +144,8 @@ Type or paste each value yourself. Do not paste the secret into a chat with an a
 2. Set these values:
    - `GOOGLE_CLIENT_ID`: the client ID.
    - `GOOGLE_CLIENT_SECRET`: the client secret.
-   - `AUTH_ALLOWED_EMAILS`: the emails that may sign in, separated by commas, for example `me@gmail.com,friend@gmail.com`.
-3. Click **Save**. Render restarts the service.
+3. Save the credentials.
+4. Set `[auth].auth_allowed_emails` in `config/render.toml`. Separate the addresses with commas. Deploy the change. An older app uses `AUTH_ALLOWED_EMAILS` on its service.
 
 Render made `SESSION_SECRET` when you applied the Blueprint. Do not change it unless you want to sign everybody out.
 
@@ -132,10 +157,9 @@ Edit `.env` in the app folder:
 GOOGLE_CLIENT_ID=<the local client ID>
 GOOGLE_CLIENT_SECRET=<the local client secret>
 SESSION_SECRET=<at least 32 random characters>
-AUTH_ALLOWED_EMAILS=me@gmail.com
-APP_BASE_URL=http://localhost:5173
 ```
 
+For a new app, set `auth_allowed_emails` and `app_base_url` under `[auth]` in `config/app.toml`. Use the Vite URL if you registered it with Google. An older app uses `AUTH_ALLOWED_EMAILS` and `APP_BASE_URL` in its local `.env`.
 Make a random `SESSION_SECRET` with this command:
 
 ```bash
@@ -188,9 +212,9 @@ The generated app's `README.md` has the full table of failure responses, includi
 - [ ] Branding: app name and support email. No logo.
 - [ ] Audience: Internal for the organization, or External for outside accounts. For a public release, publish the production app and complete any required Google verification.
 - [ ] A **Web application** client for production, with `<service URL>/auth/callback`.
-- [ ] A second client for your computer, with `http://localhost:8000/auth/callback` or `http://localhost:5173/auth/callback`.
-- [ ] `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, and `AUTH_ALLOWED_EMAILS` set on Render.
-- [ ] The same settings, plus `SESSION_SECRET` and `APP_BASE_URL`, set in the local `.env`.
+- [ ] A second client for your computer, with `http://localhost:8000/auth/callback`, `http://localhost:8081/auth/callback` (Expo), or `http://localhost:5173/auth/callback` (Vite).
+- [ ] The Google credentials are set on Render. The deployed app has a sign-in allowlist.
+- [ ] The local credentials and `SESSION_SECRET` are in `.env`. The local app has its own origin and allowlist.
 - [ ] Sign-in works, and `/auth/session` shows your `user_id`.
 - [ ] `my-app login` works, and `my-app items list` runs with no env vars.
 
@@ -198,4 +222,4 @@ The generated app's `README.md` has the full table of failure responses, includi
 
 - Use one Google client for each app. A shared client lets one app's ID tokens pass another app's audience check.
 - To rotate the secret: add a new secret in the Google client, set it on Render, then disable the old secret.
-- To remove a person: remove the email from `AUTH_ALLOWED_EMAILS`. This also stops the person's login keys. Then remove every `AGENT_CREDENTIALS` entry for that person. The allowlist does not apply to env keys.
+- To remove a person: remove the email from the app allowlist. This also stops the person's login keys. Then remove every `AGENT_CREDENTIALS` entry for that person. The allowlist does not apply to env keys.

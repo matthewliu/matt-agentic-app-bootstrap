@@ -18,10 +18,16 @@ TEMPLATE_DIAGRAMS = next((TEMPLATE_DIR / "template" / "{{ app_name }}").glob("*d
 IMAGE_LINK = re.compile(r"!\[[^\]]*\]\(([^)\s]+\.svg)\)")
 
 SHIPPED = {
-    "one-api-three-doors": "{% if include_frontend and include_cli and include_backend %}",
-    "auth-decision": "{% if auth_provider == 'google' and include_backend %}",
+    "one-api-three-doors": (
+        "{% if include_frontend and include_cli and include_backend and not use_expo %}"
+    ),
+    "auth-decision": "{% if auth_provider == 'google' and include_backend and not use_expo %}",
     "data-model": "{% if include_db %}",
-    "local-dev-setup": "{% if include_frontend and include_db %}",
+    "local-dev-setup": "{% if include_frontend and include_db and not use_expo %}",
+    # Expo apps show the phone app and the Expo dev server instead.
+    "one-api-three-doors-expo": "{% if include_cli and include_backend and use_expo %}",
+    "auth-decision-expo": "{% if use_expo %}",
+    "local-dev-setup-expo": "{% if use_expo and include_db %}",
 }
 
 
@@ -61,6 +67,13 @@ def test_repo_docs_use_no_mermaid():
         (
             {"include_frontend": True, "auth_provider": "google", "deploy_target": "render"},
             {"one-api-three-doors", "auth-decision", "data-model", "local-dev-setup"},
+        ),
+        (
+            {"include_frontend": True, "frontend_framework": "expo", "auth_provider": "google"},
+            {
+                "one-api-three-doors-expo", "auth-decision-expo", "data-model",
+                "local-dev-setup-expo",
+            },
         ),
         ({"include_frontend": False, "auth_provider": "google"}, {"auth-decision", "data-model"}),
         ({"include_frontend": True, "auth_provider": "logto"}, {

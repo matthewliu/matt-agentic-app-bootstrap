@@ -1,7 +1,14 @@
 {
   "private": true,
   "name": "{{ app_name }}-workspace",
-  "pnpm": {
+{% if use_expo %}  "scripts": {
+    "web": "pnpm --filter client web",
+    "test:client": "pnpm --filter client test",
+    "typecheck:client": "pnpm --filter client typecheck",
+    "export:web": "pnpm --filter client export:web",
+    "test:a11y": "pnpm --filter client test:a11y"
+  },
+{% endif %}  "pnpm": {
     "overrides": {
       "react-server-dom-webpack": ">=19.0.2"
     },

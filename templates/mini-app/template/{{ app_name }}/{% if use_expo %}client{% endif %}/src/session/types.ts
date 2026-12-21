@@ -1,0 +1,94 @@
+/**
+ * The sign-in interface every screen uses, on every platform.
+ *
+ * Screens call `useSession()` and never check the platform. The web adapter
+ * (`provider.web.tsx`) uses the backend session cookie. The native adapter
+ * (`provider.tsx`) uses a bearer credential kept in the device secure store.
+ */
+
+export type SessionStatus =
+  | "loading"
+  | "signed_out"
+  | "signed_in"
+  /** Google sign-in worked, but the email is not on the app's allowlist. */
+  | "not_allowed"
+  /** The backend returns 503: the operator has not set up Google sign-in. */
+  | "not_configured"
+  /** A network or server failure. `refresh()` tries again. */
+  | "error";
+
+export type Session = {
+  status: SessionStatus;
+  email?: string;
+  /**
+   * Start Google sign-in, then go to `next` (a same-app path). The web
+   * navigates away. Native resolves after the sign-in. A cancel resolves and
+   * leaves `status` at `signed_out`. A failure throws `SignInError`.
+   */
+  signIn: (next?: string) => Promise<void>;
+  /** Resolves true when the backend ended the session. */
+  signOut: () => Promise<boolean>;
+  /** Ask the backend again who is signed in. */
+  refresh: () => Promise<void>;
+  /** Call this app's API as the signed-in person. Throws `ApiError`. */
+  apiFetch: <T = unknown>(path: string, init?: ApiRequest) => Promise<T>;
+};
+
+export type ApiRequest = {
+  method?: "GET" | "POST" | "PUT" | "PATCH" | "DELETE";
+  /** Sent as JSON. */
+  body?: unknown;
+  signal?: AbortSignal;
+};
+
+export type SignInErrorCode =
+  | "not_configured" // the app's API URL or scheme is missing or unsafe
+  | "bad_response" // the browser did not return to this app as expected
+  | "exchange_failed" // the server refused the code
+  | "unreachable"; // the app server could not be reached
+
+export class SignInError extends Error {
+  readonly code: SignInErrorCode;
+
+  constructor(code: SignInErrorCode, message: string) {
+    super(message);
+    this.name = "SignInError";
+    this.code = code;
+  }
+}
+
+export class ApiError extends Error {
+  readonly status: number;
+  /** The backend `detail` code, when it sends one. */
+  readonly detail?: string;
+
+  constructor(status: number, detail?: string) {
+    super(`Request failed (${status})`);
+    this.name = "ApiError";
+    this.status = status;
+    this.detail = detail;
+  }
+}
+
+export const HOME_PATH = "/home";
+
+/**
+ * True for a path on this app's API, such as `/api/items?skip=20`.
+ * `apiFetch` refuses anything else before it adds a credential, so a
+ * bearer or CSRF token never goes to another host (`//host`, `@host`,
+ * `https://...`).
+ */
+export function isAppPath(path: string): boolean {
+  return path.length <= 2048 && /^\/(?![/\\])[^\s\\]*$/.test(path);
+}
+
+/**
+ * Accept only a path inside this app. Anything else, such as `//host`,
+ * `https://...`, or a backslash trick, becomes `/home`.
+ */
+export function safeNextPath(next: string | null | undefined): string {
+  if (typeof next !== "string" || next.length > 512) return HOME_PATH;
+  if (!next.startsWith("/") || next.startsWith("//")) return HOME_PATH;
+  if (/[\\\u0000-\u001f\u007f]/.test(next)) return HOME_PATH;
+  return next;
+}

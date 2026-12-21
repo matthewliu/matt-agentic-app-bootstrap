@@ -18,7 +18,8 @@ This file is the project guide for every coding agent. `CLAUDE.md` imports it, s
 - **Backend:** Python 3.12 + FastAPI, SQLAlchemy 2.0 async, Alembic migrations
 - **Auth:** {% if auth_provider == 'google' %}Google sign-in (server-side OpenID Connect with Authlib) and a signed session cookie for people; agent keys for the CLI and MCP server{% else %}Logto JWT middleware (ES384, JWKS caching){% endif %}
 - **Database:** PostgreSQL (production), SQLite/aiosqlite (testing)
-{% if include_frontend %}- **Frontend:** Vite + React + TypeScript + Tailwind CSS + shadcn/ui. Read `DESIGN.md` before UI work; all design values live in `frontend/src/design/tokens.ts`.
+{% if use_expo %}- **Client:** Expo universal app in `client/`: web, iOS, and Android from one React Native + React Native Web codebase. Expo Router, NativeWind, `@rn-primitives`. Read `DESIGN.md` before UI work; all design values live in `client/src/design/tokens.ts`.
+{% elif include_frontend %}- **Frontend:** Vite + React + TypeScript + Tailwind CSS + shadcn/ui. Read `DESIGN.md` before UI work; all design values live in `frontend/src/design/tokens.ts`.
 {% endif %}
 ## Commands
 ```bash
@@ -26,7 +27,11 @@ uvicorn app.main:app --reload --no-access-log      # Backend dev server
 pytest                              # Run tests
 ruff check .                        # Lint
 {% if include_db %}docker compose up -d db && {{ app_name }}-migrate  # Local Postgres, then alembic migrations (reads .env)
-{% endif %}{% if include_frontend %}cd frontend && pnpm run dev           # Frontend dev server
+{% endif %}{% if use_expo %}pnpm web                            # Web dev server (Expo, :8081; sends /api and /auth to :8000)
+pnpm test:client && pnpm typecheck:client  # Client tests (web, node, iOS, Android), then type-check (MUST pass)
+pnpm export:web && pnpm test:a11y   # Static web build, then axe, keyboard, and title checks
+cd client && pnpm ios               # iOS simulator dev build (needs Xcode)
+{% elif include_frontend %}cd frontend && pnpm run dev           # Frontend dev server
 cd frontend && pnpm test            # Frontend tests
 cd frontend && npx tsc --noEmit     # Type-check (MUST pass before deploy)
 npx shadcn@latest add button card input badge dialog dropdown-menu  # Add UI components
@@ -40,27 +45,30 @@ npx shadcn@latest add button card input badge dialog dropdown-menu  # Add UI com
 | `app/services/` | Business logic (DB session via DI) |
 | `app/db/` | SQLAlchemy engine, ORM models, Alembic |
 | `app/auth/` | {% if auth_provider == 'google' %}Session and agent key checks (`middleware.py`, `agent_keys.py`){% else %}JWT validation{% endif %}, `get_current_user_id`, `get_or_create_user_profile` |
-| `app/config.py` | Pydantic Settings (env vars / .env) |
+| `app/config.py` | {% if use_file_config %}App policy in TOML and credentials in environment settings{% else %}Pydantic Settings (env vars / .env){% endif %} |
 {% if include_cli %}| `app/cli/`{% if include_backend %}, `app/mcp_server/`{% endif %} | Per-app CLI{% if include_backend %} and stdio MCP server (`{{ app_name }}-mcp`){% endif %}. `cli/operations.py` holds the shared typed operations; `cli/client.py` is the only HTTP client |
-{% endif %}{% if include_frontend %}| `frontend/` | Vite + React SPA with {% if auth_provider == 'google' %}Google sign-in through the backend (`src/auth.tsx`){% else %}Logto auth{% endif %} |
+{% endif %}{% if use_expo %}| `client/` | Expo app; routes in `src/app/`. Web signs in through the backend cookie; iOS and Android use the system browser and a device credential (`src/session/`) |
+{% elif include_frontend %}| `frontend/` | Vite + React SPA with {% if auth_provider == 'google' %}Google sign-in through the backend (`src/auth.tsx`){% else %}Logto auth{% endif %} |
 {% endif %}
 ## Key Patterns
 - **Auth:** Routes use `Depends(get_or_create_user_profile)` for user context. `require_scope()` exists but is not wired — **TODO: add scope enforcement before production**
-{% if auth_provider == 'google' %}- **Google sign-in:** The backend runs the whole sign-in (`app/routes/auth.py`). The browser holds only an HttpOnly session cookie. Never add a Google token, an agent key, or `localStorage` auth state to the frontend. Writes from the browser send `X-CSRF-Token`; requests with an `Authorization` header are agent-key requests and skip the cookie.
+{% if auth_provider == 'google' %}- **Google sign-in:** The backend runs the whole sign-in (`app/routes/auth.py`). The browser holds only an HttpOnly session cookie. Never add a Google token, an agent key, or `localStorage` auth state to the frontend. Writes from the browser send `X-CSRF-Token`; requests with an `Authorization` header are {% if use_expo %}native-app (`Bearer mbl1.`) or agent-key{% else %}agent-key{% endif %} requests and skip the cookie.
 - **Agent keys:** The CLI and MCP server get a key from `{{ app_name }} login` (browser approval). Use `logout`, `keys list`, and `keys revoke` to manage keys. Never read, print, `cat`, or paste a key file (`*.agent-key`) into a chat or a log. Break-glass keys: README, "Break-glass keys".
-{% endif %}- **User identity:** UserProfile auto-provisions on first authenticated request. Timezone syncs from browser once (UTC → real timezone)
+{% if use_expo %}- **Native sign-in:** iOS and Android use `/auth/mobile/*` and keep an `mbl1.` credential in SecureStore. It works only on route handlers listed in `NATIVE_APP_OPERATIONS` (`app/auth/mobile.py`). Before the app calls a new route, add its handler there and a test that one person cannot reach another person's data.
+- **Recipes:** Never install `expo-shell` (or `expo-contact-picker`, `mobile-purchases`): this app already has native sign-in. The web screens of `chat-ui`, `customer-auth`, `lifecycle-email`, and `stripe-checkout` are Vite-only for now. A recipe migration must chain to `alembic heads` (here `003`), not to `002`.
+{% endif %}{% endif %}- **User identity:** UserProfile auto-provisions on first authenticated request. Timezone syncs from browser once (UTC → real timezone)
 - **Item isolation:** All item queries filter by `user_id` — users only see their own data
 - **Service layer:** Routes delegate to `app/services/` — keep routes thin
 {% if include_cli and include_backend %}- **Agent surface:** Every feature must work for people and agents. Each route's `operation_id` is a public name shared with `app/cli/operations.py`, the CLI, and the MCP server. To expose a route to agents, add an `Operation`, a CLI command, and (only if agents need it) an MCP tool. Write tools stay behind `{{ app_name.replace('-', '_').upper() }}_MCP_ALLOW_WRITES`; delete is never an MCP tool. The CLI and MCP server reach data only through the HTTP API, never the database. See README "CLI and MCP Server"
-{% endif %}- **Config:** All settings via `app.config.settings` — never read env vars directly
-- **Timezone:** Frontend sends `X-Timezone` header (useApi hook). If you rename this header, update: `useApi.ts`, `main.py` CORS, `dependencies.py`
+{% endif %}{% if use_file_config %}- **Config:** Use `app.config`. Put policy in `config/*.toml`. Keep secrets and paired credential IDs in the server environment or this app's gitignored `.env`. Read host-supplied metadata from the process.{% else %}- **Config:** All settings via `app.config.settings` — never read env vars directly{% endif %}
+- **Timezone:** {% if use_expo %}The client sends the `X-Timezone` header (`client/src/session/provider.web.tsx` and `provider.tsx`). If you rename this header, update both, `main.py` CORS, `dependencies.py`{% else %}Frontend sends `X-Timezone` header (useApi hook). If you rename this header, update: `useApi.ts`, `main.py` CORS, `dependencies.py`{% endif %}
 - **Eager loading:** Every query that feeds a `*_to_response()` function MUST use `selectinload()` for all relationships. Missing eager loads cause empty arrays silently — no error, no warning
 {% if deploy_target == 'render' %}
 ## Deployment (Render)
 - `render.yaml` is a Render Blueprint. It is the only deploy definition. Do not create services by hand. First deploy: open `https://render.com/deploy?repo=<github-url>`, or use New > Blueprint in the dashboard. If no deploy starts, start one manual deploy.
 - A `render.yaml` change merged to `main` syncs to the live services. Deploys wait for CI (`autoDeployTrigger: checksPass`).
 {% if include_db %}- Migrations run as the pre-deploy command (`{{ app_name }}-migrate`, which runs `alembic upgrade head` with no arguments; Render drops pre-deploy arguments on Docker services). The database accepts no external connections (`ipAllowList: []`). For manual database work, use the service Shell tab or `render ssh`.
-{% endif %}{% if include_backend %}- {% if auth_provider == 'google' %}Sign-in uses Google. Until `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, and `AUTH_ALLOWED_EMAILS` are set on the service, protected routes return 503 `auth_not_configured`. Render generates `SESSION_SECRET`. `/health` returns 200. Setup steps: README, section "Google sign-in".{% else %}Auth is not configured. Protected routes return 503 `auth_not_configured` until a follow-up `agentic-app-bootstrap` auth command provisions Logto. `/health` returns 200.{% endif %}
+{% endif %}{% if include_backend %}- {% if auth_provider == 'google' %}Sign-in uses Google. Until `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, {% if use_file_config %}are set on the service and `[auth].auth_allowed_emails` is set in `config/render.toml`{% else %}and `AUTH_ALLOWED_EMAILS` are set on the service{% endif %}, protected routes return 503 `auth_not_configured`. Render generates `SESSION_SECRET`. `/health` returns 200. Setup steps: README, section "Google sign-in".{% else %}Auth is not configured. Protected routes return 503 `auth_not_configured` until a follow-up `agentic-app-bootstrap` auth command provisions Logto. `/health` returns 200.{% endif %}
 {% endif %}- Never add CLI-only secrets to `render.yaml`. Render passes every service env var to the Docker build.
 {% endif %}{% if include_frontend %}{% if deploy_target == 'railway' %}
 ## Deployment (Railway)
@@ -70,13 +78,14 @@ npx shadcn@latest add button card input badge dialog dropdown-menu  # Add UI com
 2. **VITE_* vars** are build-time only — must be set as Railway env vars BEFORE deploying. Missing vars = auth silently broken. Railway auto-forwards env vars matching Dockerfile `ARG` names
 3. **SPA routing:** Catch-all route returns `index.html` for all non-API routes (React Router handles client-side)
 4. **CMD** uses shell form (`CMD uvicorn ... --port ${PORT:-8080}`) — exec form won't substitute `$PORT`
-5. **CORS_ORIGINS** must include your Railway domain after first deploy
+{% if use_file_config %}5. Railway supplies its public domain. Set `[app].cors_origins` only when your app needs another origin.{% else %}5. **CORS_ORIGINS** must include your Railway domain after first deploy{% endif %}
 6. **Two Logto apps:** Traditional Web (backend server-side) + SPA (frontend PKCE). Both created by bootstrap script
-7. **Database:** Alembic manages schema via `railway.json` preDeployCommand. Remove `AUTO_CREATE_TABLES=1` before production
+7. **Database:** Alembic manages schema via `railway.json` preDeployCommand. {% if use_file_config %}Keep `[app].auto_create_tables` false in production{% else %}Remove `AUTO_CREATE_TABLES=1` before production{% endif %}
 {% endif %}
-### CRITICAL: tsc errors block {% if deploy_target == 'railway' %}Railway {% endif %}deploys
+{% if use_expo %}**CRITICAL: type-check before you push.** `expo export` does not type-check, so the Docker build passes with type errors. CI runs `npx tsc --noEmit` in `client/`{% if deploy_target == 'render' %}, and Render deploys only after CI passes{% endif %}. **Before every push, run** `pnpm typecheck:client`.
+{% else %}### CRITICAL: tsc errors block {% if deploy_target == 'railway' %}Railway {% endif %}deploys
 `npm run build` runs `tsc && vite build`. Strict mode (`noUnusedLocals`, `noUnusedParameters`) fails the whole Docker build for an unused import, an unused destructured parameter, or a wrong prop type (for example a shadcn `asChild` that the type lacks). `npm run dev` does not run `tsc`, so these errors appear only in the Docker build. **Before every deploy, run** `cd frontend && npx tsc --noEmit`.
-{% if deploy_target == 'railway' %}
+{% endif %}{% if deploy_target == 'railway' %}
 ### Railway CVE scanner
 Railway's security scanner checks `pnpm-lock.yaml` (or `package-lock.json`) for CVEs BEFORE building. It blocks deploys for ANY vulnerable package — including transitive dev-only dependencies that never reach the production Docker image.
 
@@ -88,9 +97,14 @@ If Railway blocks a deploy for a CVE:
 5. Redeploy
 {% endif %}
 ### Type sync contract
-When you add a field to a backend Pydantic model, update three places: `app/models/`, the TypeScript interface (`shared/types/api.ts` in a monorepo, else `frontend/src/types/`), and the frontend test fixtures that use it. The Dockerfile `tsc` step catches a missed interface or fixture, but only after a wasted deploy. It does not catch a missed Pydantic field.
-{% endif %}
-## Environment Variables
+{% if use_expo %}When you add a field to a backend Pydantic model, update `app/models/`, the client type that reads it (Items: `client/src/app/(app)/home.tsx`), and the client tests that use it. CI type-checks the client; it does not catch a missed Pydantic field.
+{% else %}When you add a field to a backend Pydantic model, update three places: `app/models/`, the TypeScript interface (`shared/types/api.ts` in a monorepo, else `frontend/src/types/`), and the frontend test fixtures that use it. The Dockerfile `tsc` step catches a missed interface or fixture, but only after a wasted deploy. It does not catch a missed Pydantic field.
+{% endif %}{% endif %}
+{% if use_file_config %}## Settings
+Use `config/app.toml` locally. The deployed app reads only `config/{{ deploy_target }}.toml`.
+Set the sign-in allowlist under `[auth]`. See `.env.example` for credentials.
+Set `[llms_txt].llms_txt_public_url` only for a public app.
+{% else %}## Environment Variables
 See `.env.example`. Key ones:
 - `DATABASE_URL` — PostgreSQL connection ({% if deploy_target == 'render' %}`render.yaml` sets it from the `{{ app_name }}-db` database{% else %}create-app sets it on the Railway service as a reference to the Postgres service{% endif %})
 {% if auth_provider == 'google' %}- `GOOGLE_CLIENT_ID` / `GOOGLE_CLIENT_SECRET` — this app's own Google OAuth client
@@ -103,16 +117,16 @@ See `.env.example`. Key ones:
 - `LOGTO_API_RESOURCE` — API resource identifier for token audience
 {% endif %}- `CORS_ORIGINS` — Comma-separated allowed origins{% if deploy_target == 'render' %}. Leave it unset on Render: the app then allows only `RENDER_EXTERNAL_URL`{% endif %}
 {% if include_frontend and auth_provider == 'logto' %}- `VITE_LOGTO_APP_ID` / `VITE_LOGTO_ENDPOINT` / `VITE_LOGTO_API_RESOURCE` — Frontend auth (in `frontend/.env`)
-{% endif %}
+{% endif %}{% endif %}
 ## Agentic App Bootstrap (Sibling Repo)
 
 This app was bootstrapped from the `agentic-app-bootstrap` checkout that created it (by default the sibling folder `../agentic-app-bootstrap/`). That repo holds:
 - **Bootstrap CLI** (`agentic-app-bootstrap create-app`) — the tool that created this app
 {% if auth_provider == 'google' %}- **Resume** — re-run `agentic-app-bootstrap create-app <slug> --resume` from the `agentic-app-bootstrap` checkout (the folder with its `.env`) to pick up where a previous run left off
 {% else %}- **Logto Management API client** (`agentic_app_bootstrap/bootstrap/logto.py`) — can be invoked from Python to re-register or update this app's Logto config; or re-run `agentic-app-bootstrap create-app <slug> --resume` from the `agentic-app-bootstrap` checkout (the folder with its `.env`) to pick up where a previous run left off
-{% endif %}{% if deploy_target == 'render' and auth_provider == 'google' %}- **No shared credentials** — the app reads only its own `.env` and the process environment. Keep secrets in this app's `.env` or on the Render service.
+{% endif %}{% if deploy_target == 'render' and auth_provider == 'google' %}- **No shared credentials** — {% if use_file_config %}the app reads credentials from its own `.env` and the process environment.{% else %}the app reads only its own `.env` and the process environment.{% endif %} Keep secrets in this app's `.env` or on the Render service.
 {% elif deploy_target == 'render' %}- **Platform credentials** — `LOGTO_ENDPOINT`, `LOGTO_M2M_APP_ID`, and `PLATFORM_DOMAIN` belong to `agentic-app-bootstrap`, not to this app: keep them in the `.env` of the `agentic-app-bootstrap` checkout and run it from there. The Logto admin secret lives only in the encrypted keystore. Do NOT copy any of them into this repo's `.env`. `app/config.py` reads only this app's `.env` and the process environment.
-{% elif auth_provider == 'google' %}- **No shared credentials** — the app reads only its own `.env` and the process environment. Keep secrets in this app's `.env` or on the Railway service.
+{% elif auth_provider == 'google' %}- **No shared credentials** — {% if use_file_config %}the app reads credentials from its own `.env` and the process environment.{% else %}the app reads only its own `.env` and the process environment.{% endif %} Keep secrets in this app's `.env` or on the Railway service.
 {% else %}
 ### Platform Credentials
 

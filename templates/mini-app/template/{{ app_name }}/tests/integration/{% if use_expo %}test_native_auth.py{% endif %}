@@ -1,0 +1,679 @@
+"""Native app sign-in (app/auth/mobile.py, app/routes/mobile_auth.py).
+
+These tests use the REAL `validate_token` and a fake Google
+(tests/google_fake.py). They cover the sign-in flow, the per-route opt-in,
+ownership, the 30-day sliding session with its 90-day cap, revocation, and
+the logs.
+"""
+
+import base64
+import hashlib
+import importlib
+import json
+import logging
+from datetime import UTC, datetime, timedelta
+from urllib.parse import parse_qs, urlsplit
+
+import pytest
+from fastapi import Depends
+from httpx import ASGITransport, AsyncClient
+from pydantic import SecretStr
+from sqlalchemy import select, update
+
+from app import request_logging, telemetry
+from app.auth import mobile
+from app.auth.middleware import ACTOR_SUB_HEADER, validate_token
+from app.db.models import Item, MobileAuthCode, MobileSession, UserProfile
+from app.main import app
+from app.routes import mobile_auth as mobile_routes
+from app.services.cli_login_service import WindowLimiter
+from tests import google_fake
+
+AUTHORIZE = "/auth/mobile/authorize"
+TOKEN_URL = "/auth/mobile/token"
+SESSION_URL = "/auth/mobile/session"
+STATE = "statecanary" * 4
+VERIFIER = "verifiercanary" * 4
+CHALLENGE = (
+    base64.urlsafe_b64encode(hashlib.sha256(VERIFIER.encode("ascii")).digest())
+    .decode("ascii")
+    .rstrip("=")
+)
+OTHER_EMAIL = "friend@example.com"
+OTHER_SUBJECT = "9876543210"
+OTHER_ID = f"google:{OTHER_SUBJECT}"
+DAY = timedelta(days=1)
+
+
+@pytest.fixture
+def callback() -> str:
+    return mobile.redirect_uri()
+
+
+@pytest.fixture
+def app_logs(caplog):
+    caplog.set_level(logging.INFO)
+    return caplog
+
+
+@pytest.fixture(autouse=True)
+def reset_native_limits():
+    """The native sign-in rate limits live in process memory. Start each test with none used."""
+    for limiter in (mobile_routes.token_limiter, mobile_routes.approve_limiter):
+        limiter.reset()
+    yield
+    for limiter in (mobile_routes.token_limiter, mobile_routes.approve_limiter):
+        limiter.reset()
+
+
+@pytest.fixture
+async def native() -> AsyncClient:
+    """A client with no browser session, like the app on a phone."""
+    async with AsyncClient(transport=ASGITransport(app=app), base_url=google_fake.BASE_URL) as c:
+        yield c
+
+
+def _params() -> dict:
+    return {"code_challenge": CHALLENGE, "state": STATE}
+
+
+def _bearer(token: str) -> dict:
+    return {"Authorization": f"Bearer {token}"}
+
+
+async def _grant(client, google, callback, *, email=google_fake.OWNER_EMAIL,
+                 subject=google_fake.OWNER_SUB) -> str:
+    google.claim_overrides.update({"email": email, "sub": subject})
+    authorize = await client.get(AUTHORIZE, params=_params())
+    assert authorize.status_code == 302
+    redirect = parse_qs(urlsplit(authorize.headers["location"]).query)["next"][0]
+    assert redirect.startswith(AUTHORIZE + "?")
+    signed_in = await google_fake.sign_in(client, google, next_path=redirect)
+    assert signed_in.headers["location"] == redirect
+
+    consent = await client.get(redirect)
+    assert consent.status_code == 200
+    assert consent.headers["cache-control"] == "no-store"
+    assert consent.headers["referrer-policy"] == "no-referrer"
+    policy = consent.headers["content-security-policy"]
+    assert f"form-action 'self' {urlsplit(callback).scheme}:" in policy
+    assert "frame-ancestors 'none'" in policy
+    assert email in consent.text
+    csrf = await google_fake.csrf_token(client)
+
+    for headers in (
+        {"Origin": "https://unrelated.example"},
+        {"Origin": "null", "Sec-Fetch-Site": "cross-site"},
+        {"Sec-Fetch-Site": "same-site"},
+        {"Authorization": "Bearer agent-token"},
+    ):
+        denied = await client.post(AUTHORIZE, data={**_params(), "csrf": csrf}, headers=headers)
+        assert denied.status_code in {400, 403}
+        assert denied.headers["cache-control"] == "no-store"
+    assert (await client.post(AUTHORIZE, data={**_params(), "csrf": "bad"})).status_code == 403
+
+    approved = await client.post(
+        AUTHORIZE,
+        data={**_params(), "csrf": csrf},
+        headers={"Origin": "null", "Sec-Fetch-Site": "same-origin"},
+    )
+    assert approved.status_code == 303
+    location = urlsplit(approved.headers["location"])
+    assert location._replace(query="").geturl() == callback
+    params = parse_qs(location.query)
+    assert set(params) == {"code", "state"} and params["state"] == [STATE]
+    return params["code"][0]
+
+
+async def _exchange(client, code, verifier=VERIFIER):
+    return await client.post(TOKEN_URL, json={"code": code, "code_verifier": verifier})
+
+
+async def _token(client, google, callback, **kwargs) -> str:
+    code = await _grant(client, google, callback, **kwargs)
+    reply = await _exchange(client, code)
+    assert reply.status_code == 200, reply.text
+    return reply.json()["access_token"]
+
+
+async def _two_owners(db_session):
+    db_session.add_all([
+        UserProfile(user_id=google_fake.OWNER_ID, timezone="UTC"),
+        UserProfile(user_id=OTHER_ID, timezone="UTC"),
+        Item(id="owner-item", user_id=google_fake.OWNER_ID, name="Owner item"),
+        Item(id="friend-item", user_id=OTHER_ID, name="Friend item"),
+    ])
+    await db_session.commit()
+
+
+def _hash(token: str) -> str:
+    return hashlib.sha256(token.encode("ascii")).hexdigest()
+
+
+async def _row(db_session, token: str) -> MobileSession:
+    db_session.expire_all()
+    query = select(MobileSession).where(MobileSession.token_hash == _hash(token))
+    return (await db_session.execute(query)).scalar_one()
+
+
+async def _set_times(db_session, token: str, **values):
+    await db_session.execute(
+        update(MobileSession).where(MobileSession.token_hash == _hash(token)).values(**values)
+    )
+    await db_session.commit()
+
+
+def _close(a: datetime, b: datetime, seconds: int = 30) -> bool:
+    return abs(mobile.as_utc(a) - mobile.as_utc(b)) < timedelta(seconds=seconds)
+
+
+# ---------------------------------------------------------------------------
+# Sign-in flow
+# ---------------------------------------------------------------------------
+
+
+async def test_default_callback_matches_the_app_scheme():
+    assert mobile.REDIRECT_PATTERN.fullmatch(mobile.mobile_settings.mobile_redirect_uri)
+
+
+async def test_native_sign_in_off_when_callback_is_empty(configured, google_client, monkeypatch):
+    monkeypatch.setattr(mobile.mobile_settings, "mobile_redirect_uri", "")
+    reply = await google_client.get(AUTHORIZE, params=_params())
+    assert reply.status_code == 503
+    assert reply.json() == {"detail": "mobile_auth_not_configured"}
+    assert reply.headers["cache-control"] == "no-store"
+
+
+@pytest.mark.parametrize(
+    "bad",
+    ["https://example.com/oauth/callback", "exp://oauth/callback",
+     "com.example.app://oauth/callback?extra=1", "com.example://oauth/callback"],
+)
+async def test_unsafe_callback_is_refused(bad, configured, google_client, monkeypatch):
+    monkeypatch.setattr(mobile.mobile_settings, "mobile_redirect_uri", bad)
+    reply = await google_client.get(AUTHORIZE, params=_params())
+    assert reply.status_code == 503
+    assert "location" not in reply.headers
+
+
+async def test_code_is_single_use_hashed_and_bound_to_the_verifier(
+    google, google_client, db_session, callback
+):
+    code = await _grant(google_client, google, callback)
+    stored = (await db_session.execute(select(MobileAuthCode))).scalar_one()
+    assert stored.code_hash == _hash(code) and stored.code_hash != code
+
+    wrong = await _exchange(google_client, code, "x" * 44)
+    assert wrong.status_code == 400 and wrong.json() == {"detail": "invalid_mobile_grant"}
+    reply = await _exchange(google_client, code)
+    assert reply.status_code == 200
+    assert reply.headers["cache-control"] == "no-store"
+    body = reply.json()
+    assert body["token_type"] == "bearer"
+    assert body["expires_in"] == 30 * 24 * 60 * 60
+    assert body["access_token"].startswith("mbl1.")
+    row = await _row(db_session, body["access_token"])
+    assert row.token_hash != body["access_token"]
+    assert (await _exchange(google_client, code)).status_code == 400
+
+
+async def test_expired_code_is_refused(google, google_client, db_session, callback):
+    code = await _grant(google_client, google, callback)
+    await db_session.execute(
+        update(MobileAuthCode).values(expires_at=datetime.now(UTC) - timedelta(seconds=1))
+    )
+    await db_session.commit()
+    assert (await _exchange(google_client, code)).status_code == 400
+
+
+async def test_allowlist_rechecked_at_exchange(google, google_client, configured, callback):
+    code = await _grant(google_client, google, callback)
+    configured.auth_allowed_emails = OTHER_EMAIL
+    assert (await _exchange(google_client, code)).status_code == 403
+    configured.auth_allowed_emails = f"{google_fake.OWNER_EMAIL},{OTHER_EMAIL}"
+    assert (await _exchange(google_client, code)).status_code == 400
+
+
+async def test_malformed_token_request_echoes_nothing(configured, google_client, caplog):
+    canary = "private-value-canary"
+    reply = await google_client.post(
+        TOKEN_URL,
+        content=json.dumps({"code": canary, "code_verifier": [canary]}),
+        headers={"Content-Type": "application/json"},
+    )
+    assert reply.status_code == 400
+    assert canary not in reply.text and canary not in caplog.text
+    # The refusal is logged, without the values.
+    assert "400:invalid_mobile_grant" in caplog.text
+
+
+async def test_token_exchange_is_rate_limited_per_ip(
+    configured, google_client, db_session, monkeypatch
+):
+    monkeypatch.setattr(mobile_routes, "token_limiter", WindowLimiter(limit=2, window_seconds=60))
+    for _ in range(2):
+        assert (await _exchange(google_client, "c" * 43)).status_code == 400
+    limited = await _exchange(google_client, "c" * 43)
+    assert limited.status_code == 429 and limited.json() == {"detail": "rate_limited"}
+    assert (await db_session.execute(select(MobileSession))).first() is None
+
+
+async def test_approval_is_rate_limited_per_person(
+    google, google_client, db_session, callback, monkeypatch
+):
+    monkeypatch.setattr(mobile_routes, "approve_limiter", WindowLimiter(limit=1, window_seconds=60))
+    await _grant(google_client, google, callback)
+    csrf = await google_fake.csrf_token(google_client)
+    limited = await google_client.post(AUTHORIZE, data={**_params(), "csrf": csrf})
+    assert limited.status_code == 429
+    assert len((await db_session.execute(select(MobileAuthCode))).all()) == 1
+
+
+# ---------------------------------------------------------------------------
+# Per-route opt-in and ownership (KTD7)
+# ---------------------------------------------------------------------------
+
+
+async def test_native_credential_reads_and_writes_own_items_without_csrf(
+    google, google_client, db_session, native, callback
+):
+    await _two_owners(db_session)
+    headers = _bearer(await _token(google_client, google, callback))
+
+    listed = await native.get("/api/items", headers=headers)
+    assert listed.status_code == 200
+    assert [item["id"] for item in listed.json()] == ["owner-item"]
+    assert (await native.get("/api/items/owner-item", headers=headers)).status_code == 200
+    created = await native.post("/api/items", json={"name": "From the phone"}, headers=headers)
+    assert created.status_code == 201
+    new_id = created.json()["id"]
+    updated = await native.put(f"/api/items/{new_id}", json={"name": "Renamed"}, headers=headers)
+    assert updated.status_code == 200
+    assert (await native.delete(f"/api/items/{new_id}", headers=headers)).status_code == 204
+
+
+async def test_one_person_cannot_touch_another_persons_items(
+    google, google_client, db_session, native, callback
+):
+    await _two_owners(db_session)
+    async with AsyncClient(
+        transport=ASGITransport(app=app), base_url=google_fake.BASE_URL
+    ) as browser:
+        friend = _bearer(
+            await _token(browser, google, callback, email=OTHER_EMAIL, subject=OTHER_SUBJECT)
+        )
+    listed = await native.get("/api/items", headers=friend)
+    assert [item["id"] for item in listed.json()] == ["friend-item"]
+    assert (await native.get("/api/items/owner-item", headers=friend)).status_code == 404
+    renamed = await native.put("/api/items/owner-item", json={"name": "x"}, headers=friend)
+    assert renamed.status_code == 404
+    assert (await native.delete("/api/items/owner-item", headers=friend)).status_code == 404
+    db_session.expire_all()
+    assert (await db_session.get(Item, "owner-item")).name == "Owner item"
+
+
+@pytest.fixture
+def unlisted_route():
+    """An /api route that a recipe added but did not opt in for the native app."""
+
+    async def report(claims: dict = Depends(validate_token)) -> dict:
+        return {"sub": claims["sub"]}
+
+    # FastAPI allows a repeated operation ID; reusing an opted-in name grants nothing.
+    app.add_api_route("/api/test-only-copy", report, operation_id="items_list")
+    app.add_api_route("/api/test-only-report", report, operation_id="test_only_report")
+    yield
+    app.router.routes[:] = [
+        route
+        for route in app.router.routes
+        if not getattr(route, "path", "").startswith("/api/test-only-")
+    ]
+
+
+async def test_route_without_opt_in_refuses_native_credential(
+    google, google_client, native, callback, unlisted_route
+):
+    headers = _bearer(await _token(google_client, google, callback))
+    for path in ("/api/test-only-report", "/api/test-only-copy"):
+        reply = await native.get(path, headers=headers)
+        assert reply.status_code == 403
+        assert reply.json() == {"detail": "native_route_not_allowed"}
+        # The same route still works for the browser session.
+        assert (await google_client.get(path)).status_code == 200
+
+
+def test_every_opted_in_handler_is_a_route():
+    """A renamed or moved handler must be renamed in NATIVE_APP_OPERATIONS too."""
+    for handler in mobile.NATIVE_APP_OPERATIONS:
+        module_name, function_name = handler.split(":")
+        module = importlib.import_module(module_name)
+        endpoints = {getattr(route, "endpoint", None) for route in module.router.routes}
+        assert getattr(module, function_name, None) in endpoints, handler
+
+
+@pytest.mark.parametrize(
+    ("method", "path", "statuses"),
+    [
+        ("GET", "/auth/session", {403}),
+        ("GET", "/auth/cli/keys", {403}),
+        ("DELETE", "/auth/cli/keys/cli-abc", {403}),
+        ("POST", "/auth/cli/logout", {401}),
+        ("POST", "/auth/logout", {400}),
+    ],
+)
+async def test_reserved_auth_routes_refuse_native_credential(
+    google, google_client, native, callback, method, path, statuses
+):
+    headers = _bearer(await _token(google_client, google, callback))
+    reply = await native.request(method, path, headers=headers)
+    assert reply.status_code in statuses, reply.text
+
+
+async def test_login_and_callback_grant_nothing_to_native_credential(
+    google, google_client, native, callback
+):
+    headers = _bearer(await _token(google_client, google, callback))
+    login = await native.get("/auth/login", headers=headers)
+    assert login.status_code == 302
+    assert login.headers["location"].startswith(google_fake.AUTHORIZE_URL)
+    finished = await native.get("/auth/callback", headers=headers)
+    assert finished.status_code in {302, 400, 401, 403}
+    # Neither request made a browser session for the native client.
+    assert (await native.get("/auth/session")).status_code == 401
+
+
+async def test_agent_key_does_not_enter_the_native_branch(configured, google_client, db_session):
+    await _two_owners(db_session)
+    clear = "x" * 43
+    configured.agent_credentials = json.dumps([{
+        "id": "test",
+        "sha256": _hash(clear),
+        "actor": google_fake.OWNER_ID,
+        "scopes": ["read"],
+    }])
+    reply = await google_client.get(
+        "/api/items",
+        headers={**_bearer(f"agk.test.{clear}"), ACTOR_SUB_HEADER: google_fake.OWNER_ID},
+    )
+    assert reply.status_code == 200
+    assert [item["id"] for item in reply.json()] == ["owner-item"]
+
+
+# ---------------------------------------------------------------------------
+# Session lifetime: 30 days after last use, at most 90 days after sign-in
+# ---------------------------------------------------------------------------
+
+
+async def test_session_route_reports_email_and_expiry(google, google_client, native, callback):
+    token = await _token(google_client, google, callback)
+    reply = await native.get(SESSION_URL, headers=_bearer(token))
+    assert reply.status_code == 200
+    assert reply.headers["cache-control"] == "no-store"
+    body = reply.json()
+    assert body["email"] == google_fake.OWNER_EMAIL
+    expires = datetime.fromisoformat(body["expires_at"].replace("Z", "+00:00"))
+    assert _close(expires, datetime.now(UTC) + 30 * DAY, seconds=120)
+    # The browser cookie alone is not a native session.
+    assert (await google_client.get(SESSION_URL)).status_code == 401
+
+
+async def test_use_on_day_29_extends_to_30_days_after_that_use(
+    google, google_client, db_session, native, callback
+):
+    token = await _token(google_client, google, callback)
+    now = datetime.now(UTC)
+    await _set_times(db_session, token, created_at=now - 29 * DAY,
+                     last_used_at=now - 29 * DAY, expires_at=now + DAY)
+
+    assert (await native.get("/api/items", headers=_bearer(token))).status_code == 200
+    row = await _row(db_session, token)
+    assert _close(row.expires_at, now + 30 * DAY)
+    assert _close(row.last_used_at, now)
+
+
+async def test_expiry_is_written_at_most_once_an_hour(
+    google, google_client, db_session, native, callback
+):
+    token = await _token(google_client, google, callback)
+    now = datetime.now(UTC)
+    stamp = now - timedelta(minutes=30)
+    await _set_times(db_session, token, last_used_at=stamp, expires_at=stamp + 30 * DAY)
+
+    assert (await native.get("/api/items", headers=_bearer(token))).status_code == 200
+    row = await _row(db_session, token)
+    assert _close(row.last_used_at, stamp, seconds=1)
+
+
+async def test_idle_for_30_days_is_refused(google, google_client, db_session, native, callback):
+    token = await _token(google_client, google, callback)
+    now = datetime.now(UTC)
+    await _set_times(db_session, token, created_at=now - 31 * DAY,
+                     last_used_at=now - 30 * DAY, expires_at=now - timedelta(seconds=1))
+    reply = await native.get("/api/items", headers=_bearer(token))
+    assert reply.status_code == 401
+    assert (await native.get(SESSION_URL, headers=_bearer(token))).status_code == 401
+
+
+async def test_daily_use_stops_at_the_90_day_cap(
+    google, google_client, db_session, native, callback
+):
+    token = await _token(google_client, google, callback)
+    now = datetime.now(UTC)
+    created = now - 90 * DAY + timedelta(hours=3)
+    await _set_times(db_session, token, created_at=created,
+                     last_used_at=now - DAY, expires_at=now + 29 * DAY)
+
+    # Used again: the expiry cannot pass 90 days after sign-in.
+    assert (await native.get("/api/items", headers=_bearer(token))).status_code == 200
+    row = await _row(db_session, token)
+    assert _close(row.expires_at, created + 90 * DAY, seconds=1)
+
+    # After the cap, the session is refused whatever its stored expiry says.
+    await _set_times(db_session, token, created_at=now - 90 * DAY - timedelta(seconds=1),
+                     expires_at=now + 29 * DAY)
+    assert (await native.get("/api/items", headers=_bearer(token))).status_code == 401
+
+
+async def test_extension_cannot_restore_a_revoked_session(
+    google, google_client, db_session, native, callback
+):
+    token = await _token(google_client, google, callback)
+    loaded = await _row(db_session, token)
+    created_at, expires_before = loaded.created_at, loaded.expires_at
+
+    assert (await native.post("/auth/mobile/logout", headers=_bearer(token))).status_code == 204
+    # A request that loaded the row before the sign-out now tries to extend it.
+    result = await mobile.extend(
+        db_session, _hash(token), created_at=created_at, now=datetime.now(UTC) + 2 * DAY
+    )
+    assert result is None
+    row = await _row(db_session, token)
+    assert row.revoked_at is not None
+    assert _close(row.expires_at, expires_before, seconds=1)
+    assert (await native.get("/api/items", headers=_bearer(token))).status_code == 401
+
+
+async def test_older_overlapping_extension_cannot_move_activity_backwards(
+    google, google_client, db_session, callback
+):
+    token = await _token(google_client, google, callback)
+    created = mobile.as_utc((await _row(db_session, token)).created_at)
+    later = created + 2 * DAY
+    earlier = later - timedelta(seconds=10)
+
+    assert await mobile.extend(db_session, _hash(token), created_at=created, now=later) == (
+        later + 30 * DAY
+    )
+    # The older request loses: it reports the expiry the newer one committed.
+    kept = await mobile.extend(db_session, _hash(token), created_at=created, now=earlier)
+    assert kept == later + 30 * DAY
+
+    row = await _row(db_session, token)
+    assert mobile.as_utc(row.last_used_at) == later
+    assert mobile.as_utc(row.expires_at) == later + 30 * DAY
+
+
+async def test_skipped_extension_refuses_an_expired_session(
+    google, google_client, db_session, callback
+):
+    token = await _token(google_client, google, callback)
+    created = mobile.as_utc((await _row(db_session, token)).created_at)
+    now = created + DAY
+    # Another request used the session within the hour, then it expired.
+    await _set_times(db_session, token, last_used_at=now - timedelta(minutes=5),
+                     expires_at=now - timedelta(seconds=1))
+    assert await mobile.extend(db_session, _hash(token), created_at=created, now=now) is None
+
+
+async def test_extended_then_revoked_session_is_refused(
+    google, google_client, db_session, native, callback
+):
+    token = await _token(google_client, google, callback)
+    now = datetime.now(UTC)
+    await _set_times(db_session, token, last_used_at=now - 2 * DAY)
+    assert (await native.get("/api/items", headers=_bearer(token))).status_code == 200
+    assert (await native.post("/auth/mobile/logout", headers=_bearer(token))).status_code == 204
+    assert (await native.get("/api/items", headers=_bearer(token))).status_code == 401
+    assert (await native.get(SESSION_URL, headers=_bearer(token))).status_code == 401
+
+
+async def test_allowlist_removal_refuses_and_revokes(
+    google, google_client, db_session, native, configured, callback
+):
+    token = await _token(google_client, google, callback)
+    configured.auth_allowed_emails = OTHER_EMAIL
+    reply = await native.get("/api/items", headers=_bearer(token))
+    assert reply.status_code == 403 and reply.json() == {"detail": "not_allowed"}
+    assert (await _row(db_session, token)).revoked_at is not None
+    # Adding the email back does not bring the session back.
+    configured.auth_allowed_emails = f"{google_fake.OWNER_EMAIL},{OTHER_EMAIL}"
+    assert (await native.get("/api/items", headers=_bearer(token))).status_code == 401
+
+
+async def test_native_logout_leaves_the_browser_session(
+    google, google_client, native, callback
+):
+    token = await _token(google_client, google, callback)
+    assert (await native.post("/auth/mobile/logout", headers=_bearer(token))).status_code == 204
+    me = await google_client.get("/auth/session")
+    assert me.status_code == 200 and me.json()["user_id"] == google_fake.OWNER_ID
+
+
+@pytest.fixture
+def seen(monkeypatch):
+    """Each request's telemetry context and actor email, read as the request ends."""
+    monkeypatch.setattr(telemetry.settings, "telemetry_id_secret", SecretStr("test-label-secret"))
+    records = []
+    monkeypatch.setattr(
+        request_logging.logger, "log",
+        lambda *_: records.append(
+            (telemetry.get_request_context(), telemetry.current_actor_email())
+        ),
+    )
+    return records
+
+
+def _anonymous(seen, reply) -> bool:
+    return seen[-1] == (telemetry.RequestContext(reply.headers["X-Request-ID"]), None)
+
+
+def _published(seen, reply, kind: str) -> bool:
+    owner = telemetry.telemetry_user_id(google_fake.OWNER_ID)
+    context = telemetry.RequestContext(reply.headers["X-Request-ID"], owner, kind)
+    return owner is not None and seen[-1] == (context, google_fake.OWNER_EMAIL)
+
+
+async def test_request_context_labels_the_phone_app_mobile(
+    google, google_client, native, callback, unlisted_route, seen
+):
+    code = await _grant(google_client, google, callback)
+    # The consent page is a browser request, published after its CSRF check.
+    owner = telemetry.telemetry_user_id(google_fake.OWNER_ID)
+    assert (seen[-1][0].user_id, seen[-1][0].caller_kind) == (owner, "web")
+    assert seen[-1][1] == google_fake.OWNER_EMAIL
+
+    issued = await _exchange(native, code)
+    assert issued.status_code == 200
+    assert _published(seen, issued, "mobile")
+    headers = _bearer(issued.json()["access_token"])
+    for path in ("/api/items", SESSION_URL):
+        reply = await native.get(path, headers=headers)
+        assert reply.status_code == 200
+        assert _published(seen, reply, "mobile")
+
+    # Refused requests publish no actor and no email.
+    for path, value, status in [
+        ("/api/test-only-report", headers["Authorization"], 403),
+        ("/api/items", f"Bearer mbl1.{'x' * 43}", 401),
+        (SESSION_URL, f"Bearer mbl1.{'x' * 43}", 401),
+    ]:
+        reply = await native.get(path, headers={"Authorization": value})
+        assert reply.status_code == status
+        assert _anonymous(seen, reply)
+    reused = await _exchange(native, code)
+    assert reused.status_code == 400
+    assert _anonymous(seen, reused)
+
+    ended = await native.post("/auth/mobile/logout", headers=headers)
+    assert ended.status_code == 204
+    assert _published(seen, ended, "mobile")
+    again = await native.post("/auth/mobile/logout", headers=headers)
+    assert again.status_code == 204
+    assert _anonymous(seen, again)
+
+
+async def test_consent_post_failing_csrf_publishes_no_actor(google, google_client, callback, seen):
+    await _grant(google_client, google, callback)
+    refused = await google_client.post(
+        AUTHORIZE,
+        data={**_params(), "csrf": "bad"},
+        headers={"Origin": "null", "Sec-Fetch-Site": "same-origin"},
+    )
+    assert refused.status_code == 403
+    assert _anonymous(seen, refused)
+
+
+@pytest.mark.parametrize("ended_by", ["idle_expiry", "90_day_cap", "allowlist"])
+async def test_logout_of_a_session_that_no_longer_works_publishes_no_actor(
+    google, google_client, db_session, native, configured, callback, seen, ended_by
+):
+    token = await _token(google_client, google, callback)
+    now = datetime.now(UTC)
+    if ended_by == "idle_expiry":
+        await _set_times(db_session, token, expires_at=now - DAY)
+    elif ended_by == "90_day_cap":
+        await _set_times(db_session, token, created_at=now - 90 * DAY - timedelta(seconds=1),
+                         expires_at=now + DAY)
+    else:
+        configured.auth_allowed_emails = OTHER_EMAIL
+    ended = await native.post("/auth/mobile/logout", headers=_bearer(token))
+    assert ended.status_code == 204
+    assert _anonymous(seen, ended)
+    assert (await _row(db_session, token)).revoked_at is not None
+
+
+async def test_invalid_credentials_are_refused(configured, native):
+    for value in ("mbl1.short", f"mbl1.{'x' * 43}", "mbl1."):
+        assert (await native.get("/api/items", headers=_bearer(value))).status_code == 401
+
+
+# ---------------------------------------------------------------------------
+# Logs
+# ---------------------------------------------------------------------------
+
+
+async def test_logs_hold_no_code_credential_verifier_state_or_email(
+    google, google_client, native, app_logs, callback
+):
+    code = await _grant(google_client, google, callback)
+    token = (await _exchange(google_client, code)).json()["access_token"]
+    await native.get("/api/items", headers=_bearer(token))
+    await native.get(SESSION_URL, headers=_bearer(token))
+    await native.post("/auth/mobile/logout", headers=_bearer(token))
+
+    assert "200:ok_native" in app_logs.text
+    text = "\n".join(
+        record.getMessage() for record in app_logs.records if record.name.startswith("app.")
+    )
+    for canary in (code, token, VERIFIER, STATE, CHALLENGE, google_fake.OWNER_EMAIL):
+        assert canary not in text

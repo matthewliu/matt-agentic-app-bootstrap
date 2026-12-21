@@ -10,8 +10,19 @@ import sys
 import pytest
 
 
-@pytest.fixture(scope="module")
-def google_app(tmp_path_factory):
+CASES = {
+    "legacy-config": {"include_frontend": "false", "file_config": "false"},
+    "file-config": {"include_frontend": "false", "file_config": "true"},
+    # The Expo backend: native sign-in, static web serving, and migration 003.
+    # Env config also covers the MOBILE_REDIRECT_URI settings branch.
+    "expo-env-config": {
+        "include_frontend": "true", "frontend_framework": "expo", "file_config": "false",
+    },
+}
+
+
+@pytest.fixture(scope="module", params=sorted(CASES))
+def google_app(tmp_path_factory, request):
     from tests.conftest import COPIER_BIN, TEMPLATE_DIR
 
     dst = tmp_path_factory.mktemp("google-integration")
@@ -23,8 +34,9 @@ def google_app(tmp_path_factory):
         "--data", f"app_name={app_name}",
         "--data", "auth_provider=google",
         "--data", "deploy_target=render",
-        "--data", "include_frontend=false",
     ]
+    for key, value in CASES[request.param].items():
+        cmd += ["--data", f"{key}={value}"]
     result = subprocess.run(cmd, capture_output=True, text=True, timeout=60)
     assert result.returncode == 0, f"copier copy failed: {result.stderr}"
 
@@ -66,6 +78,9 @@ def test_generated_google_app_tests_pass(google_app):
         "test_cli_login_client.py",
     ):
         assert suite in collected, suite
+    if (google_app / "client").is_dir():
+        for suite in ("test_native_auth.py", "test_web_client.py", "test_migration_heads.py"):
+            assert suite in collected, suite
 
 
 def test_generated_google_app_passes_ruff(google_app):
@@ -102,6 +117,7 @@ def test_generated_settings_ignore_a_shared_home_env_file(google_app, tmp_path):
         env={
             "HOME": str(home),
             "PATH": "/usr/bin:/bin",
+            "RENDER": "true",
             "RENDER_EXTERNAL_URL": "https://gapp.onrender.com",
         },
     )

@@ -24,6 +24,7 @@ from fastapi.responses import RedirectResponse
 from fastapi.responses import JSONResponse, RedirectResponse
 {% endif %}
 
+from app import telemetry
 from app.auth import middleware as auth
 from app.config import auth_settings
 
@@ -172,17 +173,19 @@ async def callback(request: Request):
         return _sign_in_failed(request, "not_allowed", 403)
 
     target = safe_next(request.session.get("next"))
+    user_id = f"google:{sub}"
     # A new session for every sign-in. The Google tokens are dropped here.
     request.session.clear()
     request.session.update(
         {
-            auth.SESSION_USER_ID: f"google:{sub}",
+            auth.SESSION_USER_ID: user_id,
             auth.SESSION_EMAIL: email,
             auth.SESSION_AUTH_AT: int(time.time()),
             auth.SESSION_CSRF: secrets.token_urlsafe(32),
         }
     )
-    auth.log_decision(auth_method="google", sub=f"google:{sub}", decision="302:signed_in")
+    telemetry.publish_authenticated_actor(user_id, "web", email=email)
+    auth.log_decision(auth_method="google", sub=user_id, decision="302:signed_in")
     return RedirectResponse(target, status_code=302)
 
 

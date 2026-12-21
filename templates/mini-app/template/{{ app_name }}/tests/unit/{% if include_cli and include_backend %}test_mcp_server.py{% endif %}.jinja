@@ -74,7 +74,28 @@ def clean_env(monkeypatch{% if auth_provider == 'google' %}, tmp_path{% endif %}
 async def tool_names(server) -> set[str]:
     async with Client(server) as c:
         return {t.name for t in (await c.list_tools()).tools}
+{% if auth_provider == 'google' %}
 
+
+@pytest.mark.parametrize("custom_factory", [False, True])
+async def test_cli_and_mcp_label_their_requests(monkeypatch, custom_factory):
+    api = Api(httpx.Response(200, json=[]))
+    monkeypatch.setattr(client_mod, "_build_client", api.factory)
+    client_mod._reset_client_for_tests()
+    try:
+        cli = client_mod.get_client()
+        assert cli.get("/api/items") == []
+        if custom_factory:
+            server = mcp_mod.build_server(client_factory=lambda: cli)
+        else:
+            server = mcp_mod.build_server()
+        async with Client(server) as client:
+            assert not (await client.call_tool("items_list", {})).is_error
+        assert cli.get("/api/items") == []
+    finally:
+        client_mod._reset_client_for_tests()
+    assert [request.headers["X-Agent-Caller"] for request in api.requests] == ["cli", "mcp", "cli"]
+{% endif %}
 
 class TestToolExposure:
     async def test_default_is_read_only(self):

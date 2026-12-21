@@ -36,9 +36,9 @@ Choose this option if you want Umami to manage the service, database, and update
 
 1. In Umami, open **Websites** and select **Add website**. Give the website a name. Enter your app's domain without `https://` or a path. Save the website. [Umami website guide](https://docs.umami.is/docs/add-a-website)
 2. Edit the website and open **Tracking code**. Copy the value of `data-website-id`. The Bootstrap app has its own tracker. Adding Umami's script as well can count the same visit twice. [Umami tracking code guide](https://docs.umami.is/docs/collect-data)
-3. Set `UMAMI_WEBSITE_ID` to the website ID. On Render, add it to the **Environment** page for your app's web service. For a local test, add it to the app's gitignored `.env`. Use a separate Umami website if you want to keep local visits out of production reports.
-4. For a self-hosted instance, also set `UMAMI_SEND_URL` to its HTTPS URL followed by `/api/send`. For example, use `https://analytics.example.com/api/send`. For Umami Cloud, remove any custom send URL to use the default. The website ID is public. The tracker needs no Umami API key. [Umami collection endpoint](https://docs.umami.is/docs/api/sending-stats)
-5. On Render, use **Save and deploy** to apply these settings to the existing build. For a local app, restart the backend. [Render environment settings](https://render.com/docs/configure-environment-variables)
+3. Set `[app].umami_website_id` in `config/render.toml`. For a local test, use `config/app.toml`. If your app uses legacy environment settings, set `UMAMI_WEBSITE_ID` in the service environment or your local `.env`. Use a separate Umami website if you want to keep local visits out of production reports.
+4. For a self-hosted instance, set `[app].umami_send_url` in the same TOML file. Use the HTTPS collector URL with `/api/send`, for example `https://analytics.example.com/api/send`. A legacy app uses `UMAMI_SEND_URL`. Umami Cloud uses the default URL. The website ID is public. The tracker needs no Umami API key. [Umami collection endpoint](https://docs.umami.is/docs/api/sending-stats)
+5. Deploy the commit that contains the TOML settings. For a legacy app, use **Save and deploy** on Render. For a local app, restart the backend. [Render environment settings](https://render.com/docs/configure-environment-variables)
 
 ## Verify a page view
 
@@ -46,4 +46,4 @@ Choose this option if you want Umami to manage the service, database, and update
 2. If no visit appears, check the browser's **Network** panel. `GET /api/analytics/config` should return the expected website ID and send URL. If it returns `null`, check the app settings. The ID must be a UUID and the send URL must use HTTPS.
 3. Check for a successful `POST` to the collector's `/api/send`. The browser can block it through a privacy setting or an extension. A self-hosted collector or proxy must accept requests from the app's origin. If the request succeeds, check that you selected the same website in Umami.
 
-The starter sends the app hostname and a fixed label for the sign-in or welcome page. To turn off tracking, remove `UMAMI_WEBSITE_ID` from the app settings and apply the change. Existing data stays in Umami.
+The starter sends the app hostname and a fixed label for the sign-in or welcome page. To turn off tracking, clear the website ID in the app settings and apply the change. Existing data stays in Umami.

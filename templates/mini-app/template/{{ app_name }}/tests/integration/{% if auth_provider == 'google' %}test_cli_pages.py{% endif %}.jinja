@@ -16,8 +16,10 @@ from types import SimpleNamespace
 import pytest
 import pytest_asyncio
 from httpx import AsyncClient
+from pydantic import SecretStr
 from sqlalchemy import select
 
+from app import request_logging, telemetry
 from app.auth import middleware
 from app.auth.agent_keys import create_agent_key
 from app.db.models import AgentKey, CliLoginRequest
@@ -282,13 +284,57 @@ async def test_cross_site_form_posts_are_refused(google, google_client, headers)
     assert (await _row(started["device_code"])).status == "pending"
 
 
-async def test_a_same_origin_form_post_succeeds(google, google_client):
+@pytest.fixture
+def telemetry_contexts(monkeypatch):
+    monkeypatch.setattr(telemetry.settings, "telemetry_id_secret", SecretStr("test-form-secret"))
+    contexts = []
+    monkeypatch.setattr(
+        request_logging.logger, "log", lambda *_: contexts.append(telemetry.get_request_context()),
+    )
+    return contexts
+
+
+@pytest.fixture
+def actor_emails(monkeypatch, telemetry_contexts):
+    """Each request's `current_actor_email()`, read where the context is read."""
+    emails = []
+    record_context = request_logging.logger.log
+
+    def record(*args):
+        record_context(*args)
+        emails.append(telemetry.current_actor_email())
+
+    monkeypatch.setattr(request_logging.logger, "log", record)
+    return emails
+
+
+@pytest.mark.parametrize(
+    ("path", "fields"),
+    [(APPROVE, {"action": "approve", "user_code": "ABCD-EFGH"}), (REVOKE, {"key_id": "test-key"})],
+)
+async def test_a_rejected_form_keeps_the_request_context_anonymous(
+    google, google_client, telemetry_contexts, actor_emails, path, fields,
+):
+    await _signed_in(google_client, google)
+    response = await google_client.post(path, data={**fields, "csrf_token": "incorrect"})
+    _assert_page(response, 403)
+    assert telemetry_contexts[-1] == telemetry.RequestContext(response.headers["X-Request-ID"])
+    assert actor_emails[-1] is None
+
+
+async def test_a_same_origin_form_post_succeeds(
+    google, google_client, telemetry_contexts, actor_emails,
+):
     csrf = await _signed_in(google_client, google)
     started = await _start(google_client)
     headers = {"Origin": google_fake.BASE_URL, "Sec-Fetch-Site": "same-origin"}
     response = await _decide(google_client, csrf, started["user_code"], headers=headers)
     html = _assert_page(response, 200)
     assert "Approved" in html
+    assert telemetry_contexts[-1] == telemetry.RequestContext(
+        response.headers["X-Request-ID"], telemetry.telemetry_user_id(OWNER), "web",
+    )
+    assert actor_emails[-1] == google_fake.OWNER_EMAIL
     row = await _row(started["device_code"])
     assert (row.status, row.approver_sub) == ("approved", OWNER)
 

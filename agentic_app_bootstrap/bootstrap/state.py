@@ -130,6 +130,10 @@ class BootstrapState(BaseModel):
             (``railway`` or ``render``). State files written before this field
             existed load as ``railway``. A ``--resume`` with a different target
             fails non-retryable.
+        frontend: ``expo``, ``vite``, or ``none`` for a run without a
+            frontend. ``None`` only in state files from before the Expo
+            option. A ``--resume`` with a different choice (including adding
+            or dropping ``--no-frontend``) fails non-retryable.
     """
 
     model_config = ConfigDict(extra="forbid")
@@ -149,11 +153,20 @@ class BootstrapState(BaseModel):
     #: The ``--railway-workspace`` of the first run, so a ``--resume`` without
     #: the flag uses the same workspace. Older state files load as ``None``.
     railway_workspace: str | None = None
+    #: The frontend this run renders: ``expo``, ``vite``, or ``none`` (no
+    #: frontend). ``None`` means a state file written before the Expo option
+    #: existed; such a run resumes as Vite.
+    frontend: Literal["expo", "vite", "none"] | None = None
 
     @property
     def resolved_auth_provider(self) -> Literal["google", "logto"]:
         # Older runs selected sign-in from the deploy target.
         return self.auth_provider or ("google" if self.deploy_target == "render" else "logto")
+
+    @property
+    def resolved_frontend(self) -> Literal["expo", "vite", "none"]:
+        # Every run with a frontend before the Expo option rendered Vite.
+        return self.frontend or "vite"
 
 
 def write_state(path: Path, state: BootstrapState) -> None:

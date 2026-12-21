@@ -2,9 +2,9 @@
 
 ## Purpose
 
-Agentic App Bootstrap (`agentic-app-bootstrap`) turns one command into a working, tested web app. A person uses it in a browser. AI agents use the same app through its CLI and MCP server.
+Agentic App Bootstrap (`agentic-app-bootstrap`) turns one command into a working, tested app. A person uses it in a browser or as an iOS or Android app. AI agents use the same app through its CLI and MCP server.
 
-This is the main reason the project exists. Each app has one typed FastAPI API. The web app, the CLI, and the MCP server all call it, and none of them opens the database. So people and agents get the same sign-in, data, and input rules from the first commit.
+This is the main reason the project exists. Each app has one typed FastAPI API. The website, the phone app, the CLI, and the MCP server all call it, and none of them opens the database. So people and agents get the same sign-in, data, and input rules from the first commit.
 
 ## Users
 
@@ -28,14 +28,16 @@ This is the main reason the project exists. Each app has one typed FastAPI API. 
 | Hosting | Render | Railway (`--deploy-target railway`). Risky: see `docs/choosing-options.md`. |
 | Sign-in | Google | Logto (`--auth-provider logto`). Supported. You host Logto yourself. |
 | Backend | Python 3.12 and FastAPI | None |
-| Frontend | Vite, React, TypeScript, Tailwind CSS | Backend only (`--no-frontend`) |
+| Frontend | Expo: one `client/` app for the web, iOS, and Android (React Native, React Native Web, TypeScript, NativeWind). Needs Google sign-in and a database. | A web-only Vite app (`--frontend vite`), which is also the Logto default. Backend only (`--no-frontend`). |
 
 ## Not in scope
 
 - Creating Google OAuth clients. Each app owner creates their own in Google Cloud Console.
 - Applying the Render Blueprint or paying for resources.
 - A visual brand. The tokens are a neutral start. Use `/impeccable` for a real direction.
-- Native iOS and Android apps. The responsive web app runs in mobile browsers.
+- App store builds, signing, and store review. An Expo app runs as a website and as iOS and Android development builds. Its owner adds store builds.
+- Moving an existing app between Vite and Expo. The frontend choice applies when the app is created.
+- Recipe web screens in Expo apps. The `chat-ui`, `customer-auth`, `lifecycle-email`, and `stripe-checkout` recipes need `--frontend vite` for their web screens for now.
 
 ## Success
 

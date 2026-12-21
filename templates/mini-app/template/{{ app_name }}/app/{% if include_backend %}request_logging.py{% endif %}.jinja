@@ -9,7 +9,9 @@ from uuid import uuid4
 from starlette.datastructures import MutableHeaders
 from starlette.responses import JSONResponse
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
-
+{% if auth_provider == 'google' %}
+from app import telemetry
+{% endif %}
 logger = logging.getLogger(__name__)
 if not logger.handlers:
     logger.addHandler(logging.StreamHandler(sys.stdout))
@@ -17,7 +19,12 @@ logger.setLevel(logging.INFO)
 logger.propagate = False
 
 HTTP_METHODS = {"GET", "HEAD", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"}
+{% if auth_provider == 'google' %}
 
+
+class ResponseAbortedError(RuntimeError):
+    """The server could not complete the response after a request error."""
+{% endif %}
 
 class RequestLoggingMiddleware:
     def __init__(self, app: ASGIApp):
@@ -41,7 +48,8 @@ class RequestLoggingMiddleware:
                 MutableHeaders(scope=message)["X-Request-ID"] = request_id
             await send(message)
 
-        try:
+{% if auth_provider == 'google' %}        context_token = telemetry.bind_request(request_id)
+{% endif %}        try:
             await self.app(scope, receive, send_response)
         except Exception as exc:
             error_type = type(exc).__name__
@@ -52,7 +60,7 @@ class RequestLoggingMiddleware:
             ]
             if status is not None:
                 # End a broken stream without passing exception text to the server log.
-                raise RuntimeError("HTTP response failed after it started") from None
+                raise {% if auth_provider == 'google' %}ResponseAbortedError{% else %}RuntimeError{% endif %}("HTTP response failed after it started") from None
             response = JSONResponse(
                 {"detail": "Internal server error"},
                 status_code=500,
@@ -60,9 +68,10 @@ class RequestLoggingMiddleware:
             try:
                 await response(scope, receive, send_response)
             except Exception:
-                raise RuntimeError("HTTP error response failed to send") from None
+                raise {% if auth_provider == 'google' %}ResponseAbortedError{% else %}RuntimeError{% endif %}("HTTP error response failed to send") from None
         finally:
-            if status is not None:
+{% if auth_provider == 'google' %}            try:
+{% endif %}{% filter indent(4 if auth_provider == 'google' else 0, first=True) %}            if status is not None:
                 method = scope["method"]
                 event = {
                     "type": "http_request",
@@ -75,5 +84,11 @@ class RequestLoggingMiddleware:
                 if error_type is not None:
                     event["error_type"] = error_type
                     event["frames"] = frames
-                level = logging.ERROR if error_type is not None or status >= 500 else logging.INFO
-                logger.log(level, json.dumps(event))
+{% if auth_provider == 'google' %}                level = (
+                    logging.ERROR if error_type is not None or status >= 500 else logging.INFO
+                )
+{% else %}                level = logging.ERROR if error_type is not None or status >= 500 else logging.INFO
+{% endif %}                logger.log(level, json.dumps(event))
+{% endfilter %}{% if auth_provider == 'google' %}            finally:
+                telemetry.unbind_request(context_token)
+{% endif -%}

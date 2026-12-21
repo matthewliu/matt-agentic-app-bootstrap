@@ -9,7 +9,22 @@ __pycache__
 .pytest_cache
 .ruff_cache
 *.egg-info
-
+{% if use_expo %}# Expo caches and native projects. The image serves only the web export.
+**/.expo
+client/ios
+client/android
+# Env files at any depth (for example client/.env.local). The web build gets
+# no settings from them; EXPO_PUBLIC_* values are public in every bundle.
+**/.env
+**/.env.*
+!**/.env.example
+# Phone signing keys and profiles, as in client/.gitignore.
+**/*.jks
+**/*.p8
+**/*.p12
+**/*.key
+**/*.mobileprovision
+{% endif %}
 # Secrets and local state never belong in an image.
 .env
 .env.*

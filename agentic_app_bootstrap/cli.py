@@ -63,6 +63,13 @@ class AuthProvider(StrEnum):
     logto = "logto"
 
 
+class Frontend(StrEnum):
+    """``--frontend`` choices."""
+
+    expo = "expo"
+    vite = "vite"
+
+
 def _from_command_line(ctx: typer.Context, name: str) -> bool:
     """True when parameter ``name`` was given on the command line.
 
@@ -260,7 +267,7 @@ def _emit_failure(
 def create_app_cmd(  # noqa: PLR0913 — Typer params, not internal kwargs
     ctx: typer.Context,
     slug: str = typer.Argument(
-        ..., help="App slug (lowercase, ^[a-z0-9][a-z0-9-]{1,48}[a-z0-9]$)."
+        ..., help="App slug (lowercase, ^[a-z][a-z0-9-]{1,48}[a-z0-9]$; starts with a letter)."
     ),
     description: str = typer.Option(
         "",
@@ -287,6 +294,17 @@ def create_app_cmd(  # noqa: PLR0913 — Typer params, not internal kwargs
         "--auth-provider",
         case_sensitive=False,
         help="Sign-in provider: google (default) or logto.",
+    ),
+    frontend: Frontend | None = typer.Option(
+        None,
+        "--frontend",
+        case_sensitive=False,
+        help=(
+            "Frontend for the `full` variant: expo (one Expo app for web, "
+            "iOS, and Android in client/; default for Google sign-in, needs "
+            "a database) or vite (web only, in frontend/; default for Logto). "
+            "A --resume uses the recorded choice."
+        ),
     ),
     no_deploy: bool = typer.Option(
         False,
@@ -352,7 +370,8 @@ def create_app_cmd(  # noqa: PLR0913 — Typer params, not internal kwargs
         "--no-frontend",
         help="Skip React frontend scaffold (`full` variant only) (R11).",
     ),
-    # Older scripts can still pass this flag. No template generates mobile.
+    # Older scripts can still pass this flag. It changes nothing: use
+    # --frontend vite for a web-only app.
     _no_mobile: bool = typer.Option(False, "--no-mobile", hidden=True),
     no_railway: bool = typer.Option(
         False, "--no-railway", help="Skip Railway provisioning (local dev) (R11)."
@@ -675,6 +694,7 @@ def create_app_cmd(  # noqa: PLR0913 — Typer params, not internal kwargs
             deploy_target=resolved_target,  # type: ignore[arg-type]
             auth_provider=selected_auth,
             with_deploy=resolved_with_deploy,
+            frontend=frontend.value if frontend is not None else None,  # type: ignore[arg-type]
         )
     except SystemExit as exc:
         # The orchestrator stashes the §R3 failure envelope on .envelope and

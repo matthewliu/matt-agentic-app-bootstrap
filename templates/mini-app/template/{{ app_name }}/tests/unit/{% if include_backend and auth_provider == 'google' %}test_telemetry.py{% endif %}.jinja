@@ -1,0 +1,165 @@
+import asyncio
+from types import SimpleNamespace
+
+import pytest
+from fastapi import Depends, FastAPI
+from httpx import ASGITransport, AsyncClient
+from pydantic import SecretStr
+
+from app import request_logging, telemetry
+from app.request_logging import RequestLoggingMiddleware, ResponseAbortedError
+
+
+@pytest.fixture(autouse=True)
+def configured_secret(monkeypatch):
+    monkeypatch.setattr(telemetry.settings, "telemetry_id_secret", SecretStr("test-app-key"))
+
+
+def test_owner_id_matches_the_shared_format(monkeypatch):
+    owner = "google:987654321"
+    user_id = telemetry.telemetry_user_id(owner)
+    assert user_id == "X_rzqtN5TM-94iKeleNu6-p2_1FY4rJVVGWlZm60wSs"
+    assert telemetry.telemetry_user_id(owner) == user_id
+    monkeypatch.setattr(telemetry.settings, "telemetry_id_secret", SecretStr("test-other-app-key"))
+    assert telemetry.telemetry_user_id(owner) != user_id
+    monkeypatch.setattr(telemetry.settings, "telemetry_id_secret", SecretStr(""))
+    assert telemetry.telemetry_user_id(owner) is None
+    assert telemetry.get_request_context() is None
+
+
+async def test_parallel_requests_and_a_background_copy():
+    app = FastAPI()
+    app.add_middleware(RequestLoggingMiddleware)
+    both_started = asyncio.Event()
+    requests_done = asyncio.Event()
+    background = []
+    arrived = 0
+
+    async def read_after_request():
+        await requests_done.wait()
+        state = telemetry._request_state.get()
+        assert state is not None and state.actor_email is None
+        return telemetry.get_request_context(), telemetry.current_actor_email()
+
+    @app.get("/{owner}")
+    async def read_context(owner: str):
+        nonlocal arrived
+        telemetry.publish_authenticated_actor(owner, "web", email=f"{owner}@example.com")
+        background.append(asyncio.create_task(read_after_request()))
+        arrived += 1
+        if arrived == 2:
+            both_started.set()
+        await both_started.wait()
+        context = telemetry.get_request_context()
+        assert telemetry.current_actor_email() == f"{owner}@example.com"
+        return context
+
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+        replies = await asyncio.wait_for(
+            asyncio.gather(
+                client.get("/owner-a", headers={"X-Request-ID": "caller-id"}),
+                client.get("/owner-b"),
+            ),
+            timeout=5,
+        )
+
+    for owner, reply in zip(("owner-a", "owner-b"), replies, strict=True):
+        assert reply.json() == {
+            "request_id": reply.headers["X-Request-ID"],
+            "user_id": telemetry.telemetry_user_id(owner),
+            "caller_kind": "web",
+        }
+    assert replies[0].headers["X-Request-ID"] != "caller-id"
+    assert replies[0].headers["X-Request-ID"] != replies[1].headers["X-Request-ID"]
+    requests_done.set()
+    assert await asyncio.gather(*background) == [(None, None), (None, None)]
+    assert telemetry.get_request_context() is None
+
+
+def test_actor_email_is_request_owned_and_kept_out_of_the_context():
+    assert telemetry.current_actor_email() is None
+    telemetry.publish_authenticated_actor("owner", "web", email="person@example.com")
+    assert telemetry.current_actor_email() is None
+
+    token = telemetry.bind_request("request-1")
+    try:
+        assert telemetry.current_actor_email() is None
+        telemetry.publish_authenticated_actor("owner", "web", email="person@example.com")
+        assert telemetry.current_actor_email() == "person@example.com"
+        assert "person@example.com" not in repr(telemetry.get_request_context())
+        assert "person@example.com" not in repr(telemetry._request_state.get())
+        telemetry.publish_authenticated_actor("owner", "cli")
+        assert telemetry.current_actor_email() is None
+    finally:
+        telemetry.unbind_request(token)
+    assert telemetry.current_actor_email() is None
+
+
+@pytest.mark.parametrize("phase", ["sync", "async", "teardown"])
+async def test_exception_handler_sees_context_after_dependencies(monkeypatch, phase):
+    app = FastAPI()
+    app.add_middleware(RequestLoggingMiddleware)
+    seen = []
+
+    def sync_auth():
+        telemetry.publish_authenticated_actor("owner", "web")
+
+    async def async_auth():
+        telemetry.publish_authenticated_actor("owner", "mcp")
+        yield
+        if phase == "teardown":
+            raise ValueError("test teardown")
+
+    dependency = sync_auth if phase == "sync" else async_auth
+
+    @app.get("/", dependencies=[Depends(dependency, scope="function")])
+    async def fail():
+        if phase != "teardown":
+            raise ValueError("test route failure")
+        return {"ok": True}
+
+    original_extract = request_logging.StackSummary.extract
+
+    def read_in_error_handler(*args, **kwargs):
+        seen.append(telemetry.get_request_context())
+        return original_extract(*args, **kwargs)
+
+    monkeypatch.setattr(
+        request_logging, "StackSummary", SimpleNamespace(extract=read_in_error_handler),
+    )
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+        reply = await client.get("/")
+
+    assert reply.status_code == 500
+    assert reply.json() == {"detail": "Internal server error"}
+    assert seen == [
+        telemetry.RequestContext(
+            reply.headers["X-Request-ID"],
+            telemetry.telemetry_user_id("owner"),
+            "web" if phase == "sync" else "mcp",
+        )
+    ]
+    assert telemetry.get_request_context() is None
+
+
+@pytest.mark.parametrize("start_before_error", [False, True])
+async def test_secondary_response_failure_uses_named_exception(start_before_error):
+    async def app(scope, receive, send):
+        if start_before_error:
+            await send({"type": "http.response.start", "status": 200, "headers": []})
+        raise ValueError("original failure")
+
+    async def receive():
+        return {"type": "http.disconnect"}
+
+    async def send(message):
+        if not start_before_error:
+            raise ConnectionError("replacement response disconnected")
+
+    with pytest.raises(ResponseAbortedError) as error:
+        await RequestLoggingMiddleware(app)(
+            {"type": "http", "method": "GET"}, receive, send,
+        )
+
+    assert error.value.__suppress_context__
+    assert telemetry.get_request_context() is None

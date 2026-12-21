@@ -73,6 +73,8 @@ from pathlib import Path
 from typing import Any, Literal
 from collections.abc import Callable
 
+import yaml
+
 from agentic_app_bootstrap.bootstrap import (
     github,
     keystore,
@@ -92,8 +94,15 @@ from agentic_app_bootstrap.bootstrap.state import BootstrapState
 # ---------------------------------------------------------------------------
 
 #: §R5 slug regex. Min 3, max 50 chars, lowercase alphanumeric + hyphen,
-#: cannot start or end with hyphen.
-SLUG_REGEX = re.compile(r"^[a-z0-9][a-z0-9-]{1,48}[a-z0-9]$")
+#: starts with a letter, cannot end with a hyphen. The first character must be
+#: a letter because the template's validator requires it: the slug becomes the
+#: Python package name (`123_notes` is not a valid one) and the app ID. Teardown
+#: keeps a looser rule (teardown.SLUG_REGEX) so older resources can be removed.
+SLUG_REGEX = re.compile(r"^[a-z][a-z0-9-]{1,48}[a-z0-9]$")
+SLUG_RULE = (
+    "3 to 50 characters: lowercase letters, digits, and hyphens; "
+    "start with a letter; do not end with a hyphen"
+)
 
 #: Env var we deliberately strip from every subprocess invocation.
 #: §R1 forbids reading the keystore passphrase from env in the first place;
@@ -162,8 +171,8 @@ RENDER_AUTH_NEXT_STEP = (
     "values empty. 2) Read the service URL in the Render dashboard. 3) In "
     "Google Cloud Console, create an OAuth client (Web application) with the "
     "redirect URI <service URL>/auth/callback. 4) Set GOOGLE_CLIENT_ID, "
-    "GOOGLE_CLIENT_SECRET, and AUTH_ALLOWED_EMAILS on the service. Render "
-    "generates SESSION_SECRET. See the app README."
+    "and GOOGLE_CLIENT_SECRET on the service. Set [auth].auth_allowed_emails in "
+    "config/render.toml. Render generates SESSION_SECRET. See the app README."
 )
 
 #: Render target: the dashboard path that applies a Blueprint by hand.
@@ -292,6 +301,8 @@ def _success_envelope(
     render_block: dict[str, Any] | None = None,
     auth_provider: Literal["google", "logto"] = "logto",
     planned_steps: list[str] | None = None,
+    file_config: bool = False,
+    frontend: Literal["expo", "vite"] | None = None,
 ) -> dict[str, Any]:
     """Build the §A2/§R3 success envelope.
 
@@ -315,6 +326,9 @@ def _success_envelope(
         "variant": variant,
         "scaffolded_by": scaffolded_by,
         "deploy_target": deploy_target,
+        # ``expo`` (universal client in client/), ``vite`` (web frontend in
+        # frontend/), or None when the app has no frontend.
+        "frontend": frontend,
         "completed_steps": completed_steps,
         "logto": _sanitize_logto_block(logto_result),
         "github": github_result,
@@ -334,13 +348,29 @@ def _success_envelope(
             "status": "not_configured",
             "required_settings": list(RENDER_AUTH_REQUIRED_SETTINGS),
             "limitations": list(RENDER_AUTH_LIMITATIONS),
-            "next_step": RENDER_AUTH_NEXT_STEP,
+            "next_step": (
+                RENDER_AUTH_NEXT_STEP if file_config else
+                "Set GOOGLE_CLIENT_ID, GOOGLE_CLIENT_SECRET, and AUTH_ALLOWED_EMAILS "
+                "on the service. See the app README."
+            ),
         }
+        if file_config:
+            envelope["auth"]["setting_locations"] = {
+                "AUTH_ALLOWED_EMAILS": f"config/{deploy_target}.toml:[auth].auth_allowed_emails",
+                "APP_BASE_URL": f"config/{deploy_target}.toml:[auth].app_base_url",
+            }
         if deploy_target == "railway":
-            envelope["auth"]["required_settings"] += ["SESSION_SECRET", "APP_BASE_URL"]
-            envelope["auth"]["next_step"] = (
-                "Set up Google sign-in in the Railway service. See the app README."
-            )
+            envelope["auth"]["required_settings"].append("SESSION_SECRET")
+            if file_config:
+                envelope["auth"]["next_step"] = (
+                    "Set the Google credentials and SESSION_SECRET in Railway. "
+                    "Set the allowlist in config/railway.toml. See the app README."
+                )
+            else:
+                envelope["auth"]["required_settings"].append("APP_BASE_URL")
+                envelope["auth"]["next_step"] = (
+                    "Set up Google sign-in in the Railway service. See the app README."
+                )
     elif deploy_target == "render" and auth_provider == "logto" and variant != "static-dashboard":
         envelope["auth"] = {
             "provider": "logto",
@@ -388,6 +418,34 @@ def _failure_envelope(
         "completed_steps": completed_steps,
         "retryable": retryable,
     }
+
+
+def _frontend_conflict(
+    frontend: str | None,
+    *,
+    has_frontend: bool,
+    provider: str,
+    with_db: bool,
+) -> str | None:
+    """Return a usage error for an explicit ``frontend`` choice, or None."""
+    if frontend is None:
+        return None
+    if not has_frontend:
+        return (
+            f"--frontend {frontend} needs the full variant with a frontend. "
+            "Remove --no-frontend and use the default --variant full, or remove --frontend."
+        )
+    if frontend == "expo" and provider != "google":
+        return (
+            "--frontend expo needs Google sign-in. "
+            "Use --frontend vite with --auth-provider logto."
+        )
+    if frontend == "expo" and not with_db:
+        return (
+            "The Expo frontend (the default for Google apps) needs a database "
+            "for native sign-in. Remove --no-db, or add --frontend vite."
+        )
+    return None
 
 
 def _fail(
@@ -504,6 +562,7 @@ def orchestrate_create_app(
     deploy_target: Literal["railway", "render"] = "railway",
     auth_provider: Literal["google", "logto"] | None = None,
     with_deploy: bool = True,
+    frontend: Literal["expo", "vite"] | None = None,
 ) -> dict[str, Any]:
     """Scaffold + provision + deploy a new mini-app end-to-end.
 
@@ -569,6 +628,12 @@ def orchestrate_create_app(
       with_deploy: Render target only. False skips the Render preflight
         checks and the Blueprint validation. ``render.yaml`` is still
         rendered. The Railway target ignores it and uses ``with_railway``.
+      frontend: ``expo`` (universal client in ``client/``) or ``vite`` (web
+        frontend in ``frontend/``). ``None`` ⇒ the recorded value on
+        ``--resume``, else ``expo`` for a Google app and ``vite`` for a
+        Logto app. Only the ``full`` variant with a frontend takes it.
+        A resolved ``expo`` needs Google sign-in and a database, so a Google
+        app with ``with_db=False`` must pass ``frontend="vite"``.
 
     Returns:
       Success envelope (§R3 shape) on success, failure envelope on failure
@@ -598,8 +663,7 @@ def orchestrate_create_app(
             exit_code=1,
             error_code="INVALID_SLUG",
             error_message=(
-                f"slug must match ^[a-z0-9][a-z0-9-]{{1,48}}[a-z0-9]$ "
-                f"(got {slug!r})"
+                f"slug must match {SLUG_REGEX.pattern} ({SLUG_RULE}) (got {slug!r})"
             ),
             completed_steps=[],
             retryable=False,
@@ -641,6 +705,77 @@ def orchestrate_create_app(
         if recorded_state else ("google" if is_render else "logto")
     )
     with_logto = with_logto and not is_render and provider == "logto"
+    # Resolve the frontend before any external call or file write, and
+    # before the dry-run preview, so a preview refuses what the real run
+    # refuses. The resolved choice is checked, not only an explicit one: a
+    # default Expo app with --no-db, or a resumed Expo run with --no-db, is
+    # refused.
+    recorded_frontend = recorded_state.resolved_frontend if recorded_state else None
+    if recorded_frontend == "none" and frontend is None:
+        # A plain --resume replays "no frontend". with_frontend is True by
+        # default, so only an explicit --frontend asks for a change (refused below).
+        with_frontend = False
+    has_frontend = variant == "full" and with_frontend
+    selected_frontend: Literal["expo", "vite"] | None = None
+    if has_frontend:
+        if frontend is not None:
+            selected_frontend = frontend
+        elif recorded_frontend in ("expo", "vite"):
+            selected_frontend = recorded_frontend
+        else:
+            # A new run, or a resume of a run without a frontend (refused
+            # below as a mismatch).
+            selected_frontend = "expo" if provider == "google" else "vite"
+    # A resume must keep the first run's choice, including "no frontend".
+    # Older state files (frontend None) record no "none"; they resume as
+    # Vite, or as no frontend when --no-frontend is given again.
+    resumed_choice = selected_frontend or "none"
+    if recorded_frontend is not None and recorded_frontend != resumed_choice and not (
+        recorded_state.frontend is None and resumed_choice == "none"
+    ):
+        started_with = (
+            "--no-frontend" if recorded_frontend == "none"
+            else f"--frontend {recorded_frontend}"
+        )
+        return _fail(
+            app_slug=slug,
+            checkpoint="resume",
+            exit_code=1,
+            error_code="FRONTEND_MISMATCH",
+            error_message=f"--resume refused: this run started with {started_with}.",
+            completed_steps=[k for k, v in recorded_state.checkpoints.items() if v],
+            state_path=None,
+            state_obj=None,
+            raise_on_failure=raise_on_failure,
+            retryable=False,
+        )
+    frontend_conflict = _frontend_conflict(
+        frontend if not has_frontend else selected_frontend,
+        has_frontend=has_frontend,
+        provider=provider,
+        with_db=with_db,
+    )
+    if frontend_conflict is not None:
+        return _fail(
+            app_slug=slug,
+            checkpoint="flag_validation",
+            exit_code=1,
+            error_code="FRONTEND_CONFLICT",
+            error_message=frontend_conflict,
+            completed_steps=[],
+            state_path=None,
+            state_obj=None,
+            raise_on_failure=raise_on_failure,
+            retryable=False,
+        )
+    file_config = provider == "google" and variant != "static-dashboard"
+    if file_config and recorded_state and recorded_state.checkpoints.get(STEP_TEMPLATE):
+        source_dir = Path(output_dir) if output_dir is not None else _default_output_dir()
+        try:
+            answers = yaml.safe_load((source_dir / slug / ".copier-answers.yml").read_text())
+        except (OSError, yaml.YAMLError):
+            answers = None
+        file_config = isinstance(answers, dict) and answers.get("file_config") is True
     # Logto API identifiers are https://<slug>.<platform_domain>/api. There is
     # no built-in domain: preflight fails a Logto run that names none. Other
     # runs render the template with a reserved placeholder domain.
@@ -717,7 +852,9 @@ def orchestrate_create_app(
             deploy_target=target,
             render_block=dry_render_block,
             auth_provider=provider,
+            frontend=selected_frontend,
             planned_steps=planned,
+            file_config=file_config,
         )
 
     # ------------------------------------------------------------------
@@ -928,6 +1065,7 @@ def orchestrate_create_app(
             deploy_target=target,
             auth_provider=provider,
             railway_workspace=railway_workspace if target == "railway" else None,
+            frontend=selected_frontend or "none",
         )
 
     def _mark(step: str) -> None:
@@ -1654,30 +1792,33 @@ def orchestrate_create_app(
         prod_origin = f"https://{domain}"
         prod_redirect = f"{prod_origin}/callback"
 
-        # act() — set CORS_ORIGINS on Railway to the prod origin so the deployed
-        # app accepts cross-origin requests from its own frontend. set_env_var
-        # returns a structured failure (no decorated-stdout parsing) — a CLI
-        # error here is transient → retryable.
-        cors_res = railway.set_env_var(
-            name="CORS_ORIGINS",
-            value=prod_origin,
-            service=slug,
-            cwd=str(app_dir),
-        )
-        if cors_res.get("status") == "failed":
-            return _fail(
-                app_slug=slug,
-                checkpoint=STEP_WIRING,
-                exit_code=3,
-                error_code=cors_res.get("error_code", "RAILWAY_CLI_ERROR"),
-                error_message=cors_res.get(
-                    "error_message", "railway variables --set CORS_ORIGINS failed"
-                ),
-                completed_steps=completed_steps,
-                state_path=state_path,
-                state_obj=state_obj,
-                raise_on_failure=raise_on_failure,
+        # New Google apps derive CORS from Railway's public domain. A
+        # resumed legacy app still needs the old service variable.
+        if not file_config:
+            # act() — set CORS_ORIGINS on Railway to the prod origin so the deployed
+            # app accepts cross-origin requests from its own frontend. set_env_var
+            # returns a structured failure (no decorated-stdout parsing) — a CLI
+            # error here is transient → retryable.
+            cors_res = railway.set_env_var(
+                name="CORS_ORIGINS",
+                value=prod_origin,
+                service=slug,
+                cwd=str(app_dir),
             )
+            if cors_res.get("status") == "failed":
+                return _fail(
+                    app_slug=slug,
+                    checkpoint=STEP_WIRING,
+                    exit_code=3,
+                    error_code=cors_res.get("error_code", "RAILWAY_CLI_ERROR"),
+                    error_message=cors_res.get(
+                        "error_message", "railway variables --set CORS_ORIGINS failed"
+                    ),
+                    completed_steps=completed_steps,
+                    state_path=state_path,
+                    state_obj=state_obj,
+                    raise_on_failure=raise_on_failure,
+                )
 
         # act() — register the prod redirect URI on the SPA app (MERGE, keeping
         # localhost dev URIs). Only when there is an SPA to update: on resume
@@ -1789,10 +1930,13 @@ def orchestrate_create_app(
             "platform_domain": platform_domain,
             "logto_endpoint": _resolve_logto_endpoint(logto_endpoint, platform_domain),
             "include_frontend": variant == "full" and with_frontend,
+            # Copier asks this only when include_frontend is true.
+            "frontend_framework": selected_frontend or "vite",
             "with_auth": with_auth and provider == "logto" and (with_logto or is_render),
             "with_db": with_db,
             "deploy_target": target,
             "auth_provider": provider,
+            "file_config": file_config,
         }
         try:
             template.render_template(
@@ -2148,4 +2292,6 @@ def orchestrate_create_app(
         deploy_target=target,
         render_block=render_block,
         auth_provider=provider,
+        frontend=selected_frontend,
+        file_config=file_config,
     )

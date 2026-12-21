@@ -39,3 +39,6 @@ Some diagrams also ship in each generated app, in `templates/mini-app/template/{
 | `data-model` | architecture, beginner guide, generated apps with a database |
 | `choosing-options` | choosing-options |
 | `local-dev-setup` | README, beginner guide, generated apps with a web app and a database |
+| `one-api-three-doors-expo` | generated Expo apps with a CLI |
+| `auth-decision-expo` | generated Expo apps |
+| `local-dev-setup-expo` | generated Expo apps |

@@ -260,6 +260,8 @@ async def authenticate(
     scopes = sorted(entry.scopes)
     return {
         "sub": entry.actor,
+        # The approver's email. A key from AGENT_CREDENTIALS has none.
+        "email": entry.email if isinstance(entry, StoredKey) else None,
         "auth_method": "agent_key",
         "agent_key_id": entry.id,
         "agent_key_source": source,

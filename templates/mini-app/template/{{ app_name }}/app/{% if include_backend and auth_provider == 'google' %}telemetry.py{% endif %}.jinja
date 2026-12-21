@@ -1,0 +1,100 @@
+"""Request metadata shared by optional analytics and error reporting."""
+
+import base64
+import hmac
+from contextvars import ContextVar, Token
+from dataclasses import dataclass, field
+from typing import Literal
+
+from pydantic import SecretStr
+from pydantic_settings import BaseSettings, SettingsConfigDict
+
+CallerKind = Literal["web", "cli", "mcp", {% if use_expo %}"mobile", {% endif %}"unknown"]
+AGENT_CALLER_HEADER = "X-Agent-Caller"
+
+
+class TelemetrySettings(BaseSettings):
+    model_config = SettingsConfigDict(env_file=".env", env_file_encoding="utf-8", extra="ignore")
+
+    telemetry_id_secret: SecretStr = SecretStr("")
+
+
+settings = TelemetrySettings()
+
+
+@dataclass(frozen=True, slots=True)
+class RequestContext:
+    request_id: str
+    user_id: str | None = None
+    caller_kind: CallerKind = "unknown"
+
+
+@dataclass(slots=True)
+class _RequestState:
+    snapshot: RequestContext
+    active: bool = True
+    # Kept out of RequestContext and out of repr(): see current_actor_email().
+    actor_email: str | None = field(default=None, repr=False)
+
+
+_request_state: ContextVar[_RequestState | None] = ContextVar(
+    "telemetry_request_state", default=None,
+)
+
+
+def bind_request(request_id: str) -> Token[_RequestState | None]:
+    """Give this request its own state, shared with copies of its context."""
+    return _request_state.set(_RequestState(RequestContext(request_id)))
+
+
+def unbind_request(token: Token[_RequestState | None]) -> None:
+    state = _request_state.get()
+    if state is not None:
+        state.active = False
+        # A task that copied this context keeps the state object.
+        state.actor_email = None
+    _request_state.reset(token)
+
+
+def get_request_context() -> RequestContext | None:
+    """Read the current request snapshot, including in the error handler."""
+    state = _request_state.get()
+    return state.snapshot if state is not None and state.active else None
+
+
+def telemetry_user_id(owner_id: str) -> str | None:
+    """Derive an opaque ID for a verified app owner."""
+    secret = settings.telemetry_id_secret.get_secret_value()
+    if not secret.strip() or not owner_id:
+        return None
+    try:
+        digest = hmac.digest(secret.encode("utf-8"), owner_id.encode("utf-8"), "sha256")
+    except UnicodeEncodeError:
+        return None
+    return base64.urlsafe_b64encode(digest).decode("ascii").rstrip("=")
+
+
+def publish_authenticated_actor(
+    owner_id: str, caller_kind: CallerKind, *, email: str | None = None,
+) -> None:
+    """Publish only the metadata derived from a successful auth check."""
+    state = _request_state.get()
+    if state is not None and state.active:
+        state.snapshot = RequestContext(
+            state.snapshot.request_id, telemetry_user_id(owner_id), caller_kind,
+        )
+        state.actor_email = email or None
+
+
+def current_actor_email() -> str | None:
+    """The signed-in person's email for this request, or None.
+
+    Set only after the request's credential passes its check. An agent key
+    from AGENT_CREDENTIALS has no email. The request's own background tasks
+    can read it until the response ends; after that it is None, also in a
+    task that copied the context. This app never writes the value to logs,
+    analytics, or error reports. An integration that sends it needs its own
+    opt-in setting.
+    """
+    state = _request_state.get()
+    return state.actor_email if state is not None and state.active else None

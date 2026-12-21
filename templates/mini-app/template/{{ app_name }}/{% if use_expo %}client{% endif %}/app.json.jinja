@@ -1,0 +1,36 @@
+{
+  "expo": {
+    "name": "{{ app_name }}",
+    "slug": "{{ app_name }}",
+    "version": "1.0.0",
+    "orientation": "default",
+    "scheme": "{{ mobile_app_id }}",
+    "userInterfaceStyle": "automatic",
+    "ios": {
+      "supportsTablet": true,
+      "bundleIdentifier": "{{ mobile_app_id }}"
+    },
+    "android": {
+      "package": "{{ android_package }}",
+      "blockedPermissions": [
+        "android.permission.READ_EXTERNAL_STORAGE",
+        "android.permission.WRITE_EXTERNAL_STORAGE",
+        "android.permission.SYSTEM_ALERT_WINDOW",
+        "android.permission.USE_BIOMETRIC",
+        "android.permission.USE_FINGERPRINT"
+      ]
+    },
+    "web": {
+      "bundler": "metro",
+      "output": "static"
+    },
+    "plugins": [
+      ["expo-router", { "sitemap": false }],
+      "expo-secure-store",
+      "expo-web-browser"
+    ],
+    "experiments": {
+      "typedRoutes": true
+    }
+  }
+}

@@ -1,4 +1,75 @@
-# {{ app_name }} design
+{% if use_expo %}# {{ app_name }} design
+
+This file holds the visual rules for {{ app_name }}. The rules apply to the web, iOS, and Android, because one Expo client (`client/`) draws all three. This file is a starting point. Replace it when you choose your own visual direction.
+
+## Where the visual language lives
+
+`client/src/design/tokens.ts` is the one source for:
+
+- Colors for light mode and dark mode
+- Fonts (`null` uses the system font)
+- Spacing, corner radii, and shadows
+- Motion (durations)
+- Breakpoints
+
+To change the look, edit `tokens.ts`. The other files read it:
+
+- `client/tailwind.config.ts` turns the keys into classes. Each color class reads a CSS variable, for example `bg-canvas` reads `--color-canvas`.
+- `client/src/design/theme.ts` writes the variables. On the web, `src/app/+html.tsx` puts them in the page head. On iOS and Android, the root layout sets them with NativeWind `vars()`.
+
+Do not put design values in `tailwind.config.ts`, `global.css`, or a component. A test fails when a hex color is outside the token files.
+
+## Rules for components
+
+- Use token classes: `bg-canvas`, `bg-surface`, `bg-sunken`, `border-border`, `text-ink`, `text-ink2`, `text-muted`, `bg-accent`, `text-on-accent`, `ring-focus`.
+- Use the named spacing steps (`p-md`, `gap-sm`, `mt-xl`), radii (`rounded-md`), and shadows (`shadow-sm`).
+- Use the accent as a fill, with `text-on-accent` on it. Do not use the accent as text on the page background: the dark accent is below 4.5:1 contrast.
+- Keep body text at 4.5:1 contrast or more against its background, in both modes. The web accessibility tests (`pnpm test:a11y`) check this with axe.
+- Keep the visible focus ring (`focus-visible:ring-2 focus-visible:ring-focus`).
+- Make each tap target at least 44 px high (`min-h-11`).
+- Give each screen one `h1` (`<Text variant="h1">`). Wrap each screen in `Page` and pass its `title`.
+- For a link that looks like a button, put the button inside the link: `<Link href="/x" asChild><Button>...</Button></Link>`. The web then gets a real `<a href>`.
+- "Reduce motion" in the operating system turns web transitions off. Do not depend on an animation to show state.
+
+## Components
+
+- `client/src/components/` holds the app frame: `Page`, `Button`, `Text`, the skip link, and the appearance control.
+- `client/src/components/ui/` starts empty. A theme recipe adds the component kit there. Do not add files there by hand when you plan to install a theme.
+- Build new components on `@rn-primitives` packages. Check each one on the web with the keyboard: some primitives do not get key events on the web. The appearance control uses native radio inputs on the web for this reason (`appearance-toggle.web.tsx`).
+- Import icons one at a time, never from the package root: `import ArrowRight from "lucide-react-native/icons/arrow-right";`. The file name is the icon name in kebab case. A test fails on a root import. Add `lucide-react-native` and `react-native-svg` to `client/package.json` when you use the first icon.
+
+## Light mode and dark mode
+
+- The app follows the system setting by default.
+- A person can choose System, Light, or Dark in the header. The web saves the choice in `localStorage` (key `appearance`). iOS and Android save it on the device.
+- On the web, a short script in `+html.tsx` applies the saved choice before the first paint. This prevents a flash of the wrong mode.
+
+Each color in `tokens.ts` has a light value and a dark value. When you add a color, add both.
+
+## Responsive layout
+
+Design for a phone first. Then add rules for larger screens.
+
+| Name | Minimum width | Tailwind prefix |
+| --- | --- | --- |
+| phone | 0 px | none |
+| tablet | 768 px | `md:` |
+| desktop | 1024 px | `lg:` |
+
+- Write the phone style with no prefix: `px-md md:px-lg lg:px-xl`.
+- `Page` holds the main column at `max-w-3xl`.
+- Check every web page at 390 px and 1440 px wide. No page may scroll sideways. The accessibility tests run at both widths.
+- Check iOS and Android in a simulator or emulator. Respect the safe areas: `Page` uses `SafeAreaView`.
+
+## Your own visual direction
+
+These tokens are neutral defaults. They are not a brand. To choose a visual direction, use the `/impeccable` skill, or install a theme recipe:
+
+1. Ask for two or three small visual directions with the same content.
+2. Choose one. Check it on a phone and on a desktop, in both modes.
+3. Put the chosen values in `tokens.ts`. Keep the key names: the kit and the theme recipes read them.
+4. Record the decisions and the reasons in this file.
+{% else %}# {{ app_name }} design
 
 This file holds the visual rules for {{ app_name }}. It is a starting point. Replace it when you choose your own visual direction.
 
@@ -62,3 +133,4 @@ These tokens are neutral defaults. They are not a brand. To choose a visual dire
 2. Choose one. Check it on a phone and on a desktop.
 3. Put the chosen values in `tokens.ts`.
 4. Record the decisions and the reasons in this file.
+{% endif %}

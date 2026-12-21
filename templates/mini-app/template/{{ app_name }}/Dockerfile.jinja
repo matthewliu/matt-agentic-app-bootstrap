@@ -1,4 +1,4 @@
-{% if include_frontend %}
+{% set web_dir = 'client' if use_expo else 'frontend' %}{% if include_frontend %}
 # Stage 1: Build frontend (pnpm monorepo)
 # Use a patched Node 26 LTS image with the updated CA bundle.
 FROM node:26.15.1-slim AS frontend-build
@@ -20,7 +20,7 @@ ARG VITE_LOGTO_API_RESOURCE
 # Copy workspace config first (for layer caching). No committed pnpm-lock.yaml
 # is shipped by the scaffold, so the lockfile is generated at build time.
 COPY package.json pnpm-workspace.yaml .npmrc ./
-COPY frontend/package.json frontend/
+COPY {{ web_dir }}/package.json {{ web_dir }}/
 COPY shared/package.json shared/
 
 # Install dependencies. Keep this flag identical in .github/workflows/ci.yml
@@ -28,15 +28,20 @@ COPY shared/package.json shared/
 RUN pnpm install --no-frozen-lockfile
 
 # Copy source files
-COPY frontend/ frontend/
+COPY {{ web_dir }}/ {{ web_dir }}/
 COPY shared/ shared/
-
+{% if use_expo %}
+# Export the web build: one static HTML file per route in client/dist, plus
+# the JavaScript and CSS under client/dist/_expo. app/web_client.py serves it.
+ENV CI=1 EXPO_NO_TELEMETRY=1
+RUN cd client && pnpm run export:web
+{% else %}
 # Symlink shared node_modules to frontend's for peer dep resolution (lesson #22)
 RUN cd shared && ln -s /build/frontend/node_modules node_modules
 
 # Build frontend
 RUN cd frontend && pnpm run build
-
+{% endif %}
 {% endif %}
 # Stage 2: Python runtime
 FROM python:3.15-slim
@@ -52,11 +57,12 @@ WORKDIR /app
 # Install Python dependencies
 COPY requirements.txt pyproject.toml ./
 COPY app/ app/
-RUN pip install --no-cache-dir .
+{% if use_file_config %}COPY config/ config/
+RUN pip install --no-cache-dir -e .{% else %}RUN pip install --no-cache-dir .{% endif %}
 {% if include_frontend %}
 
 # Copy pre-built frontend from build stage
-COPY --from=frontend-build /build/frontend/dist frontend/dist
+COPY --from=frontend-build /build/{{ web_dir }}/dist {{ web_dir }}/dist
 {% endif %}
 
 # Run as non-root user

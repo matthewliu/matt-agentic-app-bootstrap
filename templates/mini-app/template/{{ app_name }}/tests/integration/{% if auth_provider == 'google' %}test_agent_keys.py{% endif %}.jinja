@@ -14,9 +14,11 @@ import sys
 from datetime import UTC, datetime, timedelta, timezone
 
 import pytest
+from pydantic import SecretStr
 from sqlalchemy import event, select
 from starlette.requests import Request
 
+from app import request_logging, telemetry
 from app.auth import agent_keys, key_store, middleware
 from app.auth.agent_keys import AgentKeyRejected, create_agent_key, hash_secret
 from app.db.models import AgentKey
@@ -70,6 +72,80 @@ async def test_read_key_reads_but_cannot_write(keys, google_client):
         response = await google_client.request(method, path, headers=read, json={"name": "x"})
         assert response.status_code == 403, (method, response.text)
         assert response.json() == {"detail": "missing_scope"}
+
+
+async def test_request_context_labels_only_authorized_callers(
+    google, google_client, keys, monkeypatch,
+):
+    monkeypatch.setattr(telemetry.settings, "telemetry_id_secret", SecretStr("test-label-secret"))
+    contexts = []
+    monkeypatch.setattr(
+        request_logging.logger, "log", lambda *_: contexts.append(telemetry.get_request_context()),
+    )
+    agent_headers = list(_headers(keys["alice_read"], ALICE).items())
+    for labels, expected in [
+        ([], "unknown"),
+        (["cli"], "cli"),
+        (["mcp"], "mcp"),
+        (["web"], "unknown"),
+        (["mcp", "cli"], "unknown"),
+    ]:
+        reply = await google_client.get(
+            "/api/items", headers=agent_headers + [("X-Agent-Caller", label) for label in labels],
+        )
+        assert reply.status_code == 200
+        assert contexts[-1] == telemetry.RequestContext(
+            reply.headers["X-Request-ID"], telemetry.telemetry_user_id(ALICE), expected,
+        )
+
+    reply = await google_client.get("/api/items", headers={"X-Agent-Caller": "mcp"})
+    assert reply.status_code == 401
+    assert contexts[-1] == telemetry.RequestContext(reply.headers["X-Request-ID"])
+
+    reply = await google_client.post(
+        "/api/items", json={"name": "blocked"},
+        headers=agent_headers + [("X-Agent-Caller", "mcp")],
+    )
+    assert reply.status_code == 403
+    assert contexts[-1] == telemetry.RequestContext(reply.headers["X-Request-ID"])
+
+    signed_in = await sign_in(google_client, google)
+    assert contexts[-1] == telemetry.RequestContext(
+        signed_in.headers["X-Request-ID"], telemetry.telemetry_user_id(google_fake.OWNER_ID), "web",
+    )
+    reply = await google_client.get("/api/items", headers={"X-Agent-Caller": "mcp"})
+    assert reply.status_code == 200
+    assert contexts[-1] == telemetry.RequestContext(
+        reply.headers["X-Request-ID"], telemetry.telemetry_user_id(google_fake.OWNER_ID), "web",
+    )
+
+
+async def test_actor_email_follows_each_passed_credential_check(
+    google, google_client, keys, monkeypatch,
+):
+    emails = []
+    monkeypatch.setattr(
+        request_logging.logger, "log", lambda *_: emails.append(telemetry.current_actor_email()),
+    )
+    # A key from AGENT_CREDENTIALS has no email.
+    reply = await google_client.get("/api/items", headers=_headers(keys["alice_read"], ALICE))
+    assert reply.status_code == 200
+    assert emails[-1] is None
+    # A key stored by `login` carries its approver's email; a refused one sets none.
+    stored = await _add_db_key()
+    reply = await google_client.get("/api/items", headers=_headers(stored, OWNER))
+    assert reply.status_code == 200
+    assert emails[-1] == google_fake.OWNER_EMAIL
+    reply = await google_client.get("/api/items", headers=_headers(stored, BOB))
+    assert reply.status_code == 403
+    assert emails[-1] is None
+    # The Google callback and a browser session request.
+    await sign_in(google_client, google)
+    assert emails[-1] == google_fake.OWNER_EMAIL
+    reply = await google_client.get("/api/items")
+    assert reply.status_code == 200
+    assert emails[-1] == google_fake.OWNER_EMAIL
+    assert telemetry.current_actor_email() is None
 
 
 async def test_write_key_creates_items_owned_by_its_actor(keys, google_client):

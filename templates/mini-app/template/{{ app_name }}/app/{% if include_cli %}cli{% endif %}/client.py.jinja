@@ -46,7 +46,8 @@ import stat
 import sys
 import tempfile
 import time
-from pathlib import Path
+{% if include_backend and auth_provider == 'google' %}from contextvars import ContextVar
+{% endif %}from pathlib import Path
 from typing import Any, NoReturn, Protocol
 
 import httpx
@@ -80,7 +81,10 @@ _BODY_TRUNCATE = 200
 # Which machine credential this app uses. Rendered from the `auth_provider`
 # Copier answer; apps without that answer are Logto apps.
 AUTH_PROVIDER = "{{ auth_provider | default('logto') }}"
-
+{% if include_backend and auth_provider == 'google' %}
+# MCP changes this label for the current tool call, without changing the client.
+transport_caller_kind: ContextVar[str] = ContextVar("agent_transport_caller_kind", default="cli")
+{% endif %}
 # Agent key shape for Google-mode apps: agk.<key_id>.<secret>, where the
 # secret is 32 random bytes in URL-safe base64 without padding. Always use
 # fullmatch: `$` in re.match also accepts a trailing newline. `.sub` with the
@@ -475,7 +479,8 @@ class {{ AppCls }}Client:
         return {
             "Authorization": f"Bearer {token}",
             self.ACTOR_SUB_HEADER: self.actor_sub,
-        }
+{% if include_backend and auth_provider == 'google' %}            "X-Agent-Caller": transport_caller_kind.get(),
+{% endif %}        }
 
     def _request(
         self,

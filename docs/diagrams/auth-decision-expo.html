@@ -1,0 +1,247 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>How the API checks sign-in, phone apps, and agent keys</title>
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Archivo:wght@400..700&amp;family=IBM+Plex+Mono&amp;display=swap">
+  <style>
+    *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+    :root {
+      --color-paper:   #0b111d;
+      --color-ink:     #eff4fb;
+      --color-muted:   #aebcd0;
+      --color-accent:  #69b2ff;
+      --font-sans:     'Archivo', system-ui, sans-serif;
+      --font-title:    'Archivo', system-ui, sans-serif;
+      --font-mono:     'IBM Plex Mono', ui-monospace, monospace;
+    }
+
+    body {
+      color-scheme: dark;
+      font-family: var(--font-sans);
+      background: var(--color-paper);
+      color: var(--color-ink);
+      min-height: 100vh;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      padding: 3rem 2rem;
+    }
+
+    .frame { max-width: 1200px; width: 100%; }
+    .diagram-container { width: 100%; overflow-x: auto; }
+
+    h1 {
+      font-family: var(--font-title);
+      font-size: 1.75rem;
+      font-weight: 600;
+      letter-spacing: -0.01em;
+      line-height: 1.15;
+      color: var(--color-ink);
+      margin-bottom: 1.5rem;
+    }
+
+    svg { width: 100%; min-width: 960px; display: block; }
+    .diagram-container:focus-visible { outline: 2px solid #69b2ff; }
+    @media print {
+      .diagram-container { overflow-x: visible; }
+      svg { min-width: 0; }
+    }
+  </style>
+</head>
+<body>
+  <div class="frame">
+    <h1>How the API checks sign-in, phone apps, and agent keys</h1>
+
+    <div class="diagram-container" tabindex="0" aria-label="Diagram. Scroll sideways on a small screen.">
+      <svg viewBox="0 0 960 760" xmlns="http://www.w3.org/2000/svg" role="img" aria-labelledby="auth-decision-expo-title auth-decision-expo-desc">
+        <title id="auth-decision-expo-title">How the API checks sign-in, phone apps, and agent keys</title>
+        <desc id="auth-decision-expo-desc">Flowchart of how a generated Expo app's API handles a request: it checks that sign-in is set up, then checks a phone app credential, an agent key, or a session cookie, and runs the route for that user only when the checks pass.</desc>
+        <defs>
+          <linearGradient id="auth-decision-expo-canvas" x1="0%" y1="0%" x2="100%" y2="100%">
+            <stop offset="0%" stop-color="#152237"/>
+            <stop offset="57%" stop-color="#0b111d"/>
+            <stop offset="100%" stop-color="#080d16"/>
+          </linearGradient>
+          <pattern id="auth-decision-expo-grid" width="20" height="20" patternUnits="userSpaceOnUse">
+            <circle cx="2" cy="2" r="0.75" fill="#293b53"/>
+          </pattern>
+          <marker id="arrow" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto"><polygon points="0 0, 8 3, 0 6" fill="#aebcd0"/></marker>
+          <marker id="arrow-accent" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto"><polygon points="0 0, 8 3, 0 6" fill="#69b2ff"/></marker>
+          <marker id="arrow-link" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto"><polygon points="0 0, 8 3, 0 6" fill="#69b2ff"/></marker>
+        </defs>
+
+        <rect width="100%" height="100%" fill="url(#auth-decision-expo-canvas)"/>
+        <rect width="100%" height="100%" fill="url(#auth-decision-expo-grid)" aria-hidden="true"/>
+
+        <!-- ============ Arrows (drawn first, behind nodes) ============ -->
+        <!-- Start -> D1 -->
+        <line x1="168" y1="296" x2="208" y2="296" stroke="#8197b5" stroke-width="1.2" marker-end="url(#arrow)"/>
+        <!-- D1 YES -> D2 -->
+        <line x1="384" y1="296" x2="416" y2="296" stroke="#8197b5" stroke-width="1.2" marker-end="url(#arrow)"/>
+        <!-- D2 OTHER -> D3 -->
+        <line x1="592" y1="296" x2="624" y2="296" stroke="#8197b5" stroke-width="1.2" marker-end="url(#arrow)"/>
+        <!-- D2 BEARER MBL1. -> DN -->
+        <line x1="504" y1="248" x2="504" y2="184" stroke="#8197b5" stroke-width="1.2" marker-end="url(#arrow)"/>
+        <!-- DN NO -> phone refused -->
+        <line x1="592" y1="136" x2="640" y2="136" stroke="#8197b5" stroke-width="1.2" marker-end="url(#arrow)"/>
+        <!-- DN YES -> Allowed (over the top) -->
+        <path d="M 504 88 V 72 Q 504 64 512 64 H 876 Q 884 64 884 72 V 428" fill="none" stroke="#8197b5" stroke-width="1.2" marker-end="url(#arrow)"/>
+        <!-- D1 NO -> 503 -->
+        <path d="M 296 344 V 360 Q 296 368 288 368 H 112 Q 104 368 104 376 V 432" fill="none" stroke="#8197b5" stroke-width="1.2" marker-end="url(#arrow)"/>
+        <!-- D2 NO -> D4 -->
+        <line x1="504" y1="344" x2="504" y2="408" stroke="#8197b5" stroke-width="1.2" marker-end="url(#arrow)"/>
+        <!-- D3 YES -> Allowed -->
+        <path d="M 800 296 H 836 Q 844 296 844 304 V 428" fill="none" stroke="#8197b5" stroke-width="1.2" marker-end="url(#arrow)"/>
+        <!-- D3 NO -> Refused -->
+        <line x1="712" y1="344" x2="712" y2="428" stroke="#8197b5" stroke-width="1.2" marker-end="url(#arrow)"/>
+        <!-- D4 YES -> D5 -->
+        <line x1="504" y1="504" x2="504" y2="568" stroke="#8197b5" stroke-width="1.2" marker-end="url(#arrow)"/>
+        <!-- D4 NO -> Refused -->
+        <line x1="592" y1="456" x2="640" y2="456" stroke="#8197b5" stroke-width="1.2" marker-end="url(#arrow)"/>
+        <!-- D5 NO -> Refused -->
+        <path d="M 592 616 H 704 Q 712 616 712 608 V 484" fill="none" stroke="#8197b5" stroke-width="1.2" marker-end="url(#arrow)"/>
+        <!-- D5 YES -> Allowed -->
+        <path d="M 504 664 V 676 Q 504 684 512 684 H 856 Q 864 684 864 676 V 484" fill="none" stroke="#8197b5" stroke-width="1.2" marker-end="url(#arrow)"/>
+
+        <!-- ============ Arrow labels (masked, 6px clear of the stroke) ============ -->
+        <rect x="386" y="275" width="28" height="15" rx="2" fill="#0b111d"/>
+        <text x="400" y="287" fill="#aebcd0" font-size="11" font-family="'IBM Plex Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.06em">YES</text>
+
+        <rect x="590" y="275" width="36" height="15" rx="2" fill="#0b111d"/>
+        <text x="608" y="287" fill="#aebcd0" font-size="11" font-family="'IBM Plex Mono', ui-monospace, monospace" text-anchor="middle">OTHER</text>
+
+        <rect x="512" y="208" width="44" height="15" rx="2" fill="#0b111d"/>
+        <text x="534" y="220" fill="#aebcd0" font-size="11" font-family="'IBM Plex Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.06em">MBL1.</text>
+
+        <rect x="606" y="115" width="20" height="15" rx="2" fill="#0b111d"/>
+        <text x="616" y="127" fill="#aebcd0" font-size="11" font-family="'IBM Plex Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.06em">NO</text>
+
+        <rect x="770" y="43" width="28" height="15" rx="2" fill="#0b111d"/>
+        <text x="784" y="55" fill="#aebcd0" font-size="11" font-family="'IBM Plex Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.06em">YES</text>
+
+        <rect x="190" y="347" width="20" height="15" rx="2" fill="#0b111d"/>
+        <text x="200" y="359" fill="#aebcd0" font-size="11" font-family="'IBM Plex Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.06em">NO</text>
+
+        <rect x="512" y="367" width="20" height="15" rx="2" fill="#0b111d"/>
+        <text x="522" y="379" fill="#aebcd0" font-size="11" font-family="'IBM Plex Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.06em">NO</text>
+
+        <rect x="804" y="275" width="28" height="15" rx="2" fill="#0b111d"/>
+        <text x="818" y="287" fill="#aebcd0" font-size="11" font-family="'IBM Plex Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.06em">YES</text>
+
+        <rect x="720" y="377" width="20" height="15" rx="2" fill="#0b111d"/>
+        <text x="730" y="389" fill="#aebcd0" font-size="11" font-family="'IBM Plex Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.06em">NO</text>
+
+        <rect x="510" y="527" width="28" height="15" rx="2" fill="#0b111d"/>
+        <text x="524" y="539" fill="#aebcd0" font-size="11" font-family="'IBM Plex Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.06em">YES</text>
+
+        <rect x="606" y="435" width="20" height="15" rx="2" fill="#0b111d"/>
+        <text x="616" y="447" fill="#aebcd0" font-size="11" font-family="'IBM Plex Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.06em">NO</text>
+
+        <rect x="630" y="595" width="20" height="15" rx="2" fill="#0b111d"/>
+        <text x="640" y="607" fill="#aebcd0" font-size="11" font-family="'IBM Plex Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.06em">NO</text>
+
+        <rect x="770" y="663" width="28" height="15" rx="2" fill="#0b111d"/>
+        <text x="784" y="675" fill="#aebcd0" font-size="11" font-family="'IBM Plex Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.06em">YES</text>
+
+        <!-- ============ Check notes beside each decision ============ -->
+        <!-- DN note (left) -->
+        <text x="404" y="124" fill="#aebcd0" font-size="11" font-family="'IBM Plex Mono', ui-monospace, monospace" text-anchor="end">hash · not revoked · not expired</text>
+        <text x="404" y="136" fill="#aebcd0" font-size="11" font-family="'IBM Plex Mono', ui-monospace, monospace" text-anchor="end">email on allowlist</text>
+        <text x="404" y="148" fill="#aebcd0" font-size="11" font-family="'IBM Plex Mono', ui-monospace, monospace" text-anchor="end">route in NATIVE_APP_OPERATIONS</text>
+        <!-- D2 note (upper left) -->
+        <text x="492" y="216" fill="#aebcd0" font-size="11" font-family="'IBM Plex Mono', ui-monospace, monospace" text-anchor="end">this header alone decides</text>
+        <text x="492" y="228" fill="#aebcd0" font-size="11" font-family="'IBM Plex Mono', ui-monospace, monospace" text-anchor="end">the cookie is then ignored</text>
+        <!-- D3 note (above) -->
+        <text x="712" y="212" fill="#aebcd0" font-size="11" font-family="'IBM Plex Mono', ui-monospace, monospace" text-anchor="middle">format · hash · not expired</text>
+        <text x="712" y="224" fill="#aebcd0" font-size="11" font-family="'IBM Plex Mono', ui-monospace, monospace" text-anchor="middle">actor header · scope</text>
+        <text x="712" y="236" fill="#aebcd0" font-size="11" font-family="'IBM Plex Mono', ui-monospace, monospace" text-anchor="middle">login keys: not revoked · email allowed</text>
+        <!-- D4 note (left) -->
+        <text x="404" y="447" fill="#aebcd0" font-size="11" font-family="'IBM Plex Mono', ui-monospace, monospace" text-anchor="end">signed</text>
+        <text x="404" y="459" fill="#aebcd0" font-size="11" font-family="'IBM Plex Mono', ui-monospace, monospace" text-anchor="end">not too old</text>
+        <text x="404" y="471" fill="#aebcd0" font-size="11" font-family="'IBM Plex Mono', ui-monospace, monospace" text-anchor="end">email on allowlist</text>
+        <!-- D5 note (left) -->
+        <text x="404" y="607" fill="#aebcd0" font-size="11" font-family="'IBM Plex Mono', ui-monospace, monospace" text-anchor="end">reads skip this check</text>
+        <text x="404" y="619" fill="#aebcd0" font-size="11" font-family="'IBM Plex Mono', ui-monospace, monospace" text-anchor="end">writes need X-CSRF-Token</text>
+        <text x="404" y="631" fill="#aebcd0" font-size="11" font-family="'IBM Plex Mono', ui-monospace, monospace" text-anchor="end">POST · PUT · PATCH · DELETE</text>
+
+        <!-- ============ Nodes ============ -->
+        <!-- Start oval -->
+        <rect x="40" y="272" width="128" height="48" rx="20" fill="#0b111d"/>
+        <rect x="40" y="272" width="128" height="48" rx="20" fill="rgba(129,151,181,0.03)" stroke="rgba(129,151,181,0.30)" stroke-width="1"/>
+        <text x="104" y="293" fill="#eff4fb" font-size="12" font-weight="600" font-family="'Archivo', system-ui, sans-serif" text-anchor="middle">Request</text>
+        <text x="104" y="309" fill="#aebcd0" font-size="11" font-family="'IBM Plex Mono', ui-monospace, monospace" text-anchor="middle">to /api/*</text>
+
+        <!-- DN: valid phone app credential? -->
+        <polygon points="504,88 592,136 504,184 416,136" fill="#131d2b" stroke="#586d88" stroke-width="1"/>
+        <text x="504" y="133" fill="#eff4fb" font-size="12" font-weight="600" font-family="'Archivo', system-ui, sans-serif" text-anchor="middle">Valid phone app</text>
+        <text x="504" y="147" fill="#eff4fb" font-size="12" font-weight="600" font-family="'Archivo', system-ui, sans-serif" text-anchor="middle">credential?</text>
+
+        <!-- Phone app refused terminal -->
+        <rect x="640" y="108" width="144" height="56" rx="20" fill="#0b111d"/>
+        <rect x="640" y="108" width="144" height="56" rx="20" fill="rgba(129,151,181,0.03)" stroke="rgba(129,151,181,0.30)" stroke-width="1"/>
+        <text x="712" y="133" fill="#eff4fb" font-size="12" font-weight="600" font-family="'Archivo', system-ui, sans-serif" text-anchor="middle">Error 401 / 403</text>
+        <text x="712" y="149" fill="#aebcd0" font-size="11" font-family="'IBM Plex Mono', ui-monospace, monospace" text-anchor="middle">or route not listed</text>
+
+        <!-- D1: sign-in settings complete? -->
+        <polygon points="296,248 384,296 296,344 208,296" fill="#131d2b" stroke="#586d88" stroke-width="1"/>
+        <text x="296" y="293" fill="#eff4fb" font-size="12" font-weight="600" font-family="'Archivo', system-ui, sans-serif" text-anchor="middle">Sign-in settings</text>
+        <text x="296" y="307" fill="#eff4fb" font-size="12" font-weight="600" font-family="'Archivo', system-ui, sans-serif" text-anchor="middle">complete?</text>
+
+        <!-- D2: Authorization header? (focal) -->
+        <polygon points="504,248 592,296 504,344 416,296" fill="#0b111d"/>
+        <polygon points="504,248 592,296 504,344 416,296" fill="#142a43" stroke="#69b2ff" stroke-width="1.2"/>
+        <text x="504" y="293" fill="#eff4fb" font-size="12" font-weight="600" font-family="'Archivo', system-ui, sans-serif" text-anchor="middle">Authorization</text>
+        <text x="504" y="307" fill="#eff4fb" font-size="12" font-weight="600" font-family="'Archivo', system-ui, sans-serif" text-anchor="middle">header?</text>
+
+        <!-- D3: Valid agent key? -->
+        <polygon points="712,248 800,296 712,344 624,296" fill="#131d2b" stroke="#586d88" stroke-width="1"/>
+        <text x="712" y="300" fill="#eff4fb" font-size="12" font-weight="600" font-family="'Archivo', system-ui, sans-serif" text-anchor="middle">Valid agent key?</text>
+
+        <!-- 503 terminal -->
+        <rect x="29" y="432" width="150" height="48" rx="20" fill="#0b111d"/>
+        <rect x="29" y="432" width="150" height="48" rx="20" fill="rgba(129,151,181,0.03)" stroke="rgba(129,151,181,0.30)" stroke-width="1"/>
+        <text x="104" y="453" fill="#eff4fb" font-size="12" font-weight="600" font-family="'Archivo', system-ui, sans-serif" text-anchor="middle">Error 503</text>
+        <text x="104" y="469" fill="#aebcd0" font-size="11" font-family="'IBM Plex Mono', ui-monospace, monospace" text-anchor="middle">auth_not_configured</text>
+
+        <!-- D4: Valid session cookie? -->
+        <polygon points="504,408 592,456 504,504 416,456" fill="#131d2b" stroke="#586d88" stroke-width="1"/>
+        <text x="504" y="453" fill="#eff4fb" font-size="12" font-weight="600" font-family="'Archivo', system-ui, sans-serif" text-anchor="middle">Valid session</text>
+        <text x="504" y="467" fill="#eff4fb" font-size="12" font-weight="600" font-family="'Archivo', system-ui, sans-serif" text-anchor="middle">cookie?</text>
+
+        <!-- Refused terminal (merged 401 / 403 / 403 csrf_failed) -->
+        <rect x="640" y="428" width="144" height="56" rx="20" fill="#0b111d"/>
+        <rect x="640" y="428" width="144" height="56" rx="20" fill="rgba(129,151,181,0.03)" stroke="rgba(129,151,181,0.30)" stroke-width="1"/>
+        <text x="712" y="453" fill="#eff4fb" font-size="12" font-weight="600" font-family="'Archivo', system-ui, sans-serif" text-anchor="middle">Error 401 / 403</text>
+        <text x="712" y="469" fill="#aebcd0" font-size="11" font-family="'IBM Plex Mono', ui-monospace, monospace" text-anchor="middle">or 403 csrf_failed</text>
+
+        <!-- Allowed terminal (merged) -->
+        <rect x="808" y="428" width="112" height="56" rx="20" fill="#0b111d"/>
+        <rect x="808" y="428" width="112" height="56" rx="20" fill="rgba(129,151,181,0.03)" stroke="rgba(129,151,181,0.30)" stroke-width="1"/>
+        <text x="864" y="452" fill="#eff4fb" font-size="12" font-weight="600" font-family="'Archivo', system-ui, sans-serif" text-anchor="middle">Route runs for</text>
+        <text x="864" y="466" fill="#eff4fb" font-size="12" font-weight="600" font-family="'Archivo', system-ui, sans-serif" text-anchor="middle">that user_id</text>
+
+        <!-- D5: CSRF check passes? -->
+        <polygon points="504,568 592,616 504,664 416,616" fill="#131d2b" stroke="#586d88" stroke-width="1"/>
+        <text x="504" y="613" fill="#eff4fb" font-size="12" font-weight="600" font-family="'Archivo', system-ui, sans-serif" text-anchor="middle">CSRF check</text>
+        <text x="504" y="627" fill="#eff4fb" font-size="12" font-weight="600" font-family="'Archivo', system-ui, sans-serif" text-anchor="middle">passes?</text>
+
+        <!-- ============ Legend ============ -->
+        <line x1="40" y1="712" x2="920" y2="712" stroke="rgba(129,151,181,0.10)" stroke-width="0.8"/>
+        <text x="40" y="739" fill="#aebcd0" font-size="11" font-family="'IBM Plex Mono', ui-monospace, monospace" letter-spacing="0.18em">LEGEND</text>
+
+        <rect x="120" y="730" width="24" height="12" rx="6" fill="rgba(129,151,181,0.03)" stroke="rgba(129,151,181,0.30)" stroke-width="1"/>
+        <text x="152" y="739" fill="#aebcd0" font-size="11" font-family="'Archivo', system-ui, sans-serif">Start or result</text>
+
+        <polygon points="288,730 300,736 288,742 276,736" fill="#131d2b" stroke="#586d88" stroke-width="1"/>
+        <text x="308" y="739" fill="#aebcd0" font-size="11" font-family="'Archivo', system-ui, sans-serif">Check</text>
+
+        <polygon points="388,730 400,736 388,742 376,736" fill="#142a43" stroke="#69b2ff" stroke-width="1.2"/>
+        <text x="408" y="739" fill="#aebcd0" font-size="11" font-family="'Archivo', system-ui, sans-serif">Key check: picks phone app credential, agent key, or cookie</text>
+
+      </svg>
+    </div>
+  </div>
+</body>
+</html>

@@ -88,7 +88,7 @@ The `create-app --json` result for a Google app with a backend has an `auth` blo
 
 ## Not supported yet
 
-- A native iOS or Android app. The generated React frontend supports mobile browsers.
+- A native iOS or Android app in a Vite app. The Vite frontend supports mobile browsers only. The Expo frontend (the default) builds iOS and Android apps with their own sign-in; see "Native app sign-in" in `docs/SECURITY.md`.
 - A Google Workspace domain allowlist (the `hd` claim).
 - Revoking one session. Removing the email from the allowlist ends that person's browser access at the next request after the service restarts. Rotating `SESSION_SECRET` ends all sessions.
 - Revoking env keys through the allowlist. An env key has no email. To end a person's access, also remove every `AGENT_CREDENTIALS` entry whose `actor` is that person. Login keys stop when the email leaves the allowlist.

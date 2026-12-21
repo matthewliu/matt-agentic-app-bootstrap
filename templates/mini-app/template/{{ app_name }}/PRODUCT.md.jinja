@@ -7,7 +7,7 @@ This file says what the app is for. People and coding agents read it before they
 ## Who it is for
 
 - Who uses the app? Name the people{% if include_cli %} and the agents (CLI or MCP){% endif %}.
-- Is the app public, or for a private list of people?{% if include_backend %} (A private app keeps `LLMS_TXT_PUBLIC_URL` empty.){% endif %}
+- Is the app public, or for a private list of people?{% if include_backend %} (A private app keeps {% if use_file_config %}`[llms_txt].llms_txt_public_url`{% else %}`LLMS_TXT_PUBLIC_URL`{% endif %} empty.){% endif %}
 
 ## Problem
 

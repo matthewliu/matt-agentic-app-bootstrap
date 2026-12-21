@@ -44,7 +44,21 @@ python_package_name:
 include_frontend:
   type: bool
   default: true
-  help: "Include Vite + React + Tailwind + shadcn/ui frontend?"
+  help: "Include a frontend?"
+
+# Which frontend. `expo` renders one Expo app for web, iOS, and Android in
+# `client/`. `vite` renders the web-only Vite app in `frontend/`. The default
+# stays `vite` because apps generated before this question have no recorded
+# answer, and `copier update` must keep their Vite files. The create-app CLI
+# resolves the value (Expo for Google apps) and always passes it.
+frontend_framework:
+  type: str
+  default: "vite"
+  choices:
+    - "expo"
+    - "vite"
+  when: "{{ include_frontend }}"
+  help: "Frontend — expo (web, iOS, and Android in client/) or vite (web only, in frontend/)."
 
 # How people sign in. `google` renders server-side Google sign-in (OpenID
 # Connect) with a session cookie, plus operator-issued agent keys for the
@@ -59,6 +73,8 @@ auth_provider:
     - "google"
     - "logto"
   help: "Sign-in provider — google (Google sign-in, new default) or logto (legacy)."
+  # The Expo client and its native sign-in are built on Google sign-in only.
+  validator: "{% if include_frontend and frontend_framework == 'expo' and auth_provider != 'google' %}The expo frontend needs auth_provider google. Use frontend_framework vite with logto.{% endif %}"
 
 github_user:
   type: str
@@ -120,6 +136,9 @@ with_db:
   type: bool
   default: "{{ variant != 'static-dashboard' }}"
   help: "Provision Postgres (defaults true for full/lightweight-api; defaults false — opt-in — for static-dashboard)."
+  # Native sign-in keeps its codes and sessions in the database, behind the
+  # FastAPI backend. The create-app CLI refuses the same answers.
+  validator: "{% if include_frontend and frontend_framework == 'expo' %}{% if variant == 'static-dashboard' %}The expo frontend needs the FastAPI backend. Use variant full, or frontend_framework vite.{% elif not with_db %}The expo frontend needs a database for native sign-in. Set with_db true, or use frontend_framework vite.{% endif %}{% endif %}"
 
 # ---------------------------------------------------------------------------
 # Computed variables — derived from variant + opt-in flags above. Each has
@@ -149,3 +168,52 @@ include_db:
   default: "{{ with_db }}"
   when: false  # computed — never prompted
   help: "Whether to render app/db/ (engine + models + migrations) — alias for with_db; kept distinct so future variant rules can refine."
+
+# Existing Copier answers default to legacy environment settings. The CLI
+# selects file config when it creates a new Google backend.
+file_config:
+  type: bool
+  default: false
+  when: "{{ include_backend and auth_provider == 'google' }}"
+  help: "Use checked-in TOML for non-secret application settings?"
+
+use_file_config:
+  type: bool
+  default: "{{ file_config and include_backend and auth_provider == 'google' }}"
+  when: false
+
+# Frontend gates for template paths. An app with no recorded
+# `frontend_framework` answer gets the Vite default, so `copier update`
+# renders the same Vite files as before.
+use_vite:
+  type: bool
+  default: "{{ include_frontend and frontend_framework == 'vite' }}"
+  when: false
+
+use_expo:
+  type: bool
+  default: "{{ include_frontend and frontend_framework == 'expo' }}"
+  when: false
+
+# Development placeholders for the native app identifiers. Replace them in
+# client/app.json, and the backend mobile redirect setting, before a store
+# build. Both are one-to-one with the app name, so two apps never share an
+# identifier or a sign-in callback scheme (for example `my-app` and `myapp`).
+#
+# `mobile_app_id` is the iOS bundle identifier and the URI scheme. iOS and
+# URI schemes accept letters, digits, hyphens, and dots, so the app name is
+# used as it is.
+mobile_app_id:
+  type: str
+  default: "com.example.{{ app_name }}"
+  when: false
+
+# `android_package` is the Android application ID. Android segments accept
+# only letters, digits, and underscores, must start with a letter, and must
+# not be a Java keyword. The `app_` prefix keeps every segment off the Java
+# keyword list, and hyphens become underscores. App names never contain an
+# underscore, so the mapping stays one-to-one.
+android_package:
+  type: str
+  default: "com.example.app_{{ app_name | replace('-', '_') }}"
+  when: false
