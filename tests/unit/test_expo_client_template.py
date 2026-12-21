@@ -325,6 +325,7 @@ def test_ci_runs_client_checks_and_accessibility_tests(expo_app):
     for command in (
         "pnpm test",
         "npx tsc --noEmit",
+        "pnpm run lint",
         "pnpm run export:web",
         "pnpm exec playwright install --with-deps chromium",
         "pnpm run test:a11y",
@@ -338,7 +339,8 @@ def test_ci_runs_client_checks_and_accessibility_tests(expo_app):
 def test_package_scripts_reach_the_client(expo_app):
     root = json.loads((expo_app / "package.json").read_text())
     client = json.loads((expo_app / "client" / "package.json").read_text())
-    for name in ("web", "test:client", "typecheck:client", "export:web", "test:a11y"):
+    names = ("web", "test:client", "typecheck:client", "lint:client", "export:web", "test:a11y")
+    for name in names:
         assert root["scripts"][name].startswith("pnpm --filter client ")
         assert root["scripts"][name].split()[-1] in client["scripts"]
 

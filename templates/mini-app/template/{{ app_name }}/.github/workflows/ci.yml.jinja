@@ -60,6 +60,10 @@ jobs:
         working-directory: {{ web_dir }}
         run: npx tsc --noEmit
 
+      - name: Lint
+        working-directory: {{ web_dir }}
+        run: pnpm run lint
+
       - name: Export the web build
         working-directory: client
         run: pnpm run export:web

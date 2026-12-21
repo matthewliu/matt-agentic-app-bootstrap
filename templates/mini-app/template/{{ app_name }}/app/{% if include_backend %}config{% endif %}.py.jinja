@@ -43,7 +43,7 @@ class Settings({{ "HostedSettings" if use_file_config else "BaseSettings" }}):
     logto_m2m_agent_app_secret: str = ""
 
 {% endif %}    # CORS
-    cors_origins: str = "http://localhost:3000,http://localhost:5173"
+    cors_origins: str = "http://localhost:3000"
 {% if not use_file_config %}    # Render sets this on every web service (e.g. https://<slug>.onrender.com).
     render_external_url: str = ""{% endif %}
 

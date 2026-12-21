@@ -27,7 +27,7 @@ pytest                              # Run tests
 ruff check .                        # Lint
 {% if include_db %}docker compose up -d db && {{ app_name }}-migrate  # Local Postgres, then alembic migrations (reads .env)
 {% endif %}{% if use_expo %}pnpm web                            # Web dev server (Expo, :8081; sends /api and /auth to :8000)
-pnpm test:client && pnpm typecheck:client  # Client tests (web, node, iOS, Android), then type-check (MUST pass)
+pnpm test:client && pnpm typecheck:client && pnpm lint:client  # Client tests (web, node, iOS, Android), type-check, lint (MUST pass)
 pnpm export:web && pnpm test:a11y   # Static web build, then axe, keyboard, and title checks
 cd client && pnpm ios               # iOS simulator dev build (needs Xcode)
 {% endif %}```
@@ -49,7 +49,7 @@ cd client && pnpm ios               # iOS simulator dev build (needs Xcode)
 {% if auth_provider == 'google' %}- **Google sign-in:** The backend runs the whole sign-in (`app/routes/auth.py`). The browser holds only an HttpOnly session cookie. Never add a Google token, an agent key, or `localStorage` auth state to the frontend. Writes from the browser send `X-CSRF-Token`; requests with an `Authorization` header are {% if use_expo %}native-app (`Bearer mbl1.`) or agent-key{% else %}agent-key{% endif %} requests and skip the cookie.
 - **Agent keys:** The CLI and MCP server get a key from `{{ app_name }} login` (browser approval). Use `logout`, `keys list`, and `keys revoke` to manage keys. Never read, print, `cat`, or paste a key file (`*.agent-key`) into a chat or a log. Break-glass keys: README, "Break-glass keys".
 {% if use_expo %}- **Native sign-in:** iOS and Android use `/auth/mobile/*` and keep an `mbl1.` credential in SecureStore. It works only on route handlers listed in `NATIVE_APP_OPERATIONS` (`app/auth/mobile.py`). Before the app calls a new route, add its handler there and a test that one person cannot reach another person's data.
-- **Recipes:** Never install `expo-shell` (or `expo-contact-picker`, `mobile-purchases`): this app already has native sign-in. The web screens of `chat-ui`, `customer-auth`, `lifecycle-email`, and `stripe-checkout` are Vite-only for now. A recipe migration must chain to `alembic heads` (here `003`), not to `002`.
+- **Recipes:** Phone recipes (`expo-contact-picker`, `mobile-purchases`) install into `client/` and use this app's native sign-in; `expo-shell` no longer exists. `chat-ui`, `customer-auth`, `lifecycle-email`, and `stripe-checkout` have no screens for `client/` yet: install only their backend parts. A recipe migration must chain to `alembic heads` (here `003`), not to `002`.
 {% endif %}{% endif %}- **User identity:** UserProfile auto-provisions on first authenticated request. Timezone syncs from browser once (UTC → real timezone)
 - **Item isolation:** All item queries filter by `user_id` — users only see their own data
 - **Service layer:** Routes delegate to `app/services/` — keep routes thin
@@ -74,7 +74,7 @@ cd client && pnpm ios               # iOS simulator dev build (needs Xcode)
 {% if use_file_config %}4. Railway supplies its public domain. Set `[app].cors_origins` only when your app needs another origin.{% else %}4. **CORS_ORIGINS** must include your Railway domain after first deploy{% endif %}
 5. **Database:** Alembic manages schema via `railway.json` preDeployCommand. {% if use_file_config %}Keep `[app].auto_create_tables` false in production{% else %}Remove `AUTO_CREATE_TABLES=1` before production{% endif %}
 {% endif %}
-**CRITICAL: type-check before you push.** `expo export` does not type-check, so the Docker build passes with type errors. CI runs `npx tsc --noEmit` in `client/`{% if deploy_target == 'render' %}, and Render deploys only after CI passes{% endif %}. **Before every push, run** `pnpm typecheck:client`.
+**CRITICAL: type-check before you push.** `expo export` does not type-check, so the Docker build passes with type errors. CI runs `npx tsc --noEmit` and `pnpm run lint` in `client/`{% if deploy_target == 'render' %}, and Render deploys only after CI passes{% endif %}. **Before every push, run** `pnpm typecheck:client` and `pnpm lint:client`.
 {% if deploy_target == 'railway' %}
 ### Railway CVE scanner
 Railway's security scanner checks `pnpm-lock.yaml` (or `package-lock.json`) for CVEs BEFORE building. It blocks deploys for ANY vulnerable package — including transitive dev-only dependencies that never reach the production Docker image.

@@ -9,16 +9,49 @@
     "ios": "expo run:ios",
     "android": "expo run:android",
     "typecheck": "tsc --noEmit",
+    "lint": "expo lint",
     "test": "jest",
     "export:web": "expo export --platform web --output-dir dist && node scripts/after-export.mjs",
     "test:a11y": "playwright test"
   },
   "jest": {
     "projects": [
-      { "preset": "jest-expo/ios", "setupFiles": ["./tests/setup.ts"] },
-      { "preset": "jest-expo/android", "setupFiles": ["./tests/setup.ts"] },
-      { "preset": "jest-expo/web", "setupFiles": ["./tests/setup.ts"] },
-      { "preset": "jest-expo/node", "setupFiles": ["./tests/setup.ts"] }
+      {
+        "preset": "jest-expo/ios",
+        "setupFiles": ["./tests/setup.ts"],
+        "transformIgnorePatterns": [
+          "/node_modules/(?!(.pnpm|react-native|@react-native|@react-native-community|expo|@expo|@expo-google-fonts|react-navigation|@react-navigation|@sentry/react-native|native-base|standard-navigation|@rn-primitives))",
+          "/node_modules/react-native-reanimated/plugin/",
+          "/node_modules/@react-native/babel-preset/"
+        ]
+      },
+      {
+        "preset": "jest-expo/android",
+        "setupFiles": ["./tests/setup.ts"],
+        "transformIgnorePatterns": [
+          "/node_modules/(?!(.pnpm|react-native|@react-native|@react-native-community|expo|@expo|@expo-google-fonts|react-navigation|@react-navigation|@sentry/react-native|native-base|standard-navigation|@rn-primitives))",
+          "/node_modules/react-native-reanimated/plugin/",
+          "/node_modules/@react-native/babel-preset/"
+        ]
+      },
+      {
+        "preset": "jest-expo/web",
+        "setupFiles": ["./tests/setup.ts"],
+        "transformIgnorePatterns": [
+          "/node_modules/(?!(.pnpm|react-native|@react-native|@react-native-community|expo|@expo|@expo-google-fonts|react-navigation|@react-navigation|@sentry/react-native|native-base|standard-navigation|@rn-primitives))",
+          "/node_modules/react-native-reanimated/plugin/",
+          "/node_modules/@react-native/babel-preset/"
+        ]
+      },
+      {
+        "preset": "jest-expo/node",
+        "setupFiles": ["./tests/setup.ts"],
+        "transformIgnorePatterns": [
+          "/node_modules/(?!(.pnpm|react-native|@react-native|@react-native-community|expo|@expo|@expo-google-fonts|react-navigation|@react-navigation|@sentry/react-native|native-base|standard-navigation|@rn-primitives))",
+          "/node_modules/react-native-reanimated/plugin/",
+          "/node_modules/@react-native/babel-preset/"
+        ]
+      }
     ]
   },
   "dependencies": {
@@ -58,6 +91,8 @@
     "@testing-library/react-native": "14.1.1",
     "@types/jest": "30.0.0",
     "@types/react": "~19.3.0",
+    "eslint": "9.39.5",
+    "eslint-config-expo": "~58.0.4",
     "jest": "30.5.2",
     "jest-expo": "~58.0.17",
     "test-renderer": "^1.0.0",
