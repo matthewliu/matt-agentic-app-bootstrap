@@ -4,6 +4,7 @@ The generated suite plays Google with a local fake provider, so this test
 makes no network call apart from `pip install`.
 """
 
+import shutil
 import subprocess
 import sys
 
@@ -81,6 +82,34 @@ def test_generated_google_app_tests_pass(google_app):
     if (google_app / "client").is_dir():
         for suite in ("test_native_auth.py", "test_web_client.py", "test_migration_heads.py"):
             assert suite in collected, suite
+
+
+def test_generated_expo_app_tests_pass_with_a_web_build(google_app):
+    """With client/dist present, app.main serves the web build.
+
+    A route a test adds after import must still win, and an API path must
+    never reach the web build. The stub has the files that
+    `pnpm --filter client export:web` writes and that the server reads.
+    """
+    if not (google_app / "client").is_dir():
+        pytest.skip("Expo apps only")
+    dist = google_app / "client" / "dist"
+    assert not dist.exists()
+    (dist / "_expo" / "static" / "js").mkdir(parents=True)
+    (dist / "_expo" / "static" / "js" / "entry.js").write_text("console.log(1)")
+    (dist / "index.html").write_text("<h1>Landing</h1>")
+    (dist / "+not-found.html").write_text("<h1>Page not found</h1>")
+    try:
+        result = subprocess.run(
+            [str(google_app / ".venv" / "bin" / "pytest"), "tests/", "-q", "--tb=short"],
+            capture_output=True,
+            text=True,
+            cwd=str(google_app),
+            timeout=180,
+        )
+    finally:
+        shutil.rmtree(dist)
+    assert result.returncode == 0, f"{result.stdout}\n{result.stderr}"
 
 
 def test_generated_google_app_passes_ruff(google_app):

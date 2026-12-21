@@ -86,6 +86,30 @@ async def test_unknown_api_and_auth_paths_get_json_404(site):
         assert reply.json() == {"detail": "Not Found"}
 
 
+async def test_a_route_added_after_mount_still_wins(site):
+    # Recipes and tests add routes after app.main calls mount().
+    @site.get("/api/added-later")
+    async def added_later():
+        return {"ok": True}
+
+    @site.get("/added-later")
+    async def added_later_page():
+        return {"page": False}
+
+    assert (await _get(site, "/api/added-later")).json() == {"ok": True}
+    assert (await _get(site, "/added-later")).json() == {"page": False}
+    # The web build still serves the pages that no route takes.
+    assert "Sign in" in (await _get(site, "/login")).text
+
+
+async def test_only_get_reaches_the_web_build(site):
+    async with AsyncClient(transport=ASGITransport(app=site), base_url="https://x") as client:
+        for method in ("POST", "PUT", "DELETE", "HEAD"):
+            reply = await client.request(method, "/login")
+            assert reply.status_code == 404
+            assert "Sign in" not in reply.text
+
+
 async def test_bundles_are_cached_and_pages_are_revalidated(site):
     bundle = await _get(site, "/_expo/static/js/entry-abc.js")
     assert bundle.status_code == 200
@@ -138,5 +162,8 @@ async def test_other_hosts_are_never_indexed(site, public):
 
 async def test_missing_build_serves_nothing(tmp_path):
     served = FastAPI()
+    routes = list(served.routes)
+    default = served.router.default
     web_client.mount(served, tmp_path / "missing")
-    assert all(getattr(route, "path", "") != "/{path:path}" for route in served.routes)
+    assert served.routes == routes
+    assert served.router.default == default
