@@ -12,11 +12,13 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { ReactNode } from "react";
 
 import { SessionContext } from "./context";
+import { DEFAULT_STREAM_ACCEPT, streamText } from "./stream";
 import {
   ApiError,
   isAppPath,
   safeNextPath,
   type ApiRequest,
+  type ApiStreamRequest,
   type Session,
   type SessionStatus,
 } from "./types";
@@ -130,9 +132,43 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     [state.csrfToken],
   );
 
+  const apiStream = useCallback(
+    async (path: string, init: ApiStreamRequest = {}): Promise<AsyncIterable<string>> => {
+      if (!isAppPath(path)) throw new ApiError(400, "not_an_app_path");
+      const epoch = epochRef.current;
+      const method = init.method ?? "GET";
+      const accept = init.accept ?? DEFAULT_STREAM_ACCEPT;
+      const headers: Record<string, string> = {
+        Accept: accept,
+        "X-Timezone": Intl.DateTimeFormat().resolvedOptions().timeZone,
+      };
+      if (init.body !== undefined) headers["Content-Type"] = "application/json";
+      if (!SAFE_METHODS.has(method) && state.csrfToken) headers["X-CSRF-Token"] = state.csrfToken;
+
+      // The browser's fetch streams `response.body`, and the signal also stops the stream.
+      const response = await fetch(path, {
+        method,
+        headers,
+        body: init.body === undefined ? undefined : JSON.stringify(init.body),
+        credentials: "same-origin",
+        signal: init.signal,
+      });
+      if (!response.ok) {
+        const detail = await detailOf(response);
+        if (epoch === epochRef.current) {
+          if (response.status === 401) setState({ status: "signed_out" });
+          else if (response.status === 403 && detail === "not_allowed") setState({ status: "not_allowed" });
+        }
+        throw new ApiError(response.status, detail);
+      }
+      return streamText(response, accept);
+    },
+    [state.csrfToken],
+  );
+
   const value = useMemo<Session>(
-    () => ({ status: state.status, email: state.email, signIn, signOut, refresh, apiFetch }),
-    [state.status, state.email, signIn, signOut, refresh, apiFetch],
+    () => ({ status: state.status, email: state.email, signIn, signOut, refresh, apiFetch, apiStream }),
+    [state.status, state.email, signIn, signOut, refresh, apiFetch, apiStream],
   );
 
   return <SessionContext.Provider value={value}>{children}</SessionContext.Provider>;

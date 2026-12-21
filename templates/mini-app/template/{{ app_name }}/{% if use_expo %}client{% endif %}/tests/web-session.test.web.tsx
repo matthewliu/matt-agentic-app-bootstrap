@@ -153,6 +153,129 @@ describe("SessionProvider (web)", () => {
   });
 });
 
+/** A 200 reply whose body hands out `chunks`; enough of a streamed Response for apiStream. */
+function respondStream(contentType: string, chunks: string[]): Promise<Response> {
+  const queue = chunks.map((chunk) => new TextEncoder().encode(chunk));
+  return Promise.resolve({
+    status: 200,
+    ok: true,
+    headers: { get: (name: string) => (name.toLowerCase() === "content-type" ? contentType : null) },
+    body: {
+      cancel: async () => {},
+      getReader: () => ({
+        read: async () => {
+          const value = queue.shift();
+          return value === undefined ? { done: true, value: undefined } : { done: false, value };
+        },
+        cancel: async () => {},
+        releaseLock: () => {},
+      }),
+    },
+  } as unknown as Response);
+}
+
+async function readAll(chunks: AsyncIterable<string>): Promise<string> {
+  let text = "";
+  for await (const chunk of chunks) text += chunk;
+  return text;
+}
+
+describe("SessionProvider (web) apiStream", () => {
+  it("streams with the cookie, sends CSRF on a write, and never a bearer header", async () => {
+    const controller = new AbortController();
+    mockFetch((url) =>
+      url === "/auth/session" ? respond(200, SIGNED_IN) : respondStream("application/x-ndjson", ['{"a":1}\n', '{"b":2}\n']),
+    );
+    await renderSession();
+
+    let text = "";
+    await act(async () => {
+      const chunks = await session.apiStream("/api/ai/chat", {
+        method: "POST",
+        body: { message: "hi" },
+        accept: "application/x-ndjson",
+        signal: controller.signal,
+      });
+      text = await readAll(chunks);
+    });
+
+    expect(text).toBe('{"a":1}\n{"b":2}\n');
+    const call = calls.find((entry) => entry.url === "/api/ai/chat");
+    expect(headersOf(call).Accept).toBe("application/x-ndjson");
+    expect(headersOf(call)["X-CSRF-Token"]).toBe("csrf-123");
+    expect(headersOf(call).Authorization).toBeUndefined();
+    expect(call?.init.credentials).toBe("same-origin");
+    expect(call?.init.signal).toBe(controller.signal);
+    expect(call?.init.body).toBe(JSON.stringify({ message: "hi" }));
+  });
+
+  it("asks for text/event-stream by default and sends no CSRF token on a read", async () => {
+    mockFetch((url) => (url === "/auth/session" ? respond(200, SIGNED_IN) : respondStream("text/event-stream", ["data: x\n\n"])));
+    await renderSession();
+
+    await act(async () => {
+      expect(await readAll(await session.apiStream("/api/events"))).toBe("data: x\n\n");
+    });
+    const call = calls.find((entry) => entry.url === "/api/events");
+    expect(headersOf(call).Accept).toBe("text/event-stream");
+    expect(headersOf(call)["X-CSRF-Token"]).toBeUndefined();
+  });
+
+  it("throws ApiError and signs out on 401, as apiFetch does", async () => {
+    mockFetch((url) => (url === "/auth/session" ? respond(200, SIGNED_IN) : respond(401, { detail: "x" })));
+    await renderSession();
+
+    await act(async () => {
+      await expect(session.apiStream("/api/ai/chat", { method: "POST" })).rejects.toMatchObject({ status: 401 });
+    });
+    expect(session.status).toBe("signed_out");
+  });
+
+  it("refuses a reply of another media type before any text", async () => {
+    mockFetch((url) => (url === "/auth/session" ? respond(200, SIGNED_IN) : respondStream("text/html", ["<html>"])));
+    await renderSession();
+
+    await act(async () => {
+      await expect(
+        session.apiStream("/api/ai/chat", { method: "POST", accept: "application/x-ndjson" }),
+      ).rejects.toMatchObject({ status: 200, detail: "unexpected_content_type" });
+    });
+    expect(session.status).toBe("signed_in");
+  });
+
+  it("rejects when the caller aborts", async () => {
+    mockFetch((url, init) =>
+      url === "/auth/session"
+        ? respond(200, SIGNED_IN)
+        : new Promise<Response>((_, reject) => {
+            init.signal?.addEventListener("abort", () => reject(new DOMException("aborted", "AbortError")));
+          }),
+    );
+    await renderSession();
+    const controller = new AbortController();
+
+    await act(async () => {
+      const pending = session.apiStream("/api/ai/chat", { method: "POST", signal: controller.signal });
+      controller.abort();
+      await expect(pending).rejects.toMatchObject({ name: "AbortError" });
+    });
+  });
+
+  it("refuses another host before any request", async () => {
+    mockFetch(() => respond(200, SIGNED_IN));
+    await renderSession();
+    calls = [];
+
+    await act(async () => {
+      await expect(session.apiStream("//evil.example/api/x", { method: "POST" })).rejects.toMatchObject({
+        status: 400,
+        detail: "not_an_app_path",
+      });
+    });
+    expect(calls).toEqual([]);
+  });
+});
+
 describe("SessionProvider (web) races and targets", () => {
   it("does not let a session check that started before sign-out restore the session", async () => {
     let release: (value: Response) => void = () => {};
