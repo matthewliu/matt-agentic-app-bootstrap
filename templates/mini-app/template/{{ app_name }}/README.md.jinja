@@ -126,9 +126,10 @@ pnpm install
 # Web dev server on http://localhost:8081 (sends /api and /auth to FastAPI on :8000)
 pnpm web
 
-# Client tests (web, node, iOS, and Android) and the type check
+# Client tests (web, node, iOS, and Android), the type check, and lint
 pnpm test:client
 pnpm typecheck:client
+pnpm lint:client
 
 # Static web build in client/dist, then the accessibility tests (axe, keyboard, page titles)
 pnpm export:web

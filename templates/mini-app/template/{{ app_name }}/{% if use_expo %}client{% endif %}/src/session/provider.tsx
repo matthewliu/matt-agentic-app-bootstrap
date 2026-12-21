@@ -156,7 +156,7 @@ function revokeQuietly(origin: string, token: string) {
 type NativeState = { status: SessionStatus; email?: string };
 
 export function SessionProvider({ children }: { children: ReactNode }) {
-  const { config, error: configError } = useMemo(loadConfig, []);
+  const { config, error: configError } = useMemo(() => loadConfig(), []);
   const [state, setState] = useState<NativeState>({ status: config ? "loading" : "not_configured" });
   const tokenRef = useRef<string | null>(null);
   // Each sign-in and sign-out starts a new epoch. A reply that started in an

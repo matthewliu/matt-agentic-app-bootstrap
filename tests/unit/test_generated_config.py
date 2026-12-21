@@ -262,7 +262,9 @@ class TestCopierAnswers:
 class TestCorsOrigins:
     """KTD6: on Render, CORS derives from RENDER_EXTERNAL_URL unless CORS_ORIGINS is set."""
 
-    LOCALHOST_DEFAULTS = ["http://localhost:3000", "http://localhost:5173"]
+    # The Vite dev origin (5173) is gone: the Expo web dev server proxies
+    # /api and /auth, so the browser makes no cross-origin call in development.
+    LOCALHOST_DEFAULTS = ["http://localhost:3000"]
 
     @pytest.fixture
     def settings_cls(self, copier_copy, tmp_path, monkeypatch):

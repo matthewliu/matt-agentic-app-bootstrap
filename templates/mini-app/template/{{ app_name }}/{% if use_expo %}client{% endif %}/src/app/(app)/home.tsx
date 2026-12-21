@@ -6,7 +6,7 @@
  */
 
 import type { Metadata } from "expo-router/server";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { TextInput, View } from "react-native";
 import * as Label from "@rn-primitives/label";
 
@@ -33,18 +33,25 @@ export default function Home() {
   const [problem, setProblem] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
 
-  const load = useCallback(async () => {
-    try {
-      setItems(await apiFetch<Item[]>("/api/items"));
-      setProblem(null);
-    } catch (error) {
-      if (!(error instanceof ApiError) || error.status !== 401) setProblem("Could not load your items. Try again.");
-    }
-  }, [apiFetch]);
-
+  // State changes only in the reply callbacks, never during the effect run.
+  // A reply that arrives after unmount or a new apiFetch is dropped.
   useEffect(() => {
-    void load();
-  }, [load]);
+    let current = true;
+    apiFetch<Item[]>("/api/items").then(
+      (list) => {
+        if (!current) return;
+        setItems(list);
+        setProblem(null);
+      },
+      (error: unknown) => {
+        if (!current) return;
+        if (!(error instanceof ApiError) || error.status !== 401) setProblem("Could not load your items. Try again.");
+      },
+    );
+    return () => {
+      current = false;
+    };
+  }, [apiFetch]);
 
   // Enter and the Add button share this guard. The ref blocks a second add
   // before React re-renders. No add before the list loads, so the first

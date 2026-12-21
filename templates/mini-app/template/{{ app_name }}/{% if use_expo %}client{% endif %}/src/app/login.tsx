@@ -90,8 +90,16 @@ export default function Login() {
         aria-busy={busy}
         className="border-signin-border bg-signin-bg"
       >
-        {/* Decorative: the button text names the action. */}
-        <Image source={require("../../assets/google-g.png")} alt="" aria-hidden className="h-5 w-5" />
+        {/* Decorative: the button text names the action. The size is an
+            explicit style: React Native Web ignores a className size on
+            Image, so the 78 px source showed at full size. 20 px is the
+            Google brand mark size, not a theme value. */}
+        <Image
+          source={require("../../assets/google-g.png")}
+          alt=""
+          aria-hidden
+          style={{ width: 20, height: 20 }}
+        />
         <Text className="text-signin-ink">Sign in with Google</Text>
       </Button>
       <Text variant="small">Use a Google account approved by the app operator.</Text>
