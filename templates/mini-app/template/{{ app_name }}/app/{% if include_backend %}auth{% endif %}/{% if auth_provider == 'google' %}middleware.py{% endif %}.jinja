@@ -1,6 +1,6 @@
 """Auth for {{ app_name }}: Google sign-in for people, agent keys for agents.
 
-Two kinds of caller reach the protected API, and they never mix:
+{% if use_expo %}Three{% else %}Two{% endif %} kinds of caller reach the protected API, and they never mix:
 
 * **People** sign in with Google in a browser (app/routes/auth.py). The
   backend keeps a signed, HttpOnly session cookie. No Google token reaches
@@ -9,12 +9,17 @@ Two kinds of caller reach the protected API, and they never mix:
   `Authorization: Bearer agk.<id>.<secret>` plus the actor header. See
   app/auth/agent_keys.py. A Google ID token, a Google access token, or a
   Logto token is never accepted.
-
+{% if use_expo %}* **The native app** (iOS and Android) sends `Authorization: Bearer mbl1...`
+  after the person signs in with Google in the system browser. It works only
+  on the API routes listed in app/auth/mobile.py (NATIVE_APP_OPERATIONS).
+{% endif %}
 `validate_token` decides every protected request in this order:
 
 1. 503 `auth_not_configured` while a required setting is missing or invalid
    (see `missing_settings`). No request gets data, whatever it sends.
-2. If an Authorization header is present, it alone decides (agent key
+2. If an Authorization header is present, it alone decides ({% if use_expo %}`Bearer mbl1.`
+   goes to the native app check in app/auth/mobile.py; any other value to the
+   {% endif %}agent key
    checks). The session cookie is ignored on that request, with no fallback.
    Only a key whose ID is not in AGENT_CREDENTIALS reads the database.
 3. Otherwise the session decides: 401 `not_authenticated`, 401
@@ -37,8 +42,11 @@ from urllib.parse import urlsplit
 from fastapi import Depends, HTTPException, Request
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.auth import agent_keys, key_store
+from app import telemetry
+from app.auth import agent_keys, key_store{% if use_expo %}, mobile{% endif %}
 from app.config import auth_settings
+{% if use_file_config %}from app.config_files import is_hosted
+{% endif -%}
 from app.db.engine import get_db
 
 APP_SLUG = "{{ app_name }}"
@@ -86,7 +94,7 @@ def base_url() -> str | None:
     `https://Host.Example:443` gives `https://host.example`, and the form
     CSRF check (`check_form_csrf`) matches the browser's Origin.
     """
-    raw = auth_settings.app_base_url.strip() or auth_settings.render_external_url.strip()
+    raw = auth_settings.app_base_url.strip() or {% if use_file_config %}auth_settings.hosting_origin{% else %}auth_settings.render_external_url.strip(){% endif %}
     if not raw:
         return None
     try:
@@ -98,7 +106,9 @@ def base_url() -> str | None:
         return None
     if parts.username or parts.password:
         return None
-    if parts.scheme == "https" or (parts.scheme == "http" and parts.hostname in LOCAL_HOSTS):
+{% if use_file_config %}    if is_hosted() and parts.scheme != "https":
+        return None
+{% endif %}    if parts.scheme == "https" or (parts.scheme == "http" and parts.hostname in LOCAL_HOSTS):
         # `hostname` is lowercase and has no brackets around an IPv6 address.
         host = f"[{parts.hostname}]" if ":" in parts.hostname else parts.hostname
         if port is not None and port != DEFAULT_PORTS[parts.scheme]:
@@ -270,6 +280,13 @@ async def _agent_key_claims(request: Request, authorization: str, db: AsyncSessi
         )
     except agent_keys.AgentKeyRejected as exc:
         reject(exc.status, exc.detail, auth_method="agent_key", key_id=exc.key_id)
+    labels = request.headers.getlist(telemetry.AGENT_CALLER_HEADER)
+    caller_kind: telemetry.CallerKind = "unknown"
+    if labels == ["cli"]:
+        caller_kind = "cli"
+    elif labels == ["mcp"]:
+        caller_kind = "mcp"
+    telemetry.publish_authenticated_actor(claims["sub"], caller_kind, email=claims["email"])
     if claims["agent_key_source"] == "database":
         await key_store.record_use(db, claims["agent_key_id"], now)
     log_decision(auth_method="agent_key", sub=claims["sub"], decision="200:ok_agent_key",
@@ -300,11 +317,15 @@ def session_claims(request: Request, *, check_csrf: bool) -> dict:
     if email not in allowed_emails():
         session.clear()
         reject(403, "not_allowed", auth_method="session", sub=user_id)
-    if check_csrf and request.method.upper() not in SAFE_METHODS:
+    needs_csrf = request.method.upper() not in SAFE_METHODS
+    if check_csrf and needs_csrf:
         sent = request.headers.get(CSRF_HEADER, "")
         if not sent.isascii() or not hmac.compare_digest(sent, csrf):
             reject(403, "csrf_failed", auth_method="session", sub=user_id)
 
+    # Form posts publish after their separate CSRF check.
+    if check_csrf or not needs_csrf:
+        telemetry.publish_authenticated_actor(user_id, "web", email=email)
     return {
         "sub": user_id,
         "email": email,
@@ -338,6 +359,10 @@ def check_form_csrf(request: Request, sent: str | None, *, sub: str) -> None:
         and hmac.compare_digest(sent, csrf)
     ):
         reject(403, "csrf_failed", auth_method="session", sub=sub)
+    email = request.session.get(SESSION_EMAIL)
+    telemetry.publish_authenticated_actor(
+        sub, "web", email=email if isinstance(email, str) else None,
+    )
 
 
 # ---------------------------------------------------------------------------
@@ -353,7 +378,14 @@ async def validate_token(request: Request, db: AsyncSession = Depends(get_db)) -
     require_configured()
     authorization = request.headers.get("authorization")
     if authorization is not None:
-        return await _agent_key_claims(request, authorization, db)
+{% if use_expo %}        # The native app's credential (app/auth/mobile.py): only routes that opt in.
+        if mobile.is_native_authorization(authorization):
+            claims = await mobile.native_claims(
+                request, authorization, db, allowed_emails=allowed_emails()
+            )
+            telemetry.publish_authenticated_actor(claims["sub"], "mobile", email=claims["email"])
+            return claims
+{% endif %}        return await _agent_key_claims(request, authorization, db)
     claims = session_claims(request, check_csrf=True)
     log_decision(auth_method="session", sub=claims["sub"], decision="200:ok_session")
     return claims

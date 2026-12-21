@@ -1,0 +1,393 @@
+"""Native app sign-in: PKCE-bound codes and sliding app sessions.
+
+The iOS and Android builds of the client sign in through the same Google
+browser flow as the web app, then hold their own credential:
+
+1. The app opens `/auth/mobile/authorize` in the system browser with a PKCE
+   challenge and a `state` value (app/routes/mobile_auth.py).
+2. The person signs in with Google and confirms on a page of this app.
+3. The backend redirects to the app's own scheme with a one-time code. The
+   code lives two minutes and works only with the matching PKCE verifier.
+4. The app sends the code and the verifier to `/auth/mobile/token` and gets
+   a credential, `mbl1.<random>`, which it keeps in the device secure store.
+
+Rules for the credential:
+
+* Only its sha256 is stored. It is never logged.
+* A session lasts 30 days after its last use and at most 90 days after
+  sign-in. The expiry is written at most once an hour, so the idle limit is
+  between 30 days minus one hour and 30 days. There is no refresh token.
+* It works only on API routes whose handler is in NATIVE_APP_OPERATIONS
+  (per-route opt-in). Every other route refuses it with 403
+  `native_route_not_allowed`, also under /api. It never acts as a browser
+  session or an agent key.
+* The allowlist is checked on every request. A request from a removed email
+  revokes the session.
+"""
+
+import base64
+import hashlib
+import re
+import secrets
+from dataclasses import dataclass
+from datetime import UTC, datetime, timedelta
+{% if use_file_config %}from typing import ClassVar
+{% endif %}
+from fastapi import HTTPException, Request
+{% if not use_file_config %}from pydantic_settings import BaseSettings
+{% endif %}from sqlalchemy import delete, insert, or_, select, update
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app import telemetry
+{% if use_file_config %}from app.config_files import FileConfigSettings
+{% endif %}from app.db.models import MobileAuthCode, MobileSession
+
+CODE_TTL = timedelta(minutes=2)
+SESSION_IDLE = timedelta(days=30)
+SESSION_CAP = timedelta(days=90)
+# The expiry moves forward at most this often per session, so most requests
+# do not write to the database.
+EXTEND_INTERVAL = timedelta(hours=1)
+TOKEN_PREFIX = "mbl1."
+CODE_PATTERN = re.compile(r"[A-Za-z0-9_-]{43}")
+VERIFIER_PATTERN = re.compile(r"[A-Za-z0-9._~-]{43,128}")
+STATE_PATTERN = re.compile(r"[A-Za-z0-9_-]{32,128}")
+# The client checks the same scheme rule (client/src/session/native-flow.ts).
+REDIRECT_PATTERN = re.compile(r"[a-z][a-z0-9-]*(?:\.[a-z0-9][a-z0-9-]*){2,}://oauth/callback")
+
+# Each API route the native app may call, as `<module>:<function>` of the
+# route's handler. A route that is not listed refuses the native credential.
+# The handler decides, not the operation ID: FastAPI does not require unique
+# operation IDs, so a later route that reuses a name gets no access.
+# To let the app call a new route, add its handler here, and add a test that
+# one person's credential cannot read or change another person's data on it.
+NATIVE_APP_OPERATIONS = frozenset(
+    {
+        "app.routes.items:list_items",
+        "app.routes.items:get_item",
+        "app.routes.items:create_item",
+        "app.routes.items:update_item",
+        "app.routes.items:delete_item",
+    }
+)
+
+
+{% if use_file_config %}class MobileSettings(FileConfigSettings):
+    """Native app sign-in policy in [mobile]."""
+
+    config_section: ClassVar[str] = "mobile"
+
+{% else %}class MobileSettings(BaseSettings):
+    """Native app sign-in settings, from the environment and this app's `.env`."""
+
+{% endif %}    # The app's callback, `<scheme>://oauth/callback`. The scheme is in
+    # client/app.json. Change both together. Empty turns native sign-in off.
+    mobile_redirect_uri: str = "{{ mobile_app_id }}://oauth/callback"
+{% if not use_file_config %}
+    model_config = {
+        "env_file": ".env",
+        "env_file_encoding": "utf-8",
+        "extra": "ignore",
+    }
+{% endif %}
+
+mobile_settings = MobileSettings()
+
+
+@dataclass(frozen=True)
+class NativeSession:
+    actor: str
+    email: str
+    expires_at: datetime
+
+
+def _log(*, sub: str | None, decision: str) -> None:
+    # Imported here: app.auth.middleware imports this module.
+    from app.auth.middleware import log_decision
+
+    log_decision(auth_method="native", sub=sub, decision=decision)
+
+
+def as_utc(value: datetime) -> datetime:
+    """An aware UTC datetime. SQLite returns naive values, which are UTC."""
+    return value.replace(tzinfo=UTC) if value.tzinfo is None else value.astimezone(UTC)
+
+
+def redirect_uri() -> str:
+    """The configured callback, or 503 `mobile_auth_not_configured`."""
+    uri = mobile_settings.mobile_redirect_uri.strip()
+    if len(uri) > 200 or not REDIRECT_PATTERN.fullmatch(uri):
+        raise HTTPException(503, "mobile_auth_not_configured")
+    return uri
+
+
+def _digest(value: str) -> str:
+    return hashlib.sha256(value.encode("ascii")).hexdigest()
+
+
+def _challenge(verifier: str) -> str:
+    checksum = hashlib.sha256(verifier.encode("ascii")).digest()
+    return base64.urlsafe_b64encode(checksum).decode("ascii").rstrip("=")
+
+
+def _bearer(authorization: str) -> str:
+    parts = authorization.split(maxsplit=1)
+    if len(parts) == 2 and parts[0].lower() == "bearer":
+        return parts[1]
+    return ""
+
+
+def is_native_authorization(authorization: str) -> bool:
+    """True for `Bearer mbl1...`. Chooses the native branch before agent keys."""
+    return _bearer(authorization).startswith(TOKEN_PREFIX)
+
+
+def _token_hash(authorization: str) -> str:
+    token = _bearer(authorization)
+    if not token.startswith(TOKEN_PREFIX) or not CODE_PATTERN.fullmatch(
+        token[len(TOKEN_PREFIX):]
+    ):
+        raise HTTPException(401, "invalid_native_session")
+    return _digest(token)
+
+
+def _route_opted_in(request: Request) -> bool:
+    """True when the matched route is listed in NATIVE_APP_OPERATIONS and is under /api/.
+
+    The path comes from the request, not the route: FastAPI versions differ in
+    whether a route's `path` includes its router prefix.
+    """
+    endpoint = getattr(request.scope.get("route"), "endpoint", None)
+    if endpoint is None:
+        return False
+    handler = f"{endpoint.__module__}:{endpoint.__qualname__}"
+    path = request.url.path
+    root_path = request.scope.get("root_path", "").rstrip("/")
+    if root_path and path.startswith(root_path + "/"):
+        path = path[len(root_path):]
+    return handler in NATIVE_APP_OPERATIONS and path.startswith("/api/")
+
+
+# ---------------------------------------------------------------------------
+# Codes
+# ---------------------------------------------------------------------------
+
+
+async def issue_code(db: AsyncSession, *, challenge: str, actor: str, email: str) -> str:
+    if len(actor) > 300 or len(email) > 320:
+        raise HTTPException(403, "mobile_account_not_supported")
+    code = secrets.token_urlsafe(32)
+    now = datetime.now(UTC)
+
+    # Each approval also removes old rows, so no separate cleanup job is needed.
+    await db.execute(delete(MobileAuthCode).where(MobileAuthCode.expires_at <= now))
+    await db.execute(
+        delete(MobileSession).where(
+            or_(MobileSession.expires_at <= now, MobileSession.revoked_at.is_not(None))
+        )
+    )
+    await db.execute(
+        insert(MobileAuthCode).values(
+            code_hash=_digest(code),
+            challenge=challenge,
+            actor=actor,
+            email=email,
+            expires_at=now + CODE_TTL,
+        )
+    )
+    await db.commit()
+    return code
+
+
+async def exchange_code(
+    db: AsyncSession, *, code: str, verifier: str, allowed_emails: frozenset[str]
+) -> str:
+    """Trade a code and its PKCE verifier for a new credential. Each code works once."""
+    if not CODE_PATTERN.fullmatch(code) or not VERIFIER_PATTERN.fullmatch(verifier):
+        raise HTTPException(400, "invalid_mobile_grant")
+    now = datetime.now(UTC)
+    result = await db.execute(
+        delete(MobileAuthCode)
+        .where(
+            MobileAuthCode.code_hash == _digest(code),
+            MobileAuthCode.challenge == _challenge(verifier),
+            MobileAuthCode.expires_at > now,
+        )
+        .returning(MobileAuthCode.actor, MobileAuthCode.email)
+    )
+    grant = result.one_or_none()
+    if grant is None:
+        raise HTTPException(400, "invalid_mobile_grant")
+    if grant.email not in allowed_emails:
+        # The code is used up even if the allowlist admits the email again later.
+        await db.commit()
+        raise HTTPException(403, "not_allowed")
+
+    token = TOKEN_PREFIX + secrets.token_urlsafe(32)
+    await db.execute(
+        insert(MobileSession).values(
+            token_hash=_digest(token),
+            actor=grant.actor,
+            email=grant.email,
+            created_at=now,
+            last_used_at=now,
+            expires_at=now + SESSION_IDLE,
+        )
+    )
+    # The code delete and the session insert commit together. Two exchanges of
+    # one code cannot both delete it.
+    await db.commit()
+    _log(sub=grant.actor, decision="200:native_session_issued")
+    telemetry.publish_authenticated_actor(grant.actor, "mobile", email=grant.email)
+    return token
+
+
+# ---------------------------------------------------------------------------
+# Sessions
+# ---------------------------------------------------------------------------
+
+
+async def extend(
+    db: AsyncSession, token_hash: str, *, created_at: datetime, now: datetime
+) -> datetime | None:
+    """Move the expiry to 30 days after `now`, capped at 90 days after sign-in.
+
+    One conditional UPDATE. It matches only a session that is not revoked,
+    not expired, and not used in the last EXTEND_INTERVAL. So a revoked
+    session stays revoked, and an older request that overlaps a newer one
+    cannot move `last_used_at` or the expiry backwards.
+
+    Returns the expiry that now applies: the new one, or the stored one when
+    another request extended the session first. Returns None when the session
+    was revoked or expired in the meantime.
+    """
+    new_expiry = min(now + SESSION_IDLE, as_utc(created_at) + SESSION_CAP)
+    result = await db.execute(
+        update(MobileSession)
+        .where(
+            MobileSession.token_hash == token_hash,
+            MobileSession.revoked_at.is_(None),
+            MobileSession.expires_at > now,
+            MobileSession.last_used_at <= now - EXTEND_INTERVAL,
+        )
+        .values(last_used_at=now, expires_at=new_expiry)
+        .execution_options(synchronize_session=False)
+    )
+    await db.commit()
+    if result.rowcount == 1:
+        return new_expiry
+    # Nothing updated: read what is committed now.
+    stored = (
+        await db.execute(
+            select(MobileSession.expires_at).where(
+                MobileSession.token_hash == token_hash, MobileSession.revoked_at.is_(None)
+            )
+        )
+    ).scalar_one_or_none()
+    if stored is None or as_utc(stored) <= now:
+        return None
+    return as_utc(stored)
+
+
+@dataclass(frozen=True)
+class RevokedSession:
+    actor: str
+    email: str
+    # The session was usable until this sign-out: not expired, under the
+    # 90-day cap, and its email still allowed.
+    was_valid: bool
+
+
+async def _revoke_hash(
+    db: AsyncSession, token_hash: str, now: datetime, *, allowed_emails: frozenset[str]
+) -> RevokedSession | None:
+    result = await db.execute(
+        update(MobileSession)
+        .where(MobileSession.token_hash == token_hash, MobileSession.revoked_at.is_(None))
+        .values(revoked_at=now)
+        .returning(
+            MobileSession.actor,
+            MobileSession.email,
+            MobileSession.created_at,
+            MobileSession.expires_at,
+        )
+        .execution_options(synchronize_session=False)
+    )
+    row = result.one_or_none()
+    await db.commit()
+    if row is None:
+        return None
+    was_valid = (
+        as_utc(row.expires_at) > now
+        and now < as_utc(row.created_at) + SESSION_CAP
+        and row.email in allowed_emails
+    )
+    return RevokedSession(actor=row.actor, email=row.email, was_valid=was_valid)
+
+
+async def use_session(
+    db: AsyncSession, authorization: str, *, allowed_emails: frozenset[str]
+) -> NativeSession:
+    """Check a native credential and count the request as use. Raises on failure."""
+    token_hash = _token_hash(authorization)
+    now = datetime.now(UTC)
+    row = (
+        await db.execute(
+            select(
+                MobileSession.actor,
+                MobileSession.email,
+                MobileSession.created_at,
+                MobileSession.last_used_at,
+                MobileSession.expires_at,
+            ).where(MobileSession.token_hash == token_hash, MobileSession.revoked_at.is_(None))
+        )
+    ).one_or_none()
+    if row is None:
+        raise HTTPException(401, "invalid_native_session")
+    expires_at = as_utc(row.expires_at)
+    if expires_at <= now or now >= as_utc(row.created_at) + SESSION_CAP:
+        raise HTTPException(401, "invalid_native_session")
+    # Rechecked on every request, so removing an email ends that access at once.
+    if row.email not in allowed_emails:
+        await _revoke_hash(db, token_hash, now, allowed_emails=allowed_emails)
+        raise HTTPException(403, "not_allowed")
+    if now - as_utc(row.last_used_at) >= EXTEND_INTERVAL:
+        extended = await extend(db, token_hash, created_at=row.created_at, now=now)
+        if extended is None:
+            # Revoked (sign-out or allowlist check) or expired while this request ran.
+            raise HTTPException(401, "invalid_native_session")
+        expires_at = extended
+    return NativeSession(actor=row.actor, email=row.email, expires_at=expires_at)
+
+
+async def native_claims(
+    request: Request, authorization: str, db: AsyncSession, *, allowed_emails: frozenset[str]
+) -> dict:
+    """Claims for a native app request on an opted-in route, or raise."""
+    actor = None
+    try:
+        redirect_uri()
+        if not _route_opted_in(request):
+            raise HTTPException(403, "native_route_not_allowed")
+        session = await use_session(db, authorization, allowed_emails=allowed_emails)
+        actor = session.actor
+    except HTTPException as error:
+        _log(sub=actor, decision=f"{error.status_code}:{error.detail}")
+        raise
+    _log(sub=actor, decision="200:ok_native")
+    return {
+        "sub": session.actor,
+        "email": session.email,
+        "auth_method": "native",
+        "scopes": ["read", "write"],
+        "scope": "read write",
+    }
+
+
+async def revoke(
+    db: AsyncSession, authorization: str, *, allowed_emails: frozenset[str]
+) -> RevokedSession | None:
+    """End the session of this credential. None if it is unknown or already ended."""
+    return await _revoke_hash(
+        db, _token_hash(authorization), datetime.now(UTC), allowed_emails=allowed_emails
+    )

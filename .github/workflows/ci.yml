@@ -60,10 +60,19 @@ jobs:
           "$RUNNER_TEMP/bootstrap-venv/bin/agentic-app-bootstrap" create-app wheel-smoke \
             --no-github --no-deploy
           test -f wheel-smoke/app/main.py
-          test -f wheel-smoke/frontend/src/App.tsx
+          test -f wheel-smoke/client/src/app/_layout.tsx
+          test -f wheel-smoke/client/.env.example
+          test ! -e wheel-smoke/frontend
           test -f wheel-smoke/render.yaml
           test -f wheel-smoke/.github/workflows/ci.yml
           test -f wheel-smoke/.copier-answers.yml
+          "$RUNNER_TEMP/bootstrap-venv/bin/agentic-app-bootstrap" create-app wheel-vite \
+            --frontend vite --no-github --no-deploy
+          test -f wheel-vite/frontend/src/App.tsx
+          test -f wheel-vite/frontend/src/main.tsx
+          test -f wheel-vite/frontend/src/design/tokens.ts
+          test -f wheel-vite/.copier-answers.yml
+          test ! -e wheel-vite/client
           "$RUNNER_TEMP/bootstrap-venv/bin/agentic-app-bootstrap" list-apps |
             python -c 'import json, pathlib, sys; assert pathlib.Path(json.load(sys.stdin)["scanned_dir"]) == pathlib.Path.cwd()'
 
@@ -81,6 +90,22 @@ jobs:
 
     steps:
       - uses: actions/checkout@v4
+
+      # tests/unit/test_vite_parity.py renders the template at this commit
+      # (VITE_PARITY_BASE in that file; keep both values equal). The shallow
+      # checkout does not have it. GitHub serves a commit by its full ID,
+      # also after the branch that held it is merged and deleted, because
+      # the pull request ref keeps it. Only a repo that sets the repository
+      # variable VITE_PARITY_REQUIRED to 1 has the commit. A copy with its
+      # own history leaves the variable unset, so it skips the fetch, and
+      # the parity test skips there.
+      - name: Warn that the Vite parity test will skip
+        if: vars.VITE_PARITY_REQUIRED != '1'
+        run: echo "::warning::The Vite parity test skips because the repository variable VITE_PARITY_REQUIRED is not 1."
+
+      - name: Fetch the Vite parity baseline
+        if: vars.VITE_PARITY_REQUIRED == '1'
+        run: git fetch --no-tags --depth=1 origin 16c3b08500997a7e9346463c79dd68d7761fa35a
 
       - uses: actions/setup-python@v5
         with:
@@ -107,3 +132,7 @@ jobs:
       - name: pytest
         run: pytest -q
         timeout-minutes: 20
+        env:
+          # With the repository variable set, the Vite parity test fails, not
+          # skips, when the baseline is missing. Without it, this is empty.
+          VITE_PARITY_REQUIRED: ${{ vars.VITE_PARITY_REQUIRED == '1' && '1' || '' }}

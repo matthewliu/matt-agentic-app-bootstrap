@@ -1,6 +1,6 @@
 # Agentic App Bootstrap (`agentic-app-bootstrap`)
 
-`agentic-app-bootstrap` is a Python CLI and a Copier template. One command creates a new FastAPI app with Google sign-in, a React frontend, a CLI, an MCP server, tests, CI, and a Render Blueprint. This repo is not a deployable app. Read `README.md` for the user view and `PRODUCT.md` for scope.
+`agentic-app-bootstrap` is a Python CLI and a Copier template. One command creates a new FastAPI app with Google sign-in, an Expo frontend for the web, iOS, and Android, a CLI, an MCP server, tests, CI, and a Render Blueprint. This repo is not a deployable app. Read `README.md` for the user view and `PRODUCT.md` for scope.
 
 This file is the project guide for every coding agent. `CLAUDE.md` imports it (`@AGENTS.md`), so add rules here, not there.
 
@@ -36,7 +36,8 @@ python3 -m venv .venv && .venv/bin/pip install -e ".[dev]"     # needs 3.12+; el
 | Sign-in | Google OpenID Connect, server-side, signed HttpOnly session cookie, `AUTH_ALLOWED_EMAILS` allowlist | `--auth-provider logto` (supported; self-hosted Logto) |
 | Agent auth | Per-app agent keys (`agk.<id>.<secret>`). A person runs `<app> login` and approves in the browser; the key hash goes in the app's `agent_keys` table. `AGENT_CREDENTIALS` holds break-glass and headless keys. | Logto M2M client credentials |
 | Data | One Postgres per app | — |
-| Design | One token file per app: `frontend/src/design/tokens.ts`, explained in the app's `DESIGN.md` | — |
+| Frontend | Expo universal app in `client/` (web, iOS, Android from one React Native + React Native Web codebase). Needs Google sign-in and a database. | `--frontend vite` (web only, in `frontend/`; also the Logto default), `--no-frontend` |
+| Design | One token file per app: `client/src/design/tokens.ts` (Expo) or `frontend/src/design/tokens.ts` (Vite), explained in the app's `DESIGN.md` | — |
 
 Render became the default on 2026-11-05 after Railway's October 2026 environment-variable incident. Google sign-in became the default on 2026-11-10 (PR #10). Sign-in and hosting are independent choices since PR #12.
 
@@ -46,6 +47,7 @@ Render became the default on 2026-11-05 after Railway's October 2026 environment
 - Never accept a Google token as a machine credential. Agents use agent keys only.
 - The CLI login (`/auth/cli/*`) follows the RFC 8628 device flow. Keep these: the person types the code (the page ignores `?user_code=`), each code works once and expires in 10 minutes, a key acts only for the person who approved it, and every request rechecks the allowlist. Never store or log a key or a `device_code` in plain text. See `docs/agent-auth-contract.md` and `docs/SECURITY.md`.
 - Protected routes return 503 `auth_not_configured` until the operator sets the Google settings. Do not weaken this.
+- Expo native sign-in (`/auth/mobile/*`) uses PKCE, a single-use 2-minute code, and a hashed `mbl1.` credential. The credential works only on routes listed by handler in `NATIVE_APP_OPERATIONS` (`app/auth/mobile.py`). Do not add CLI-login, agent-key, or admin routes to that list.
 - Never put a literal secret `value` in `render.yaml`. Keep `ipAllowList: []` on databases. The generated `tests/unit/test_render_blueprint.py` checks both.
 - Logto apps share one Logto tenant for people; tokens, clients, agent credentials, and allowlists stay per-app. See `docs/SECURITY.md`.
 
@@ -55,8 +57,10 @@ Render became the default on 2026-11-05 after Railway's October 2026 environment
 - **The deploy target comes from command-line flags only.** No env var or `.env` value selects Railway. `--no-railway` or `--railway-workspace` on the command line still select Railway, so existing agent scripts keep working.
 - **The Copier default for `auth_provider` stays `logto`.** The CLI passes `google`. This stops `copier update` from changing old apps.
 - **`AGENTS.md` is the agent guide, here and in generated apps. `CLAUDE.md` only imports it.** Codex and Muse read `AGENTS.md` first, and Muse ignores `CLAUDE.md` when both exist, so a rule kept only in `CLAUDE.md` reaches Claude alone. Generated `AGENTS.md` for a Render app must stay under 100 lines. `tests/unit/test_claude_scaffolding.py` checks that shape for both sign-in options, with and without a frontend. Railway apps with a frontend are over the limit.
-- **Design values live only in the app's `frontend/src/design/tokens.ts`.** `tailwind.config.ts` reads it; tests reject hex colors in `index.css`.
+- **Design values live only in the app's token file** (`client/src/design/tokens.ts` or `frontend/src/design/tokens.ts`). `tailwind.config.ts` reads it. Tests reject hex colors outside the token files (Expo) or in `index.css` (Vite).
+- **Keep Vite output byte-identical when you change the template for Expo.** Gate Expo text with inline `{% if use_expo %}` tags, as for Logto. `tests/unit/test_vite_parity.py` compares a Vite app with one made at `VITE_PARITY_BASE`; run it with `VITE_PARITY_REQUIRED=1`, as CI does, or it skips without that commit. CI requires it only when the repository variable `VITE_PARITY_REQUIRED` is `1`; a copy without the baseline history leaves the variable unset. The Copier default for `frontend_framework` stays `vite`; the CLI passes `expo` for Google apps. This stops `copier update` from changing old apps.
 - **Diagrams use the `diagram-design` skill, never Mermaid.** Each diagram is a `.html` source plus an exported `.svg` in `docs/diagrams/`. The style is `docs/diagrams/diagram-style.md` (marker: `.diagram-design`). Some diagrams also ship in the template; `tests/unit/test_template_diagrams.py` fails when the copies differ.
+- **Before you merge a PR, run CI on it against the current main.** If another PR merged after its last CI run, update the branch and wait for CI to pass. Reason: two PRs that pass alone can fail together.
 - **Mocks do not prove a CLI integration.** Run one live smoke test for a change to `gh`, `render`, or `railway` calls. See `.claude/memory/testing.md`.
 - **Railway runs on `railway login` only.** The CLI never loads a `RAILWAY_*` line from `./.env`, and it removes `RAILWAY_TOKEN` and `RAILWAY_API_TOKEN` from every `railway` call (`railway.railway_env`). The workspace comes only from `--railway-workspace`, or from the state file on `--resume`. Do not add a Railway token setting.
 - **No owner-specific defaults.** Other people run this CLI. The Logto domain and endpoint, the keystore path, and the GitHub owner come from flags, `.env`, or the logged-in CLI. The Railway workspace comes only from `--railway-workspace` (or the state file on `--resume`). None has a built-in value.

@@ -7,7 +7,7 @@ This guide explains why each app from `agentic-app-bootstrap` has its shape, and
 Every app must be usable by a person and by an AI agent, with the same rules for both. That goal decides the architecture:
 
 - **One typed API is the only way in.** FastAPI checks the data of each request with Pydantic models. It also publishes an OpenAPI description at `/docs`. A person, a script, and an agent all see the same contract.
-- **Three doors, one set of rules.** The web app, the CLI, and the MCP server all call the same HTTP API. None of them opens the database. So sign-in, per-user data, and input checks apply the same way to every caller.
+- **Three doors, one set of rules.** The app for people (a website, plus iOS and Android apps by default), the CLI, and the MCP server all call the same HTTP API. None of them opens the database. So sign-in, per-user data, and input checks apply the same way to every caller.
 - **Agents get their own credential.** People sign in with Google. Agents use an agent key that the app owner issues for one person. A Google token never works as an agent credential.
 - **Agents start with read access.** An agent key reads only, unless the owner allows writes. The MCP server offers read tools only, unless the owner turns on writes. Delete is never an MCP tool.
 - **Python for the backend.** Every app's backend is Python. FastAPI checks request types and makes the OpenAPI page with little code.
@@ -27,13 +27,14 @@ Every app must be usable by a person and by an AI agent, with the same rules for
 | `app/auth/` | Sign-in checks for people (session cookie) and agents (agent keys) |
 | `app/cli/` | The CLI. `operations.py` holds the typed operations that the CLI and the MCP server share. `client.py` is the only HTTP client. |
 | `app/mcp_server/` | The MCP server (`<app>-mcp`), which runs over stdio |
-| `frontend/` | The React web app. `src/design/tokens.ts` holds all colors, fonts, and spacing. |
+| `client/` | The default Expo app. One React Native and React Native Web codebase builds the website, the iOS app, and the Android app. `src/design/tokens.ts` holds all colors, fonts, and spacing. The Docker image exports the website to `client/dist`, and FastAPI serves it. |
+| `frontend/` | The Vite web app, only with `--frontend vite`. `src/design/tokens.ts` holds all colors, fonts, and spacing. |
 | `tests/` | Backend tests. They use SQLite in memory and a fake Google provider, so they need no network. |
 | `compose.yaml` | Local Postgres for development |
 | `render.yaml` | The Render Blueprint: one web service and one Postgres database |
 | `README.md`, `AGENTS.md`, `CLAUDE.md`, `PRODUCT.md`, `DESIGN.md` | Instructions for people and coding agents. `AGENTS.md` is the agent guide; `CLAUDE.md` imports it. `PRODUCT.md` says what the app is for. |
 
-The `lightweight-api` variant has no web app. The `--no-frontend` option removes the web app from the `full` variant.
+The `lightweight-api` variant has no web app. The `--no-frontend` option removes the web app from the `full` variant. An app has `client/` or `frontend/`, never both.
 
 ## How the API decides who you are
 
@@ -46,7 +47,11 @@ The API checks each protected request in a fixed order:
 3. **Agent key checks.** The key format, the stored hash, the expiry, the actor header (`X-<APP>-Actor-Sub`), and the scope (read or write).
 4. **Session checks.** The cookie signature, the session age, and the email allowlist. A write (POST, PUT, PATCH, DELETE) also needs a matching `X-CSRF-Token` header.
 
-After these checks, the route gets one user ID, for example `google:1234567890`. It is the same for a person and for that person's agent keys.
+An Expo app adds one branch before the agent key check. A header that starts with `Bearer mbl1.` is the phone app's credential. It passes only when its stored hash matches, the session is not revoked or expired, the email is still allowed, and the route is listed in `NATIVE_APP_OPERATIONS`. A phone session ends after 30 days without use, and 90 days after sign-in at most.
+
+![How an Expo app's API decides who you are: a phone app credential passes only when it is valid and the route is listed for the app; any other Authorization header needs a valid agent key; otherwise a valid session cookie is needed, and a write also needs a matching CSRF token.](diagrams/auth-decision-expo.svg)
+
+After these checks, the route gets one user ID, for example `google:1234567890`. It is the same for a person, for that person's phone app, and for that person's agent keys.
 
 ## Starting data model
 
@@ -90,6 +95,7 @@ To add a feature, follow [Add a feature for people and agents](beginner-guide.md
 - Each app has its own Google client, `SESSION_SECRET`, email allowlist, and agent keys.
 - The API never accepts a Google token from an agent.
 - The browser never holds a Google token or an agent key. It holds only an HttpOnly session cookie.
+- The phone app never holds a Google token. It holds one `mbl1.` credential in the device keychain, and the server stores only its hash. Another app can claim a custom URL scheme. Before public distribution, the owner moves the callback to a verified HTTPS app link. That change needs code in both the client and the backend, which accept only the custom-scheme callback today.
 - `render.yaml` holds no secret values. The database accepts no connections from outside Render.
 - The app logs one line per sign-in decision: the user ID, the agent key ID, and the decision. It never logs an email, a token, or a key.
 

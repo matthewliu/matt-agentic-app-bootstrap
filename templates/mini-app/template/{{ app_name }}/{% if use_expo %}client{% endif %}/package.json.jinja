@@ -1,0 +1,66 @@
+{
+  "name": "@{{ app_name }}/client",
+  "version": "1.0.0",
+  "private": true,
+  "main": "expo-router/entry",
+  "scripts": {
+    "dev": "expo start",
+    "web": "expo start --web",
+    "ios": "expo run:ios",
+    "android": "expo run:android",
+    "typecheck": "tsc --noEmit",
+    "test": "jest",
+    "export:web": "expo export --platform web --output-dir dist && node scripts/after-export.mjs",
+    "test:a11y": "playwright test"
+  },
+  "jest": {
+    "projects": [
+      { "preset": "jest-expo/ios", "setupFiles": ["./tests/setup.ts"] },
+      { "preset": "jest-expo/android", "setupFiles": ["./tests/setup.ts"] },
+      { "preset": "jest-expo/web", "setupFiles": ["./tests/setup.ts"] },
+      { "preset": "jest-expo/node", "setupFiles": ["./tests/setup.ts"] }
+    ]
+  },
+  "dependencies": {
+    "@react-native-async-storage/async-storage": "2.2.0",
+    "@rn-primitives/label": "1.5.2",
+    "@rn-primitives/portal": "1.4.0",
+    "@rn-primitives/slot": "1.5.2",
+    "@rn-primitives/toggle-group": "1.5.2",
+    "class-variance-authority": "0.7.1",
+    "clsx": "2.1.1",
+    "expo": "58.1.4",
+    "expo-constants": "~58.0.16",
+    "expo-crypto": "~58.0.9",
+    "expo-linking": "~58.0.17",
+    "expo-router": "~58.1.1",
+    "expo-secure-store": "~58.0.4",
+    "expo-status-bar": "~58.0.6",
+    "expo-system-ui": "~58.0.7",
+    "expo-web-browser": "~58.1.0",
+    "nativewind": "4.2.7",
+    "react": "19.3.0",
+    "react-dom": "19.3.0",
+    "react-native": "0.88.2",
+    "react-native-reanimated": "4.7.1",
+    "react-native-safe-area-context": "~5.11.1",
+    "react-native-screens": "~4.31.0",
+    "react-native-web": "~0.21.4",
+    "react-native-worklets": "0.13.3",
+    "tailwind-merge": "3.7.3",
+    "tailwindcss": "3.4.19"
+  },
+  "devDependencies": {
+    "@axe-core/playwright": "4.14.1",
+    "@babel/core": "7.29.21",
+    "@playwright/test": "1.66.1",
+    "@react-native/jest-preset": "0.88.2",
+    "@testing-library/react-native": "14.1.1",
+    "@types/jest": "30.0.0",
+    "@types/react": "~19.3.0",
+    "jest": "30.5.2",
+    "jest-expo": "~58.0.17",
+    "test-renderer": "^1.0.0",
+    "typescript": "~6.0.3"
+  }
+}

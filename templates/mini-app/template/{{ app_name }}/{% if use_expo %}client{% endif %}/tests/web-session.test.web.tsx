@@ -1,0 +1,211 @@
+/**
+ * @jest-environment jsdom
+ *
+ * Web session: cookie auth only. CSRF on writes, never a bearer header,
+ * and nothing written to browser storage.
+ */
+
+import { act, render, waitFor } from "@testing-library/react-native";
+
+import { useSession, type Session } from "@/session";
+import { fetchWebSession, loginUrl, SessionProvider } from "@/session/provider.web";
+
+type Call = { url: string; init: RequestInit };
+
+let calls: Call[];
+
+function respond(status: number, body?: unknown) {
+  return Promise.resolve({
+    status,
+    ok: status >= 200 && status < 300,
+    json: async () => {
+      if (body === undefined) throw new SyntaxError("no body");
+      return body;
+    },
+  } as Response);
+}
+
+function mockFetch(handler: (url: string, init: RequestInit) => Promise<Response>) {
+  globalThis.fetch = jest.fn((url: RequestInfo | URL, init: RequestInit = {}) => {
+    calls.push({ url: String(url), init });
+    return handler(String(url), init);
+  }) as typeof fetch;
+}
+
+const SIGNED_IN = { email: "pat@example.com", csrf_token: "csrf-123" };
+
+let session: Session;
+function Probe() {
+  session = useSession();
+  return null;
+}
+
+async function renderSession() {
+  await render(
+    <SessionProvider>
+      <Probe />
+    </SessionProvider>,
+  );
+  await waitFor(() => expect(session.status).not.toBe("loading"));
+}
+
+function headersOf(call: Call | undefined): Record<string, string> {
+  return (call?.init.headers ?? {}) as Record<string, string>;
+}
+
+beforeEach(() => {
+  calls = [];
+  window.localStorage.clear();
+  window.sessionStorage.clear();
+});
+
+describe("fetchWebSession", () => {
+  it.each([
+    [200, SIGNED_IN, "signed_in"],
+    [401, { detail: "not_signed_in" }, "signed_out"],
+    [403, { detail: "not_allowed" }, "not_allowed"],
+    [403, { detail: "csrf_failed" }, "signed_out"],
+    [503, { detail: "auth_not_configured" }, "not_configured"],
+    [500, undefined, "error"],
+  ])("maps %s %p to %s", async (status, body, expected) => {
+    mockFetch(() => respond(status, body));
+    expect((await fetchWebSession()).status).toBe(expected);
+  });
+
+  it("reports a network failure as error", async () => {
+    mockFetch(() => Promise.reject(new TypeError("offline")));
+    expect((await fetchWebSession()).status).toBe("error");
+  });
+});
+
+describe("SessionProvider (web)", () => {
+  it("sends the CSRF token on writes only, and never a bearer header", async () => {
+    mockFetch((url) => (url === "/auth/session" ? respond(200, SIGNED_IN) : respond(200, [])));
+    await renderSession();
+    expect(session.status).toBe("signed_in");
+    expect(session.email).toBe("pat@example.com");
+
+    await act(async () => {
+      await session.apiFetch("/api/items");
+      await session.apiFetch("/api/items", { method: "POST", body: { name: "x" } });
+    });
+
+    const [read, write] = calls.filter((call) => call.url === "/api/items");
+    expect(headersOf(read)["X-CSRF-Token"]).toBeUndefined();
+    expect(headersOf(write)["X-CSRF-Token"]).toBe("csrf-123");
+    for (const call of calls) {
+      expect(headersOf(call).Authorization).toBeUndefined();
+      expect(call.init.credentials).toBe("same-origin");
+    }
+  });
+
+  it("signs out with the CSRF token and writes nothing to browser storage", async () => {
+    mockFetch((url) => (url === "/auth/logout" ? respond(204) : respond(200, SIGNED_IN)));
+    await renderSession();
+
+    let ended = false;
+    await act(async () => {
+      ended = await session.signOut();
+    });
+
+    expect(ended).toBe(true);
+    expect(session.status).toBe("signed_out");
+    const logout = calls.find((call) => call.url === "/auth/logout");
+    expect(logout?.init.method).toBe("POST");
+    expect(headersOf(logout)["X-CSRF-Token"]).toBe("csrf-123");
+    expect(window.localStorage.length).toBe(0);
+    expect(window.sessionStorage.length).toBe(0);
+  });
+
+  it("reports a failed sign-out and asks the backend again", async () => {
+    mockFetch((url) => (url === "/auth/logout" ? Promise.reject(new TypeError("offline")) : respond(200, SIGNED_IN)));
+    await renderSession();
+
+    let ended = true;
+    await act(async () => {
+      ended = await session.signOut();
+    });
+
+    expect(ended).toBe(false);
+    expect(session.status).toBe("signed_in");
+  });
+
+  it("moves to signed_out when the API answers 401", async () => {
+    mockFetch((url) => (url === "/auth/session" ? respond(200, SIGNED_IN) : respond(401, { detail: "x" })));
+    await renderSession();
+
+    await act(async () => {
+      await expect(session.apiFetch("/api/items")).rejects.toMatchObject({ status: 401 });
+    });
+    expect(session.status).toBe("signed_out");
+  });
+
+  it("moves to not_allowed when the API says the email left the allowlist", async () => {
+    mockFetch((url) =>
+      url === "/auth/session" ? respond(200, SIGNED_IN) : respond(403, { detail: "not_allowed" }),
+    );
+    await renderSession();
+
+    await act(async () => {
+      await expect(session.apiFetch("/api/items")).rejects.toMatchObject({ status: 403, detail: "not_allowed" });
+    });
+    expect(session.status).toBe("not_allowed");
+  });
+});
+
+describe("SessionProvider (web) races and targets", () => {
+  it("does not let a session check that started before sign-out restore the session", async () => {
+    let release: (value: Response) => void = () => {};
+    let sessionCalls = 0;
+    mockFetch((url) => {
+      if (url === "/auth/logout") return respond(204);
+      sessionCalls += 1;
+      if (sessionCalls === 1) return respond(200, SIGNED_IN);
+      return new Promise<Response>((resolve) => {
+        release = resolve;
+      });
+    });
+    await renderSession();
+
+    let pending: Promise<void> = Promise.resolve();
+    await act(async () => {
+      pending = session.refresh();
+    });
+    await act(async () => {
+      await session.signOut();
+    });
+    await act(async () => {
+      release(await respond(200, SIGNED_IN));
+      await pending;
+    });
+
+    expect(session.status).toBe("signed_out");
+  });
+
+  it.each(["https://evil.example/api/items", "//evil.example/api/items", "@evil.example/x", "api/items"])(
+    "refuses %p before any request, so no CSRF token leaves the app",
+    async (path) => {
+      mockFetch(() => respond(200, SIGNED_IN));
+      await renderSession();
+      calls = [];
+
+      await act(async () => {
+        await expect(session.apiFetch(path, { method: "POST", body: {} })).rejects.toMatchObject({
+          status: 400,
+          detail: "not_an_app_path",
+        });
+      });
+      expect(calls).toEqual([]);
+    },
+  );
+});
+
+describe("loginUrl", () => {
+  it("keeps a same-app path", () => {
+    expect(loginUrl("/home?tab=1")).toBe("/auth/login?next=%2Fhome%3Ftab%3D1");
+  });
+
+  it.each(["https://evil.example", "//evil.example", undefined])("falls back to /home for %p", (next) => {
+    expect(loginUrl(next)).toBe("/auth/login?next=%2Fhome");
+  });
+});

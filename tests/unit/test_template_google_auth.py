@@ -101,6 +101,25 @@ class TestGoogleRender:
         assert env["CLIENT_IP_HEADER"] == {"key": "CLIENT_IP_HEADER", "value": "cf-connecting-ip"}
         assert env["DATABASE_URL"]["fromDatabase"]["property"] == "connectionString"
 
+    @pytest.mark.parametrize(
+        ("variant", "with_db"),
+        [("full", True), ("lightweight-api", False)],
+    )
+    def test_blueprint_generates_telemetry_secret(self, copier_copy, variant, with_db):
+        app = copier_copy(
+            app_name="telemetry-app",
+            variant=variant,
+            with_db=with_db,
+            auth_provider="google",
+            deploy_target="render",
+        )
+        blueprint = yaml.safe_load((app / "render.yaml").read_text())
+        entries = [
+            var for var in blueprint["services"][0]["envVars"]
+            if var["key"] == "TELEMETRY_ID_SECRET"
+        ]
+        assert entries == [{"key": "TELEMETRY_ID_SECRET", "generateValue": True}]
+
     def test_env_example_has_no_logto_and_no_values(self, google_app):
         text = (google_app / ".env.example").read_text()
         assert "LOGTO_" not in text
@@ -126,7 +145,9 @@ class TestLogtoStaysLegacy:
     def test_logto_render_app_keeps_the_503_lockout(self, copier_copy):
         app = copier_copy(app_name="lrender", deploy_target="render")
         assert (app / "tests/integration/test_auth_not_configured.py").is_file()
-        assert "GOOGLE_CLIENT_ID" not in (app / "render.yaml").read_text()
+        blueprint = (app / "render.yaml").read_text()
+        assert "GOOGLE_CLIENT_ID" not in blueprint
+        assert "TELEMETRY_ID_SECRET" not in blueprint
 
 
 def test_google_default_has_no_mobile(copier_copy):

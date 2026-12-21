@@ -56,7 +56,7 @@ The machine credential is an agent key for one app. An agent key comes from one 
 - Env: `AGENT_CREDENTIALS`, a JSON list of entries: `{"id": "<key_id>", "sha256": "<64 hex chars of sha256(secret)>", "actor": "google:<sub>", "scopes": ["read"] or ["read", "write"], "expires": "YYYY-MM-DDTHH:MM:SSZ"}`. `expires` is optional. It is an exact UTC instant, only in this form, and the `Z` is required. The key is valid while now is before `expires`. At or after that instant the server returns 401 `agent_credential_expired`.
 - These make the whole setting invalid: a duplicate `id`, a duplicate `sha256`, an unknown field, a bad `id`, `sha256`, `actor`, `scopes`, or `expires` value, or a value that is not a list. The server then returns 503 `agent_credentials_invalid` for every Bearer request. Browser sign-in still works.
 - The server stores only hashes. It compares with `hmac.compare_digest`. Logs hold the key ID, the actor, and the decision. They never hold the key.
-- When an `Authorization` header is present, that header alone decides. The session cookie is ignored on that request. A failure never falls back to the cookie.
+- When an `Authorization` header is present, that header alone decides. The session cookie is ignored on that request. A failure never falls back to the cookie. In an Expo app, a `Bearer mbl1.` header is a native app credential and never acts as an agent key.
 - Agent-key requests skip the CSRF check.
 - Scope `read` allows GET, HEAD, and OPTIONS. POST, PUT, PATCH, and DELETE need `write`. The default is read only.
 - Success claims: `{"sub": "<actor>", "auth_method": "agent_key", "agent_key_id": "<key_id>", "scopes": [...]}`. Data lands under the same user ID as the person's browser session.
@@ -139,6 +139,8 @@ A key revokes itself with `POST /auth/cli/logout`, also when the key has read sc
 ### Bearer request decision order
 
 This table replaces the earlier Errors table. The server checks each row in order. The first failure decides.
+
+In an Expo app, a header that starts with `Bearer mbl1.` is a native app credential, not an agent key. After row 1, it goes to the native check and skips rows 2 to 10. See "Native app sign-in" in `docs/SECURITY.md`.
 
 | Order | Check | Failure |
 |---|---|---|

@@ -1,0 +1,11 @@
+# Local settings. Hosted apps load their own file.
+[app]
+auto_create_tables = false
+
+[auth]
+# Comma-separated emails. An empty list denies access.
+auth_allowed_emails = ""
+app_base_url = "http://localhost:8000"
+
+[llms_txt]
+llms_txt_public_url = ""

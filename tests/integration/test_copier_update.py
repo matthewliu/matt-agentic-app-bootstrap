@@ -302,12 +302,13 @@ def _publish(template_repo, tag):
     _git(template_repo, "tag", tag)
 
 
-def _update_from_parent(dst, app_name):
+def _update_from_parent(dst, app_name, *extra_args):
     return subprocess.run(
         [
             COPIER_BIN, "update", str(dst),
             "-a", f"{app_name}/.copier-answers.yml",
             "--trust", "--skip-tasks", "--defaults",
+            *extra_args,
         ],
         capture_output=True, text=True, timeout=120,
     )
@@ -380,3 +381,65 @@ def test_update_creates_product_md_once_and_keeps_owner_text(tmp_path):
     assert answers["_commit"] == "v3"
     assert "README line added in v3." in (app_dir / "README.md").read_text()
     assert product.read_text() == owner_text
+
+
+@pytest.mark.parametrize(
+    ("started_with_toml", "opt_in"),
+    [(False, False), (False, True), (True, False)],
+)
+def test_settings_source_survives_template_updates(tmp_path, started_with_toml, opt_in):
+    import shutil
+
+    import yaml
+
+    template_repo = tmp_path / "template"
+    shutil.copytree(TEMPLATE_DIR, template_repo, ignore=shutil.ignore_patterns("__pycache__"))
+    _git(template_repo, "init", "--quiet")
+    _publish(template_repo, "v1")
+
+    dst = tmp_path / "output"
+    app_name = "config-update-app"
+    result = subprocess.run(
+        [
+            COPIER_BIN, "copy", str(template_repo), str(dst),
+            "--trust", "--skip-tasks", "--defaults", "--vcs-ref", "v1",
+            "--data", f"app_name={app_name}",
+            "--data", "auth_provider=google",
+            "--data", "deploy_target=render",
+            "--data", "include_frontend=false",
+            "--data", f"file_config={str(started_with_toml).lower()}",
+        ],
+        capture_output=True, text=True, timeout=60,
+    )
+    assert result.returncode == 0, result.stderr
+    app = dst / app_name
+    answers = app / ".copier-answers.yml"
+    deployed_config = app / "config/render.toml"
+    if started_with_toml:
+        with deployed_config.open("a") as handle:
+            handle.write('auth_allowed_emails = "operator@example.com"\n')
+    else:
+        legacy_answers = yaml.safe_load(answers.read_text())
+        legacy_answers.pop("file_config")
+        answers.write_text(yaml.safe_dump(legacy_answers))
+    local_secrets = app / ".env"
+    local_secrets.write_text("GOOGLE_CLIENT_SECRET=unused-fixture\n")
+    _git(dst, "init", "--quiet")
+    _publish(dst, "app-v1")
+
+    readme = template_repo / "template" / "{{ app_name }}" / "README.md.jinja"
+    with readme.open("a") as handle:
+        handle.write("\nTemplate update marker.\n")
+    _publish(template_repo, "v2")
+    extra_args = ("--data", "file_config=true") if opt_in else ()
+    update = _update_from_parent(dst, app_name, *extra_args)
+
+    assert update.returncode == 0, update.stderr
+    saved = yaml.safe_load(answers.read_text())
+    assert saved["_commit"] == "v2"
+    assert saved["file_config"] is (started_with_toml or opt_in)
+    assert "Template update marker." in (app / "README.md").read_text()
+    assert local_secrets.read_text() == "GOOGLE_CLIENT_SECRET=unused-fixture\n"
+    assert deployed_config.exists() is (started_with_toml or opt_in)
+    if started_with_toml:
+        assert 'auth_allowed_emails = "operator@example.com"' in deployed_config.read_text()

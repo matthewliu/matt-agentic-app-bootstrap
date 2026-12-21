@@ -1,0 +1,134 @@
+"""Load checked-in TOML and allowlisted app secrets."""
+
+import os
+import tomllib
+from functools import lru_cache
+from pathlib import Path
+from typing import Any, ClassVar
+from urllib.parse import urlsplit
+
+from pydantic_settings import BaseSettings, PydanticBaseSettingsSource, SettingsConfigDict
+
+CONFIG_DIR = Path(__file__).resolve().parent.parent / "config"
+
+
+def is_hosted() -> bool:
+{% if deploy_target == "render" %}    return os.environ.get("RENDER") == "true"
+{% else %}    return bool(os.environ.get("RAILWAY_ENVIRONMENT_ID"))
+{% endif %}
+
+def active_config() -> Path:
+    """Select one file. Hosted apps must not inherit local security policy."""
+    return CONFIG_DIR / ("{{ deploy_target }}.toml" if is_hosted() else "app.toml")
+
+
+@lru_cache(maxsize=8)
+def _read(path: Path) -> dict[str, Any]:
+    with path.open("rb") as handle:
+        return tomllib.load(handle)
+
+
+def load_section(name: str) -> dict[str, Any]:
+    """Read one table. A missing file is an error."""
+    path = active_config()
+    section = _read(path).get(name, {})
+    if not isinstance(section, dict):
+        raise ValueError(f"[{name}] in config/{path.name} must be a table")
+    return section
+
+
+class _EnvFieldsOnly(PydanticBaseSettingsSource):
+    """Pass through only the named fields from an environment source."""
+
+    def __init__(self, inner: PydanticBaseSettingsSource, names: frozenset[str]):
+        super().__init__(inner.settings_cls)
+        self.inner = inner
+        self.names = names
+
+    def get_field_value(self, field, field_name):
+        return None, field_name, False
+
+    def __call__(self) -> dict[str, Any]:
+        return {key: value for key, value in self.inner().items() if key in self.names}
+
+
+class _ConfigTable(PydanticBaseSettingsSource):
+    """Read one table of the config files. Reject keys that are not config fields."""
+
+    def __init__(self, settings_cls, section: str, allowed: frozenset[str]):
+        super().__init__(settings_cls)
+        self.section = section
+        self.allowed = allowed
+
+    def get_field_value(self, field, field_name):
+        return None, field_name, False
+
+    def __call__(self) -> dict[str, Any]:
+        values = load_section(self.section)
+        unknown = sorted(set(values) - self.allowed)
+        if unknown:
+            raise ValueError(
+                f"[{self.section}] has keys that are not config fields: {', '.join(unknown)}"
+            )
+        return values
+
+
+class FileConfigSettings(BaseSettings):
+    """Base class: `env_fields` load from the environment, the rest from `config/`."""
+
+    model_config = SettingsConfigDict(
+        env_file=CONFIG_DIR.parent / ".env", env_file_encoding="utf-8",
+        extra="ignore", hide_input_in_errors=True,
+    )
+
+    config_section: ClassVar[str] = ""
+    # Secrets, the public half of a key pair, and variables that the host sets.
+    env_fields: ClassVar[frozenset[str]] = frozenset()
+    host_fields: ClassVar[frozenset[str]] = frozenset()
+
+    @classmethod
+    def settings_customise_sources(
+        cls,
+        settings_cls,
+        init_settings,
+        env_settings,
+        dotenv_settings,
+        file_secret_settings,
+    ):
+        config_fields = frozenset(cls.model_fields) - cls.env_fields
+        return (
+            init_settings,
+            _EnvFieldsOnly(env_settings, cls.env_fields),
+            _EnvFieldsOnly(dotenv_settings, cls.env_fields - cls.host_fields),
+            _ConfigTable(settings_cls, cls.config_section, config_fields),
+        )
+
+
+class HostedSettings(FileConfigSettings):
+{% if deploy_target == "render" %}    host_fields: ClassVar[frozenset[str]] = frozenset({"render_external_url"})
+    render_external_url: str = ""
+{% else %}    host_fields: ClassVar[frozenset[str]] = frozenset({"railway_public_domain"})
+    railway_public_domain: str = ""
+{% endif %}
+    env_fields: ClassVar[frozenset[str]] = host_fields
+
+    @property
+    def hosting_origin(self) -> str:
+        if not is_hosted():
+            return ""
+{% if deploy_target == "render" %}        raw = self.render_external_url.strip()
+{% else %}        raw = f"https://{self.railway_public_domain.strip()}"
+{% endif %}        try:
+            origin = urlsplit(raw)
+            port = origin.port
+        except ValueError:
+            return ""
+        if (
+            origin.scheme != "https" or not origin.hostname
+            or origin.username is not None or origin.password is not None
+            or origin.path not in {"", "/"} or origin.query or origin.fragment
+        ):
+            return ""
+        host = f"[{origin.hostname}]" if ":" in origin.hostname else origin.hostname
+        suffix = f":{port}" if port not in {443, None} else ""
+        return f"https://{host}{suffix}"

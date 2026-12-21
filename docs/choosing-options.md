@@ -62,3 +62,23 @@ If you choose Railway:
 - Check the Railway bill after the first deploy.
 
 See [bootstrap-process-flow.md](bootstrap-process-flow.md#railway-target-opt-in) for each Railway step.
+
+## Frontend: Expo or Vite
+
+### Expo (default)
+
+- One `client/` app builds the website, the iOS app, and the Android app from one React Native and React Native Web codebase.
+- The website is a static export. FastAPI serves it, so Render still runs one web service.
+- The phone app signs in through the system browser and Google. It keeps a device credential that works only on the API routes you list for it.
+- Expo needs Google sign-in and a database. `create-app` refuses Expo with `--auth-provider logto`, `--no-db`, or `--variant static-dashboard`.
+- Store builds, signing, and store review are not included. A phone app for the public also needs a verified HTTPS app link, which needs changes in the client and the backend.
+
+### Vite (option)
+
+Pass `--frontend vite` for a web-only React and Vite app in `frontend/`. Choose it when one of these is true:
+
+- **You will never ship a phone app**, and you want the smaller web-only stack.
+- **You need a recipe's web screens.** The `chat-ui`, `customer-auth`, `lifecycle-email`, and `stripe-checkout` recipes have Vite web screens only, for now.
+- **You use Logto.** Logto apps get Vite by default.
+
+The choice applies when you create the app. There is no move from Vite to Expo for an existing app.

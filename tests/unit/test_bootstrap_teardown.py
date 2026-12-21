@@ -392,6 +392,13 @@ class TestSlugValidation:
         with pytest.raises(ValueError):
             teardown.teardown_app("BAD-Slug", assume_yes=True)
 
+    def test_digit_leading_slug_still_accepted(self):
+        """create-app now refuses `123-notes`; teardown still removes older resources."""
+        from agentic_app_bootstrap.bootstrap import orchestrator
+
+        assert teardown.SLUG_REGEX.match("123-notes")
+        assert not orchestrator.SLUG_REGEX.match("123-notes")
+
 
 # ---------------------------------------------------------------------------
 # Fix 4 — the `failed` branches (Logto delete raises, Railway returns failed).

@@ -169,10 +169,10 @@ New Render apps use Google sign-in instead of Logto. A Google-mode app meets the
 Fail-closed rules:
 
 - While a required Google setting is missing or invalid, every protected route and every `/auth/*` route return 503 `auth_not_configured`. A missing or short `SESSION_SECRET` gives the cookie signer a random per-process key, never a constant.
-- When a request has an `Authorization` header, only an agent key can pass. A failure never falls back to the session cookie.
-- A malformed or duplicate `AGENT_CREDENTIALS` entry rejects every machine request (503 `agent_credentials_invalid`) and leaves browser sign-in working.
+- When a request has an `Authorization` header, only an agent key can pass, or in an Expo app a native credential on an opted-in route. A failure never falls back to the session cookie.
+- A malformed or duplicate `AGENT_CREDENTIALS` entry rejects every agent key request (503 `agent_credentials_invalid`) and leaves browser and native app sign-in working.
 
-Known limits: the operator cannot revoke one session alone. To end a person's browser access, remove the email from the allowlist. Rotating `SESSION_SECRET` ends all sessions. Removing the email also stops the person's login keys on the next request. The allowlist does not apply to env keys, so also remove every `AGENT_CREDENTIALS` entry whose `actor` is that person. There is no mobile client yet. Design and setup: `docs/google-auth-setup-guide.md`.
+Known limits: the operator cannot revoke one session alone. To end a person's browser access, remove the email from the allowlist. Rotating `SESSION_SECRET` ends all sessions. Removing the email also stops the person's login keys on the next request. The allowlist does not apply to env keys, so also remove every `AGENT_CREDENTIALS` entry whose `actor` is that person. The native app of an Expo app has its own rules; see "Native app sign-in" below. Design and setup: `docs/google-auth-setup-guide.md`.
 
 #### CLI login (added 2026-11-28)
 
@@ -200,6 +200,24 @@ Known limits: the operator cannot revoke one session alone. To end a person's br
 - **`CLIENT_IP_HEADER` trust.** The per-IP limits need the real client IP address. The setting `CLIENT_IP_HEADER` names the one header that the app trusts for it. The Render Blueprint sets `cf-connecting-ip`, from Render guidance. This is not verified on Render yet. A live check must show that the header arrives and differs between networks. If the header is missing, the app logs `client_ip_header_missing` and uses the socket address, so every caller can share one limit. Leave the setting empty on a host that does not set and strip that header. The app never reads `X-Forwarded-For`, because a caller controls its first entry on Render.
 - **DEBUG logs.** The app logs at INFO. Its log lines never hold an email, a code, or a key. At DEBUG level, the database driver logs SQL parameters, and these include the stored email. Do not turn on DEBUG logs for the database driver in production.
 - **Client storage.** The CLI writes its config folder with mode 0700, and the config file and key files with mode 0600. It refuses a key file that group or other users can read. It sends a config-file key only to the origin of the config `api_url`.
+
+#### Native app sign-in (Expo apps, added 2026-12-19)
+
+An app with the Expo frontend (`--frontend expo`, the default for Google apps) has a third kind of caller: the iOS and Android app. Vite apps and apps with no frontend do not have these routes. The code is in the generated `app/auth/mobile.py` and `app/routes/mobile_auth.py`.
+
+- **Flow.** The app opens `/auth/mobile/authorize` in the system browser with a PKCE S256 challenge and a `state` value. PKCE (Proof Key for Code Exchange) binds the code to a secret that only the app holds. The person signs in with Google and confirms on a page of this app. The backend redirects to `MOBILE_REDIRECT_URI` with a one-time code. The app sends the code and the PKCE verifier to `POST /auth/mobile/token` and gets a credential, `mbl1.<random>`.
+- **Code.** A code works once, expires after 2 minutes, and works only with the matching verifier. The server stores only the code's sha256.
+- **Credential.** The server stores only the credential's sha256. Logs never hold it. The app keeps it in the device secure store (Keychain on iOS, Keystore on Android). A session lasts 30 days after its last use and at most 90 days after sign-in. The server writes the new expiry at most once an hour, so the idle limit is between 30 days minus one hour and 30 days. There is no refresh token.
+- **Route opt-in.** The credential works only on API routes whose handler is in `NATIVE_APP_OPERATIONS`. Every other route refuses it with 403 `native_route_not_allowed`. Never add the CLI login, agent key, or admin routes to that list.
+- **Decision order.** A `Bearer mbl1.` header goes to the native check, before the agent key checks. So a bad `AGENT_CREDENTIALS` value (503 `agent_credentials_invalid`) does not stop the phone app. A native failure never falls back to an agent key or to the session cookie.
+- **Allowlist recheck.** The server checks the session's email against `AUTH_ALLOWED_EMAILS` on every request. A request from a removed email revokes that session.
+- **Not configured.** While `MOBILE_REDIRECT_URI` is missing or invalid, the native sign-in and session routes and every native API request return 503 `mobile_auth_not_configured`. Logout still works. The app shows a "not set up" state before sign-in.
+- **CSRF on the consent page.** The confirm form carries the session CSRF token. The server refuses `Sec-Fetch-Site: cross-site` or `same-site`, and an `Origin` other than the app. Unlike the CLI pages, it accepts `Origin: null`. Reason: the page sends `Referrer-Policy: no-referrer`, and with that policy a browser can send `Origin: null` on a form post from the page itself. The CSRF token, the SameSite=Lax cookie, and the `Sec-Fetch-Site` check still stop a cross-site post.
+- **Rate limits.** Per client IP address: 30 code exchanges per minute. Per person: 10 confirmations per minute. The limits are in process memory and reset on deploy. They use `CLIENT_IP_HEADER` as above.
+- **Rotation.** A native session does not depend on `SESSION_SECRET`. Rotating `SESSION_SECRET` ends browser sessions but not phone sessions. To end one person's phone access, remove the email from the allowlist. To end all phone access, delete the rows in the `mobile_sessions` table.
+- **Known limit: custom-scheme hijack.** Another app on the same phone can register the same URL scheme. That app can start the flow with its own PKCE pair. If the signed-in person confirms, the code goes to that app, and it can exchange the code. PKCE does not stop this, because the attacker started the flow. The confirmation page shows the email and tells the person to close the page if they did not start sign-in from the app. HTTPS app links (universal links on iOS, verified App Links on Android) close this gap. They are deferred.
+- **Known limit: dev server.** In development, Metro listens on the local network so that a physical phone can load the app. Use `--localhost` for simulator-only work. The generated README explains both.
+- **Not verified live.** No test has signed in with real Google credentials on a device yet. The test suite plays Google with a local fake provider.
 
 ---
 

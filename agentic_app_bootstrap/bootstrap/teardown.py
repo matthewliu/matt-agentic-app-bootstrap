@@ -60,9 +60,11 @@ _PRESERVED_KEYS = ("github_repo_url",)
 #: joined into a filesystem Path (``<root>/<slug>/.bootstrap-state.json``), so
 #: an unvalidated ``../../evil`` would escape the sibling-apps directory — and
 #: ``--yes`` skips the confirmation prompt that would otherwise reveal it.
-#: This MIRRORS ``orchestrator.SLUG_REGEX`` (agentic_app_bootstrap/bootstrap/
-#: orchestrator.py:102); re-declared here (not imported) to keep this module
-#: out of the orchestrator import graph. Keep the two in sync.
+#: This is deliberately LOOSER than ``orchestrator.SLUG_REGEX``: it also
+#: accepts a leading digit, which create-app refused only later. Older
+#: resources with such a slug can still be removed. It still blocks path
+#: escapes. Re-declared here (not imported) to keep this module out of the
+#: orchestrator import graph.
 SLUG_REGEX = re.compile(r"^[a-z0-9][a-z0-9-]{1,48}[a-z0-9]$")
 
 

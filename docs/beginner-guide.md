@@ -16,16 +16,16 @@ You do not have to read the whole guide. Use the table of contents and read the 
 
 ## The parts of an app
 
-Each app has one API. People use the API through the web app. AI agents use the same API through the CLI or the MCP server. Only the API reads and writes the database.
+Each app has one API. People use the API through the website or the iOS and Android app. AI agents use the same API through the CLI or the MCP server. Only the API reads and writes the database.
 
-![One API for people and agents: a person uses the web app, an AI agent uses the CLI or the MCP server, and all three call one FastAPI API that alone reads and writes Postgres.](diagrams/one-api-three-doors.svg)
+![One API for people and agents: a person uses the website or the iOS and Android app, an AI agent uses the CLI or the MCP server, and all of them call one FastAPI API that alone reads and writes Postgres.](diagrams/one-api-three-doors-expo.svg)
 
 | Part | What it is | Where it lives in an app |
 | --- | --- | --- |
 | API | A program that answers requests over HTTP. Each request goes to a path such as `/api/items`. | `app/` |
 | FastAPI | The Python library that the API uses. It checks request data and makes the API reference page at `/docs`. | `app/main.py`, `app/routes/` |
 | Database | Postgres. It keeps the data after the app stops. | Hosted by Render, or local in Docker |
-| Web app | The pages that a person opens in a browser. It is built with React and Vite. | `frontend/` |
+| Client | The screens that a person uses: the website and the iOS and Android app. It is one Expo app, built with React Native. With `--frontend vite`, the app has a web-only `frontend/` folder instead. | `client/` |
 | CLI | A command-line tool, for example `my-app items list`. People and agents run it in a terminal. | `app/cli/` |
 | MCP server | A program that gives an AI agent a list of tools. Each tool calls the API. | `app/mcp_server/` |
 | Sign-in | Google sign-in for people. Agent keys for agents. | `app/auth/`, `app/routes/auth.py` |
@@ -109,7 +109,7 @@ Replace `my-app` with the app name. The command reads `DATABASE_URL` from `.env`
 
 ## Run an app on your computer
 
-![Run an app on your computer: the browser opens the Vite dev server on port 5173, which forwards /api and /auth to FastAPI on port 8000, which uses Postgres in Docker on port 5432 and reads settings from the .env file.](diagrams/local-dev-setup.svg)
+![Run an app on your computer: the browser and the iOS simulator or Android emulator both use the Expo dev server on port 8081, which forwards /api and /auth to FastAPI on port 8000; FastAPI uses Postgres in Docker on port 5432 and reads settings from the .env file.](diagrams/local-dev-setup-expo.svg)
 
 Use two terminals, both in the app folder.
 
@@ -122,17 +122,19 @@ docker compose up -d db           # start Postgres
 .venv/bin/uvicorn app.main:app --reload --no-access-log
 ```
 
-Terminal 2, the web app:
+Terminal 2, the client:
 
 ```bash
 pnpm install                      # once
-pnpm -C frontend dev
+pnpm web
 ```
 
-Open http://localhost:5173. The app shows "Sign-in is not configured" until you set up Google sign-in. Follow the [Google sign-in walkthrough](google-oauth-walkthrough.md).
+Open http://localhost:8081. The app shows "Sign-in is not configured" until you set up Google sign-in. Follow the [Google sign-in walkthrough](google-oauth-walkthrough.md). For sign-in through this address, the app base URL must be `http://localhost:8081` too.
 
 - `--reload` restarts the backend each time you save a Python file.
-- The Vite dev server reloads the page each time you save a frontend file.
+- The Expo dev server reloads the page each time you save a client file.
+- To see the phone app, follow "Run the iOS or Android app" in the app's README. You need Xcode for iOS or Android Studio for Android.
+- A `--frontend vite` app uses `pnpm -C frontend dev` and http://localhost:5173 instead.
 - http://localhost:8000/docs shows every API route.
 - Press Ctrl+C in a terminal to stop its server.
 

@@ -3019,6 +3019,11 @@ def test_render_resume_before_push_validates_blueprint_again(monkeypatch, tmp_pa
     manager.attach_mock(mocks["github"], "github")
     manager.attach_mock(mocks["github_push"], "push")
 
+    preview = _render_run(tmp_path, resume=True, dry_run=True)
+    mocks["preflight"].assert_not_called()
+    assert "setting_locations" not in preview["auth"]
+    assert "AUTH_ALLOWED_EMAILS on the service" in preview["auth"]["next_step"]
+
     result = _render_run(tmp_path, resume=True)
 
     assert result["status"] == "success"
@@ -3028,6 +3033,8 @@ def test_render_resume_before_push_validates_blueprint_again(monkeypatch, tmp_pa
     assert result["render"]["validated"] is True
     assert result["render"]["workspace_id"] == "tea-abc123"
     assert result["completed_steps"].count("render_validate") == 1
+    assert "setting_locations" not in result["auth"]
+    assert "AUTH_ALLOWED_EMAILS on the service" in result["auth"]["next_step"]
 
 
 def test_render_resume_revalidation_failure_stops_before_github(monkeypatch, tmp_path):
@@ -3145,7 +3152,9 @@ def test_railway_google_deploys_without_contacting_logto(monkeypatch, tmp_path):
     mocks["railway_deploy"].assert_called_once()
     assert mocks["verify"].call_args.kwargs["mint_token"] is None
     assert result["auth"]["provider"] == "google_oidc"
-    assert "APP_BASE_URL" in result["auth"]["required_settings"]
+    assert "APP_BASE_URL" not in result["auth"]["required_settings"]
+    assert result["auth"]["setting_locations"]["APP_BASE_URL"].startswith("config/railway.toml")
+    assert mocks["render_template"].call_args.kwargs["data"]["file_config"] is True
     assert mocks["render_template"].call_args.kwargs["data"]["auth_provider"] == "google"
 
 

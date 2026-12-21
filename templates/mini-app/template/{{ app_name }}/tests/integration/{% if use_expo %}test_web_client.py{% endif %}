@@ -1,0 +1,142 @@
+"""Static web serving and search-engine files (app/web_client.py)."""
+
+from pathlib import Path
+
+import pytest
+from fastapi import FastAPI
+from httpx import ASGITransport, AsyncClient
+
+from app import web_client
+from app.config import llms_txt_settings
+from app.routes import llms_txt
+
+PUBLIC_URL = "https://demo.example.com"
+
+
+@pytest.fixture
+def dist(tmp_path: Path) -> Path:
+    root = tmp_path / "dist"
+    (root / "_expo" / "static" / "js").mkdir(parents=True)
+    (root / "_expo" / "static" / "js" / "entry-abc.js").write_text("console.log(1)")
+    (root / "index.html").write_text("<h1>Landing</h1>")
+    (root / "login.html").write_text("<h1>Sign in</h1>")
+    (root / "home.html").write_text("<p>Loading</p>")
+    (root / "docs").mkdir()
+    (root / "docs" / "index.html").write_text("<h1>Docs</h1>")
+    (root / "+not-found.html").write_text("<h1>Page not found</h1>")
+    (root / "favicon.ico").write_bytes(b"\x00\x00")
+    (tmp_path / "secret.txt").write_text("outside dist")
+    return root
+
+
+@pytest.fixture
+def site(dist: Path) -> FastAPI:
+    served = FastAPI(docs_url=None, redoc_url=None, openapi_url=None)
+    served.include_router(web_client.router)
+    web_client.mount(served, dist)
+    return served
+
+
+async def _get(site: FastAPI, path: str, host: str = "demo.example.com"):
+    transport = ASGITransport(app=site)
+    async with AsyncClient(transport=transport, base_url=f"https://{host}") as client:
+        return await client.get(path)
+
+
+@pytest.fixture
+def public(monkeypatch):
+    monkeypatch.setattr(llms_txt_settings, "llms_txt_public_url", PUBLIC_URL)
+
+
+@pytest.mark.parametrize(
+    ("path", "body", "status"),
+    [
+        ("/", "Landing", 200),
+        ("/login", "Sign in", 200),
+        ("/home", "Loading", 200),
+        ("/docs", "Docs", 200),
+        ("/favicon.ico", None, 200),
+        ("/no-such-page", "Page not found", 404),
+        ("/../secret.txt", "Page not found", 404),
+        ("/%2e%2e/secret.txt", "Page not found", 404),
+        # A NUL byte cannot be a file name; it gets the 404 page, not a 500.
+        ("/%00", "Page not found", 404),
+        ("/login%00.html", "Page not found", 404),
+    ],
+)
+async def test_serves_exact_file_then_html_then_index_then_not_found(site, path, body, status):
+    reply = await _get(site, path)
+    assert reply.status_code == status
+    if body is not None:
+        assert body in reply.text
+    assert "outside dist" not in reply.text
+
+
+async def test_head_on_a_backend_route_is_not_the_not_found_page(site):
+    async with AsyncClient(transport=ASGITransport(app=site), base_url="https://x") as client:
+        reply = await client.head("/robots.txt")
+    assert reply.status_code == 405
+
+
+async def test_unknown_api_and_auth_paths_get_json_404(site):
+    # The full URL keeps `//api/...` a path; httpx reads a bare `//api` as a host.
+    for path in ("/api/nothing", "/auth/nothing", "https://demo.example.com//api/nothing"):
+        reply = await _get(site, path)
+        assert reply.status_code == 404
+        assert reply.json() == {"detail": "Not Found"}
+
+
+async def test_bundles_are_cached_and_pages_are_revalidated(site):
+    bundle = await _get(site, "/_expo/static/js/entry-abc.js")
+    assert bundle.status_code == 200
+    assert "immutable" in bundle.headers["cache-control"]
+    page = await _get(site, "/")
+    assert page.headers["cache-control"] == "no-cache"
+    assert page.headers["x-content-type-options"] == "nosniff"
+
+
+async def test_nothing_is_indexed_without_a_public_url(site):
+    robots = await _get(site, "/robots.txt")
+    assert robots.text == "User-agent: *\nDisallow: /\n"
+    assert (await _get(site, "/sitemap.xml")).status_code == 404
+    assert (await _get(site, "/")).headers["x-robots-tag"] == "noindex"
+
+
+async def test_public_host_indexes_public_pages_only(site, public):
+    robots = await _get(site, "/robots.txt")
+    assert "Allow: /\n" in robots.text
+    assert "Disallow: /api/\n" in robots.text
+    assert f"Sitemap: {PUBLIC_URL}/sitemap.xml" in robots.text
+    sitemap = await _get(site, "/sitemap.xml")
+    assert sitemap.status_code == 200
+    assert f"<loc>{PUBLIC_URL}/</loc>" in sitemap.text
+    assert "/login" not in sitemap.text and "/home" not in sitemap.text
+
+    assert "x-robots-tag" not in (await _get(site, "/")).headers
+    for path in ("/login", "/home", "/no-such-page"):
+        assert (await _get(site, path)).headers["x-robots-tag"] == "noindex"
+
+
+async def test_listed_public_page_is_indexed(site, public, monkeypatch):
+    monkeypatch.setattr(
+        llms_txt, "PUBLIC_PAGES",
+        [llms_txt.PublicPage("/docs", "Docs"), llms_txt.PublicPage("no-slash", "Bad entry")],
+    )
+    assert "x-robots-tag" not in (await _get(site, "/docs")).headers
+    sitemap = (await _get(site, "/sitemap.xml")).text
+    assert f"<loc>{PUBLIC_URL}/docs</loc>" in sitemap
+    # A malformed entry is left out, as in llms.txt.
+    assert "no-slash" not in sitemap
+
+
+async def test_other_hosts_are_never_indexed(site, public):
+    host = "demo-app.onrender.com"
+    assert (await _get(site, "/robots.txt", host)).text == "User-agent: *\nDisallow: /\n"
+    assert (await _get(site, "/sitemap.xml", host)).status_code == 404
+    assert (await _get(site, "/", host)).headers["x-robots-tag"] == "noindex"
+
+
+async def test_missing_build_serves_nothing(tmp_path):
+    served = FastAPI()
+    web_client.mount(served, tmp_path / "missing")
+    assert all(getattr(route, "path", "") != "/{path:path}" for route in served.routes)

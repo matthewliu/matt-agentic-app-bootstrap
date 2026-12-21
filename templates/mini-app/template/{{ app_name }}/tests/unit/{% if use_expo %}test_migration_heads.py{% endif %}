@@ -1,0 +1,22 @@
+"""The migrations form one chain. A second head makes `alembic upgrade head` fail.
+
+A recipe that adds a migration must set `down_revision` to the current head
+(see `alembic heads`), not to a fixed revision such as "002".
+"""
+
+from pathlib import Path
+
+from alembic.config import Config
+from alembic.script import ScriptDirectory
+
+MIGRATIONS = Path(__file__).resolve().parents[2] / "app" / "db" / "migrations"
+
+
+def test_one_head_that_includes_the_native_sign_in_migration():
+    """Exactly one head. Your own migrations after 003 keep this test green."""
+    config = Config()
+    config.set_main_option("script_location", str(MIGRATIONS))
+    script = ScriptDirectory.from_config(config)
+    heads = script.get_heads()
+    assert len(heads) == 1, f"more than one head: {heads}"
+    assert "003" in {revision.revision for revision in script.walk_revisions()}

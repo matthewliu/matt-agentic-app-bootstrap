@@ -43,39 +43,50 @@ FastAPI auto-generates interactive API docs:
 
 `GET /llms.txt` serves a Markdown index of this app's public pages and public API ([llms.txt spec](https://llmstxt.org)). `GET /llms-openapi.json` serves an OpenAPI document that holds the public API routes only. Coding agents can read both to learn the public API. AI answer engines do not say that they use llms.txt to pick citations, so do not expect it to change rankings.
 
-Both routes are off by default and return 404. To turn them on, set `LLMS_TXT_PUBLIC_URL` to the app's public origin, for example `https://my-app.com`. Set it only on the live service of an app that is meant to be public. The value loads from the process environment and this app's `.env` only.
+{% if use_file_config %}Both routes return 404 by default. To publish them, set `[llms_txt].llms_txt_public_url` to the public origin in the deployed TOML file. A private app leaves this value empty.{% else %}Both routes are off by default and return 404. To turn them on, set `LLMS_TXT_PUBLIC_URL` to the app's public origin, for example `https://my-app.com`. Set it only on the live service of an app that is meant to be public. The value loads from the process environment and this app's `.env` only.{% endif %}
 
 - **A new app lists nothing.** Until you mark a route or list a page, `/llms.txt` holds only the app name and description.
 - **Public API routes are opt-in.** Add `openapi_extra=PUBLIC_DOC` (from `app.routes.llms_txt`) to a route that needs no sign-in. A marked route that depends on `validate_token` is left out, and `tests/integration/test_llms_txt.py` fails. Do not mark a route that checks sign-in another way.
 - **Public pages are listed by hand.** Add them to `PUBLIC_PAGES` in `app/routes/llms_txt.py`. The backend cannot see which React pages need sign-in, so list only pages that a signed-out visitor can open. No test can check this for you.
 - **Other hosts get 404.** A Render preview, or the `onrender.com` address of an app with a custom domain, does not serve the files. This check is not access control: the content is public by design.
 - **No `llms-full.txt`.** The template has no long public text to expand into a second file.
-- **A static `frontend/public/llms.txt` is not served.** The backend route takes `/llms.txt` first and returns 404 while the setting is empty.
-- `/openapi.json`, `/docs`, and `/redoc` are a separate matter. They list every route, including protected ones, and they are public today. llms.txt does not link to them.
+{% if use_expo %}- **`robots.txt` and `sitemap.xml` follow the same setting.** On the public host, `robots.txt` allows the site and `sitemap.xml` lists `/` and the pages in `PUBLIC_PAGES`. On any other host, or while the setting is empty, `robots.txt` disallows all paths, `sitemap.xml` returns 404, and every page gets `X-Robots-Tag: noindex`. A page that is not in `PUBLIC_PAGES` always gets `noindex`. The pages have no canonical tag.
+{% else %}- **A static `frontend/public/llms.txt` is not served.** The backend route takes `/llms.txt` first and returns 404 while the setting is empty.
+{% endif %}- `/openapi.json`, `/docs`, and `/redoc` are a separate matter. They list every route, including protected ones, and they are public today. llms.txt does not link to them.
 
 {% endif %}{% if include_backend %}## Backend logs
 
 The app writes one JSON log line for each HTTP response. It records the method, route template, status, duration, and a server-generated request ID. A route template looks like `/items/{id}`. This log does not include the actual item ID, query string, request body, or credentials.
 
 Copy `X-Request-ID` from a response. Search for that ID in the {% if deploy_target == 'render' %}Render service's **Logs** page{% else %}Railway service logs{% endif %} or the local terminal. The error log includes the exception type and up to four file names and line numbers. The app returns a generic error message to the caller. Use `--no-access-log` when you start Uvicorn so its separate access log does not print raw URLs.
+{% if auth_provider == 'google' %}
+Optional analytics and error reporting can read the current request's ID, opaque account ID, and caller label through `app.telemetry.get_request_context()`. The account ID is empty when the app has no `TELEMETRY_ID_SECRET`.
 
+A recipe can read the signed-in person's email through `app.telemetry.current_actor_email()`. The app sets it only after the request's credential passes its check. It is empty for an agent key from `AGENT_CREDENTIALS`. The app never writes this value to its logs, analytics, or error reports. An integration that sends it needs its own opt-in setting.
+
+{% if deploy_target == 'render' %}The Blueprint tells Render to generate `TELEMETRY_ID_SECRET` for the service if the variable is missing. Render keeps an existing value. For local development, set the secret in `.env`.{% else %}Set `TELEMETRY_ID_SECRET` in the server environment or the local `.env`.{% endif %} Use a separate random secret for each app and stage. Changing the secret changes the account IDs.
+
+An authenticated agent can report either the CLI or MCP label. The label is for telemetry only. Access depends on the key and its scopes.
+{% if use_expo %}
+A request from the website gets the `web` label. A request with the phone app's `mbl1.` credential gets the `mobile` label. The server sets a label only after the request's credential passes its check. Outside `/auth/mobile/`, the phone app's credential passes only on `/api/` routes whose handler is listed in `NATIVE_APP_OPERATIONS` (`app/auth/mobile.py`). A route that a recipe adds must be in that list to accept the phone app and get the `mobile` label.
+{% endif %}{% endif %}
 {% if include_frontend %}## Umami web analytics
 
-The app sends no analytics until you set `UMAMI_WEBSITE_ID`. For a new Umami instance, we recommend self-hosting it on Render. The [Umami setup guide](https://github.com/matthewliu/matt-agentic-app-bootstrap/blob/main/docs/umami-setup.md) explains how to host it, connect an existing instance, or use Umami Cloud. Create one website for this app in Umami. Copy its public website ID.
+{% if use_file_config %}The app sends no analytics until you set `[app].umami_website_id`.{% else %}The app sends no analytics until you set `UMAMI_WEBSITE_ID`.{% endif %} For a new Umami instance, we recommend self-hosting it on Render. The [Umami setup guide](https://github.com/matthewliu/matt-agentic-app-bootstrap/blob/main/docs/umami-setup.md) explains how to host it, connect an existing instance, or use Umami Cloud. Create one website for this app in Umami. Copy its public website ID.
 
-1. Set `UMAMI_WEBSITE_ID` {% if deploy_target == 'render' %}on the Render service's **Environment** page{% else %}in the Railway service's **Variables** tab{% endif %}. For local development, use the app's `.env`.
-2. For self-hosted Umami, set `UMAMI_SEND_URL` to your instance's HTTPS `/api/send` URL. Umami Cloud uses `https://gateway.umami.is/api/send` by default.
+{% if use_file_config %}1. Set `umami_website_id` in the `[app]` table of `config/{{ deploy_target }}.toml`. For a local test, edit `config/app.toml`.{% else %}1. Set `UMAMI_WEBSITE_ID` {% if deploy_target == 'render' %}on the Render service's **Environment** page{% else %}in the Railway service's **Variables** tab{% endif %}. For local development, use the app's `.env`.{% endif %}
+{% if use_file_config %}2. For self-hosted Umami, set `umami_send_url` in the same table to your HTTPS `/api/send` URL.{% else %}2. For self-hosted Umami, set `UMAMI_SEND_URL` to your instance's HTTPS `/api/send` URL.{% endif %} Umami Cloud uses `https://gateway.umami.is/api/send` by default.
 3. Restart the local backend or redeploy the hosted service with the new settings.
 4. Finish configuring sign-in for the web app.
 5. Open the sign-in page. Check **Realtime** in Umami for a page view.
 
-The app tracks the sign-in screen and the signed-in welcome screen. To add a screen, use `usePageView` in `frontend/src/analytics.ts` with a fixed label. It sends the hostname and route. It leaves out query strings, fragments, referrers, and user IDs. Umami receives the browser's connection details. Keep the list limited to routes that contain no personal data. Self-hosted collectors must allow browser requests from your app's origin. See the [Umami data collection guide](https://docs.umami.is/docs/api/sending-stats).
+{% if use_expo %}The web app tracks the landing page, the sign-in page, and the signed-in home page. iOS and Android send no page views. Do Not Track and Global Privacy Control turn page views off. To add a screen, call `usePageView` from `client/src/analytics/page-view` with a fixed label, and add the label to `PageLabel`. It sends{% else %}The app tracks the sign-in screen and the signed-in welcome screen. To add a screen, use `usePageView` in `frontend/src/analytics.ts` with a fixed label. It sends{% endif %} the hostname and route. It leaves out query strings, fragments, referrers, and user IDs. Umami receives the browser's connection details. Keep the list limited to routes that contain no personal data. Self-hosted collectors must allow browser requests from your app's origin. See the [Umami data collection guide](https://docs.umami.is/docs/api/sending-stats).
 
 {% endif %}## Add an AI provider
 
 Install the SDK for the model your app uses. Call the SDK from the FastAPI backend. Add the provider's environment variable name to `.env.example` with an empty value.
 
-Set the real key in the backend process environment. Use this app's gitignored `.env` for local development. {% if deploy_target == 'render' %}Use **Environment** on the Render service in production.{% else %}Use **Variables** on the Railway service in production.{% endif %} To read the key through `settings`, add a `SecretStr` field to `app/config.py`. If the SDK reads the process environment directly during local development, add `--env-file .env` to the Uvicorn command.
+Set the real key in the backend process environment. Use this app's gitignored `.env` for local development. {% if deploy_target == 'render' %}Use **Environment** on the Render service in production.{% else %}Use **Variables** on the Railway service in production.{% endif %} To read the key through `settings`, add a `SecretStr` field to `app/config.py`.{% if use_file_config %} Add its field name to `Settings.env_fields`. Put the provider and model choices in TOML.{% endif %} If the SDK reads the process environment directly during local development, add `--env-file .env` to the Uvicorn command.
 
 Keep AI keys out of Git, frontend and mobile bundles, logs, and agent chat. The agent can prepare the code and setting name. The operator adds the real value.
 
@@ -100,7 +111,67 @@ ruff format .
 # Create a new migration after you change app/db/models.py
 alembic -c app/db/migrations/alembic.ini revision --autogenerate -m "description"
 {% endif %}```
-{% if include_frontend %}
+{% if use_expo %}
+## Client (web, iOS, and Android)
+
+`client/` is one Expo app. It builds the website, the iOS app, and the Android app from the same code. Run these commands from the app folder.
+
+```bash
+# Install dependencies
+pnpm install
+
+# Web dev server on http://localhost:8081 (sends /api and /auth to FastAPI on :8000)
+pnpm web
+
+# Client tests (web, node, iOS, and Android) and the type check
+pnpm test:client
+pnpm typecheck:client
+
+# Static web build in client/dist, then the accessibility tests (axe, keyboard, page titles)
+pnpm export:web
+pnpm --filter client exec playwright install chromium   # once
+pnpm test:a11y
+```
+
+The Docker image runs `pnpm export:web` and the backend serves `client/dist`. Render needs no other setting.
+
+### Run the iOS or Android app
+
+You need Xcode for iOS and Android Studio for Android.
+
+1. Copy `client/.env.example` to `client/.env.local`. Set `EXPO_PUBLIC_API_URL` to exactly the backend's app base URL ({% if use_file_config %}`[auth].app_base_url`{% else %}`APP_BASE_URL`{% endif %}): the same scheme, host, and port. Native sign-in refuses any other host. Local pair: `http://localhost:8000` in both, and the Google redirect URI `http://localhost:8000/auth/callback`. If you also run the web dev server, use `http://localhost:8081` in both and its callback instead. The example file also sets `EXPO_PUBLIC_ALLOW_LOCAL_HTTP=1`, which lets a debug build use plain `http` on `localhost`.
+2. Start the backend.
+3. Run `cd client && pnpm ios` (or `pnpm android`). The first run builds the native project.
+4. Tap **Sign in with Google**. The system browser opens the backend, you sign in with Google, and you confirm. The app gets a device credential.
+
+For the quickest test on a physical phone, set `EXPO_PUBLIC_API_URL` to the deployed `https://` address of the app. Plain `http` works only for `localhost` and `127.0.0.1` in a debug build. For the Android emulator with the `:8000` pair, run `adb reverse tcp:8000 tcp:8000` first.
+
+The Expo dev server (Metro, port 8081) listens on your local network by default. That is how a physical phone on the same Wi-Fi loads a dev build. The dev server also forwards `/api/` and `/auth/` to your local backend, so any device on that network can reach the backend through port 8081. On a shared or public network, or when you use only a simulator, keep the dev server on this computer:
+
+- Web: run `pnpm web --localhost`.
+- Simulator or emulator: in `client/`, run `npx expo start --localhost`, then run `pnpm ios --no-bundler` (or `pnpm android --no-bundler`) in a second terminal. For the Android emulator, also run `adb reverse tcp:8081 tcp:8081`.
+
+A physical phone cannot load a dev build from a dev server in `--localhost` mode.
+
+Every `EXPO_PUBLIC_*` value is copied into the app bundle, and anyone with the app can read it. Never put a secret there.
+
+### How the phone app signs in
+
+- The phone app opens `/auth/mobile/authorize` in the system browser. The backend runs the same Google sign-in as the website, then asks the person to confirm.
+- The backend sends a one-time code to the app's URL scheme. The code works once, for 2 minutes, and only with the app's PKCE verifier.
+- The app trades the code for a credential (`mbl1.…`) and keeps it in the device keychain (Expo SecureStore). The server stores only a hash.
+- Rate limits: 30 code trades a minute from one client IP, and 10 confirmations a minute for one person. Over the limit, the server returns 429 `rate_limited`. The limits are kept in process memory, like the `login` limits.
+- The credential works only on the API routes listed in `NATIVE_APP_OPERATIONS` in `app/auth/mobile.py`. Every other route refuses it.
+- A session ends 30 days after its last use, and never later than 90 days after sign-in. To save database writes, the server moves the expiry at most once an hour, so the idle limit is between 30 days minus 1 hour and 30 days. There is no refresh token.
+- The allowlist is checked on every request. When you remove an email, that person's next request is refused and the session ends. **Sign out** in the app always deletes the credential from the device. It also ends the session on the server when the phone is online; offline, the server session ends at its normal expiry.
+
+### Before you publish the phone app
+
+- **Replace the app IDs.** The template uses development IDs: `{{ mobile_app_id }}` (iOS bundle ID and URL scheme) and `{{ android_package }}` (Android package). Set your own in `client/app.json` (`scheme`, `ios.bundleIdentifier`, `android.package`). The scheme needs at least three dot-separated parts in lowercase, for example `com.acme.notes`. The app and the backend refuse a shorter scheme such as `com.acme`, so phone sign-in shows "not set up". Then set the backend's redirect URI to `<your scheme>://oauth/callback` ({% if use_file_config %}`mobile_redirect_uri` in a `[mobile]` table in `config/{{ deploy_target }}.toml`{% else %}`MOBILE_REDIRECT_URI`{% endif %}).
+- **Use a verified app link.** Another app on the phone can claim a custom URL scheme. Before public distribution, move the callback to a verified HTTPS link (iOS Universal Links, Android App Links). This needs code changes in both the client and the backend: today both accept only the custom-scheme callback. If you set the redirect URI to an `https://` address and change nothing else, phone sign-in stops working. This template does not include the HTTPS link setup.
+- **Android permissions.** `android.blockedPermissions` in `client/app.json` removes the storage, screen-overlay, and biometric permissions that libraries add but the app does not use. If you add biometric unlock, remove `USE_BIOMETRIC` and `USE_FINGERPRINT` from that list.
+- Store builds, signing, and store review are not part of this template.
+{% elif include_frontend %}
 ## Frontend
 
 This app is a pnpm workspace. Run these commands from the app folder, not from `frontend/`.
@@ -121,58 +192,66 @@ pnpm -C frontend build
 {% endif %}{% if auth_provider == 'google' and include_backend %}
 ## Google sign-in
 
-People sign in with their Google account. The backend does the whole OpenID Connect sign-in and keeps a signed, HttpOnly session cookie. The browser never gets a Google token. Only the emails in `AUTH_ALLOWED_EMAILS` get access. Until every required setting is set, every protected API route returns 503 `auth_not_configured`. The app gives no data to anyone while it is not configured.
+People sign in with their Google account. The backend does the whole OpenID Connect sign-in and keeps a signed, HttpOnly session cookie. The browser never gets a Google token. {% if use_file_config %}Only the emails in `[auth].auth_allowed_emails` get access.{% else %}Only the emails in `AUTH_ALLOWED_EMAILS` get access.{% endif %} Until every required setting is set, every protected API route returns 503 `auth_not_configured`. The app gives no data to anyone while it is not configured.
 
-### Settings
+{% if use_file_config %}### Settings
 
-| Setting | Required | Value |
+Put credentials in the service environment or this app's gitignored `.env`.
+Use `config/app.toml` for local settings. The deployed service loads only `config/{{ deploy_target }}.toml`.
+Use the `[auth]` table for sign-in policy. Keep credentials and private customer records out of Git.
+The server stops at startup if the selected file is missing, its TOML cannot be read, or a loaded table fails settings validation. The server can start with incomplete sign-in settings. Protected routes then return 503.
+
+| Setting{% else %}### Settings
+
+| Setting{% endif %} | Required | Value |
 |---|---|---|
 | `GOOGLE_CLIENT_ID` | Yes | Client ID of this app's own Google OAuth client. |
 | `GOOGLE_CLIENT_SECRET` | Yes | Client secret of that client. Keep it on the server only. |
 | `SESSION_SECRET` | Yes | At least 32 random characters. Render generates it. Changing it signs everybody out. |
-| `AUTH_ALLOWED_EMAILS` | Yes | Comma-separated emails that may sign in. Empty means nobody. |
-| `APP_BASE_URL` | {% if deploy_target == "render" %}Local and custom domains{% else %}Yes{% endif %} | The address people open, for example `http://localhost:8000`. On Render it defaults to `RENDER_EXTERNAL_URL`. It must be `https`, except `http` on `localhost` or `127.0.0.1`. |
-| `SESSION_MAX_AGE_SECONDS` | No | Session length. Default `28800` (8 hours). |
+{% if use_file_config %}| `[auth].auth_allowed_emails` | Yes |{% else %}| `AUTH_ALLOWED_EMAILS` | Yes |{% endif %} Comma-separated emails that may sign in. Empty means nobody. |
+{% if use_file_config %}| `[auth].app_base_url` |{% else %}| `APP_BASE_URL` |{% endif %} {% if use_file_config %}Optional{% elif deploy_target == "render" %}Local and custom domains{% else %}Yes{% endif %} | The address people open, for example `http://localhost:8000`. {% if use_file_config %}The host supplies the default deployed address. Use `https` for a deployed app. Local development can use `http` on `localhost` or `127.0.0.1`.{% else %}On Render it defaults to `RENDER_EXTERNAL_URL`. It must be `https`, except `http` on `localhost` or `127.0.0.1`.{% endif %} |
+| {% if use_file_config %}`[auth].session_max_age_seconds`{% else %}`SESSION_MAX_AGE_SECONDS`{% endif %} | No | Session length. Default `28800` (8 hours). |
 | `AGENT_CREDENTIALS` | No | Hashes of break-glass agent keys. Keys from `login` do not need it. See "Break-glass keys". |
-| `CLI_KEY_TTL_DAYS` | No | Days until a key from `login` expires. 1 to 3650. Default `365`. |
-| `CLIENT_IP_HEADER` | No | The header that holds the real client IP, for the `login` rate limits. Empty means the socket address. {% if deploy_target == "render" %}`render.yaml` sets `cf-connecting-ip`.{% else %}Set it only to a header that your proxy always sets and callers cannot set.{% endif %} |
+| {% if use_file_config %}`[auth].cli_key_ttl_days`{% else %}`CLI_KEY_TTL_DAYS`{% endif %} | No | Days until a key from `login` expires. 1 to 3650. Default `365`. |
+| {% if use_file_config %}`[auth].client_ip_header`{% else %}`CLIENT_IP_HEADER`{% endif %} | No | The header that holds the real client IP, for the `login`{% if use_expo %} and phone sign-in{% endif %} rate limits. Empty means the socket address. {% if deploy_target == "render" %}{% if use_file_config %}`config/render.toml` sets `cf-connecting-ip`.{% else %}`render.yaml` sets `cf-connecting-ip`.{% endif %}{% else %}Set it only to a header that your proxy always sets and callers cannot set.{% endif %} |
 
-These settings load only from this app's `.env` and the process environment.
+{% if use_file_config %}The public client ID goes next to its client secret. The host supplies the default origin. Set a custom origin in the deployed TOML file.{% else %}These settings load only from this app's `.env` and the process environment.{% endif %}
 
 {% if deploy_target == "render" %}### Set up on Render
 
 Do these steps in this order. Render assigns the service URL when you apply the Blueprint, and Google needs that exact URL.
 
-1. Apply the Blueprint (see "Deployment"). Leave `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, `AUTH_ALLOWED_EMAILS`, and `AGENT_CREDENTIALS` empty. The app starts and returns 503 on protected routes.
+{% if use_file_config %}1. Apply the Blueprint (see "Deployment"). Leave the Google credentials empty. Protected routes return 503 until you finish sign-in setup.{% else %}1. Apply the Blueprint (see "Deployment"). Leave `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, `AUTH_ALLOWED_EMAILS`, and `AGENT_CREDENTIALS` empty. The app starts and returns 503 on protected routes.{% endif %}
 2. In the Render dashboard, copy the service URL, for example `https://{{ app_name }}.onrender.com`.
 3. In [Google Cloud Console](https://console.cloud.google.com/), select or create a project.
 4. Open **Google Auth Platform > Branding** (on older consoles: **APIs & Services > OAuth consent screen**). Set the app name and the support email.
 5. Open **Audience**. Select **External**. Then do one of these:
-   - Click **Publish app** to set the status to **In production**. The app asks only for `openid` and `email`, so Google does not require verification.
-   - Or keep the status **Testing** and add each person in `AUTH_ALLOWED_EMAILS` as a test user. Google blocks all other accounts with an "access blocked" page.
+   - Click **Publish app** to set the status to **In production**. Check Google’s verification requirements before you publish.
+   - Or keep the status **Testing** and add {% if use_file_config %}each person in the app allowlist{% else %}each person in `AUTH_ALLOWED_EMAILS`{% endif %} as a test user. Google blocks all other accounts with an "access blocked" page.
 6. Open **Clients > Create client**. Select **Web application**.
 7. Under **Authorized redirect URIs**, add `<service URL>/auth/callback`, for example `https://{{ app_name }}.onrender.com/auth/callback`. Do not add a JavaScript origin. The app sends no request to Google from browser JavaScript.
 8. Copy the client ID and the client secret. Google shows the secret only once.
-9. In the Render dashboard, open the service, then **Environment**. Set `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, and `AUTH_ALLOWED_EMAILS`. Save. Render restarts the service.
-10. Open the service URL and sign in.
+{% if use_file_config %}9. Open **Environment** for the Render service. Set `GOOGLE_CLIENT_ID` and `GOOGLE_CLIENT_SECRET`.
+10. Set `auth_allowed_emails` under `[auth]` in `config/render.toml`. Deploy the change and sign in.{% else %}9. In the Render dashboard, open the service, then **Environment**. Set `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, and `AUTH_ALLOWED_EMAILS`. Save. Render restarts the service.
+10. Open the service URL and sign in.{% endif %}
 
-If you add a custom domain later, set `APP_BASE_URL` to it and add `<custom domain>/auth/callback` to the Google client.
+If you add a custom domain later, {% if use_file_config %}set `[auth].app_base_url` to it in the deployed TOML file{% else %}set `APP_BASE_URL` to it{% endif %} and add `<custom domain>/auth/callback` to the Google client.
 
 {% else %}### Set up on Railway
 
 1. Copy the public URL of the app service from Railway.
 2. In [Google Cloud Console](https://console.cloud.google.com/), set up the app under **Google Auth Platform**. Publish the app or add your allowed accounts as test users.
 3. Create a **Web application** OAuth client. Add `<public URL>/auth/callback` under **Authorized redirect URIs**.
-4. In the Railway app service variables, set `APP_BASE_URL` to the public URL. Set `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, and `AUTH_ALLOWED_EMAILS`.
+{% if use_file_config %}4. Set `GOOGLE_CLIENT_ID` and `GOOGLE_CLIENT_SECRET` in the Railway service variables. Add your emails to `[auth].auth_allowed_emails` in `config/railway.toml`.{% else %}4. In the Railway app service variables, set `APP_BASE_URL` to the public URL. Set `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, and `AUTH_ALLOWED_EMAILS`.{% endif %}
 5. Set `SESSION_SECRET` to at least 32 random characters. Keep the secret out of Git and chat.
 6. Deploy with these variables. Open the public URL and sign in.
 
 {% endif %}### Set up locally
 
 1. Create a second Google OAuth client (Web application) for local work, so the production secret stays on the app service.
-2. Add the redirect URI `http://localhost:8000/auth/callback`.{% if include_frontend %} If you use the Vite dev server, use `http://localhost:5173/auth/callback` and set `APP_BASE_URL=http://localhost:5173`.{% endif %}
-3. Put the values in `.env` (see `.env.example`).
-4. Open the app at exactly the `APP_BASE_URL` host. If you open `127.0.0.1` while `APP_BASE_URL` says `localhost`, the app first moves you to `localhost`.
+2. Add the redirect URI `http://localhost:8000/auth/callback`.{% if use_expo %} If you use the Expo web dev server, use `http://localhost:8081/auth/callback` and {% if use_file_config %}set `[auth].app_base_url` to `http://localhost:8081` in `config/app.toml`.{% else %}set `APP_BASE_URL=http://localhost:8081`.{% endif %} The phone app needs no other redirect URI: it uses the backend's callback.{% elif include_frontend %} If you use the Vite dev server, use `http://localhost:5173/auth/callback` and {% if use_file_config %}set `[auth].app_base_url` to `http://localhost:5173` in `config/app.toml`.{% else %}set `APP_BASE_URL=http://localhost:5173`.{% endif %}{% endif %}
+{% if use_file_config %}3. Fill in the credentials in `.env`. Add your email to `[auth].auth_allowed_emails` in `config/app.toml`.{% else %}3. Put the values in `.env` (see `.env.example`).{% endif %}
+4. {% if use_file_config %}Open the app at exactly the `[auth].app_base_url` host.{% else %}Open the app at exactly the `APP_BASE_URL` host.{% endif %} If you open `127.0.0.1` {% if use_file_config %}while the configured origin says{% else %}while `APP_BASE_URL` says{% endif %} `localhost`, the app first moves you to `localhost`.
 
 ### CLI and MCP server sign-in
 
@@ -182,7 +261,7 @@ Agents never use Google. The CLI (`{{ app_name }}`) and the MCP server (`{{ app_
 {{ app_name }} login --api-url <app URL>     # for example http://localhost:8000
 ```
 
-1. Run the command. You need `--api-url` only for the first login. After that, the CLI reads the URL from its config file. Use the address that people open (`APP_BASE_URL`). For an app on a custom domain, use `--api-url https://<custom domain>`.{% if include_frontend %} With the Vite dev server, use `--api-url http://localhost:5173`. Do not mix `localhost` and `127.0.0.1`.{% endif %}
+1. Run the command. You need `--api-url` only for the first login. After that, the CLI reads the URL from its config file. Use the address that people open (`APP_BASE_URL`). For an app on a custom domain, use `--api-url https://<custom domain>`.{% if use_expo %} With the Expo web dev server, use `--api-url http://localhost:8081`. Do not mix `localhost` and `127.0.0.1`.{% elif include_frontend %} With the Vite dev server, use `--api-url http://localhost:5173`. Do not mix `localhost` and `127.0.0.1`.{% endif %}
 2. The CLI first checks that the server sent the page `/auth/cli/approve` on the same address as `--api-url`. If not, the CLI stops with exit code 3 and `untrusted_verification_uri`. It shows no code and opens no page. Then the CLI prints `Open this page in a browser: <url>` and `Enter this code: <code>`. It also opens that page in your browser. Add `--no-browser` to only print the two lines, for example in an SSH session.
 3. On that page (`/auth/cli/approve`), sign in with Google and type the code. Check that the address the page shows is the address in your `--api-url`. If it is not, choose Deny. Approve only a code that your own terminal shows now. A code works once and expires after 10 minutes.
 4. The CLI saves the key, checks it, and prints your user ID and scopes. Now every CLI command and the MCP server work with no env vars.
@@ -208,16 +287,16 @@ Manage your keys:
 | `{{ app_name }} logout` | Revokes the login key on the server, then deletes it from this computer. Add `--force` to delete the local key when the server cannot revoke it. |
 | `<app URL>/auth/cli/keys/manage` | A browser page. Sign in to list and revoke your keys, for example after you lose a laptop. |
 
-A login key expires after `CLI_KEY_TTL_DAYS` days (default 365). Then run `login` again. A new `login` replaces the old login key.
+A login key expires after {% if use_file_config %}`[auth].cli_key_ttl_days`{% else %}`CLI_KEY_TTL_DAYS`{% endif %} days (default 365). Then run `login` again. A new `login` replaces the old login key.
 
 ### How an agent key stops working
 
 The two kinds of agent key stop for different reasons:
 
-- A **login key** (from `login`) stops when you revoke it or when it expires. It also stops when the person's email leaves `AUTH_ALLOWED_EMAILS`. The server checks the allowlist on every request.
+- A **login key** (from `login`) stops when you revoke it or when it expires. It also stops when the person's {% if use_file_config %}email leaves the allowlist{% else %}email leaves `AUTH_ALLOWED_EMAILS`{% endif %}. The server checks the allowlist on every request.
 - A **break-glass key** (from `AGENT_CREDENTIALS`) has no email, so the allowlist does not apply to it. It stops only when you remove its entry, or at its optional `expires` instant.
 
-To end a person's access, do both steps: remove the email from `AUTH_ALLOWED_EMAILS`, and remove every `AGENT_CREDENTIALS` entry whose `actor` is that person. Both changes apply when the service restarts.
+To end a person's access, do both steps: {% if use_file_config %}remove the email from the allowlist{% else %}remove the email from `AUTH_ALLOWED_EMAILS`{% endif %}, and remove every `AGENT_CREDENTIALS` entry whose `actor` is that person. Both changes apply when the service restarts.
 
 ### Break-glass keys
 
@@ -248,19 +327,19 @@ Do not turn on SQL logging in production. Keep `echo=False` in `app/db/engine.py
 | Response | Cause | Fix |
 |---|---|---|
 | 503 `auth_not_configured` | A required setting is missing or invalid. | Set every required setting in "Settings". |
-| Login page: "not on the list" (`not_allowed`) | The Google email is not in `AUTH_ALLOWED_EMAILS`, or it was removed. | Add the email, or sign in with another account. |
+| Login page: "not on the list" (`not_allowed`) | The Google email is {% if use_file_config %}outside the app allowlist{% else %}not in `AUTH_ALLOWED_EMAILS`{% endif %}, or it was removed. | Add the email, or sign in with another account. |
 | Login page: `email_not_verified` | Google has not verified the account email. | Verify the email with Google. |
 | Login page: `login_failed` | The sign-in did not finish or the ID token failed a check. | Try again. Check the redirect URI and the client ID. |
-| Google page: "redirect_uri_mismatch" | The redirect URI in Google differs from `<APP_BASE_URL>/auth/callback`. | Fix the URI in Google Cloud Console. |
+| Google page: "redirect_uri_mismatch" | The redirect URI in Google differs from {% if use_file_config %}the app URL followed by `/auth/callback`{% else %}`<APP_BASE_URL>/auth/callback`{% endif %}. | Fix the URI in Google Cloud Console. |
 | Google page: "access blocked" | The consent screen is in Testing and the account is not a test user. | Publish the app, or add the test user. |
-| 400 `base_url_host_mismatch` | A proxy changes the `Host` header, so it never matches `APP_BASE_URL`. | Set `APP_BASE_URL` to the address people open. |
-| 401 `not_authenticated` / `session_expired` | No session, or the session is older than `SESSION_MAX_AGE_SECONDS`. | Sign in again. |
+| 400 `base_url_host_mismatch` | A proxy changes the `Host` header, so it never {% if use_file_config %}matches the configured origin{% else %}matches `APP_BASE_URL`{% endif %}. | {% if use_file_config %}Set `[auth].app_base_url` to the address people open.{% else %}Set `APP_BASE_URL` to the address people open.{% endif %} |
+| 401 `not_authenticated` / `session_expired` | No session, or the session is older than {% if use_file_config %}`[auth].session_max_age_seconds`{% else %}`SESSION_MAX_AGE_SECONDS`{% endif %}. | Sign in again. |
 | 403 `csrf_failed` | A browser write did not send the session's `X-CSRF-Token`. | Send the token from `/auth/session`. |
 | 503 `agent_credentials_invalid` | `AGENT_CREDENTIALS` is not valid JSON, or an entry breaks a rule (duplicate, unknown field, bad value). | Fix the list. Browser sign-in still works. |
 | 401 `invalid_agent_credential` | The request sent something that is not a valid agent key: a Google or Logto token, an unknown key ID, or a wrong secret. | Run `{{ app_name }} login`. |
 | 401 `agent_credential_revoked` | Somebody revoked this login key. | Run `{{ app_name }} login`. |
 | 401 `agent_credential_expired` | The key's expiry has passed. | Run `{{ app_name }} login`, or create a new break-glass key. |
-| 403 `not_allowed` (agent request) | The email of the person who approved this login key is no longer in `AUTH_ALLOWED_EMAILS`. | Add the email again if the person must keep access. |
+| 403 `not_allowed` (agent request) | The email of the person who approved this login key is no longer in {% if use_file_config %}the app allowlist{% else %}`AUTH_ALLOWED_EMAILS`{% endif %}. | Add the email again if the person must keep access. |
 | 403 `missing_actor_sub_header` / `actor_mismatch` | The actor header is missing, or it names a different person than the key. | Send the key's own actor. |
 | 403 `missing_scope` | A read-only key tried to write. | Run `{{ app_name }} login --write`, or create a break-glass key with `--write`. |
 | 429 `rate_limited` / `too_many_pending_requests` | Too many `login` attempts from one address, or too many open logins. | Wait a few minutes, then run `login` again. |
@@ -294,7 +373,7 @@ Sign in to your [Render account](https://dashboard.render.com/). If an agent hel
 - Register a Logto API resource for this app. Grant the `read` scope to the intended users. Set `LOGTO_ENDPOINT` and `LOGTO_API_RESOURCE` in the Render service environment.
 {% if include_frontend %}- Create a Logto single page app for this service. Set its redirect URI to `<service URL>/callback` and its sign-out URI to `<service URL>`. Set `LOGTO_APP_ID` to its client ID. Set `VITE_LOGTO_ENDPOINT`, `VITE_LOGTO_APP_ID`, and `VITE_LOGTO_API_RESOURCE` to the same values as their server settings. Redeploy to rebuild the frontend.
 {% endif %}- For machine access, create a separate Logto machine-to-machine client for this app. Grant it the API scopes it needs. Set `LOGTO_M2M_AGENT_APP_ID` and `{{ app_name | replace('-', '_') | upper }}_M2M_ACTOR_SUBS` on the service. Keep the client secret only where the CLI or MCP server runs.
-{% endif %}- Leave `CORS_ORIGINS` unset on Render. The app then allows only its own `RENDER_EXTERNAL_URL`.
+{% endif %}- {% if use_file_config %}Leave `[app].cors_origins` unset on Render to allow only the service URL.{% else %}Leave `CORS_ORIGINS` unset on Render. The app then allows only its own `RENDER_EXTERNAL_URL`.{% endif %}
 {% endif %}- Do not add CLI-only secrets to `render.yaml`. Render passes every service env var to the Docker build.
 {% else %}
 This app is configured for [Railway](https://railway.app) deployment:
@@ -307,19 +386,24 @@ This app is configured for [Railway](https://railway.app) deployment:
 
 The diagrams are in `docs/diagrams/`. Each `.svg` file has an `.html` source that you can edit.
 
-{% if include_frontend and include_cli and include_backend %}People use the web app. Agents use the CLI or the MCP server. All three call the same API with the same sign-in and data rules. Only the API opens the database.
+{% if include_frontend and include_cli and include_backend %}People use the {% if use_expo %}website or the iOS and Android app{% else %}web app{% endif %}. Agents use the CLI or the MCP server. All three call the same API with the same sign-in and data rules. Only the API opens the database.
 
-![One API for people and agents: a person uses the web app, an AI agent uses the CLI or the MCP server, and all three call one FastAPI API that alone reads and writes Postgres.](docs/diagrams/one-api-three-doors.svg)
+{% if use_expo %}![One API for people and agents: a person uses the website or the iOS and Android app, an AI agent uses the CLI or the MCP server, and all of them call one FastAPI API that alone reads and writes Postgres.](docs/diagrams/one-api-three-doors-expo.svg){% else %}![One API for people and agents: a person uses the web app, an AI agent uses the CLI or the MCP server, and all three call one FastAPI API that alone reads and writes Postgres.](docs/diagrams/one-api-three-doors.svg){% endif %}
 
-{% endif %}{% if auth_provider == 'google' and include_backend %}The API checks each protected request in a fixed order. A request with an `Authorization` header must carry a valid agent key. A request without it must carry a valid session cookie, and a write must also send the CSRF token.
+{% endif %}{% if auth_provider == 'google' and include_backend %}{% if use_expo %}The API checks each protected request in a fixed order. A request with an `Authorization: Bearer mbl1…` header is the phone app: the credential must be valid, and the route must be listed in `NATIVE_APP_OPERATIONS`. Any other `Authorization` header must carry a valid agent key. A request without the header must carry a valid session cookie, and a write must also send the CSRF token.
 
-![How the API decides who you are: if sign-in settings are missing the API returns 503; if an Authorization header is present only a valid agent key passes; otherwise a valid session cookie is needed, and a write also needs a matching CSRF token.](docs/diagrams/auth-decision.svg)
+![How the API decides who you are: if sign-in settings are missing the API returns 503; a phone app credential passes only when it is valid and the route is listed for the app; any other Authorization header needs a valid agent key; otherwise a valid session cookie is needed, and a write also needs a matching CSRF token.](docs/diagrams/auth-decision-expo.svg){% else %}The API checks each protected request in a fixed order. A request with an `Authorization` header must carry a valid agent key. A request without it must carry a valid session cookie, and a write must also send the CSRF token.
 
-{% endif %}{% if include_db %}The app starts with two tables. `user_profiles` has one row for each person. `items` is a sample table: replace it or add your own. The API takes `user_id` from sign-in, never from the request body, and each query filters by it.
+![How the API decides who you are: if sign-in settings are missing the API returns 503; if an Authorization header is present only a valid agent key passes; otherwise a valid session cookie is needed, and a write also needs a matching CSRF token.](docs/diagrams/auth-decision.svg){% endif %}
+
+{% endif %}{% if include_db %}The app starts with two tables. `user_profiles` has one row for each person. `items` is a sample table: replace it or add your own. The API takes `user_id` from sign-in, never from the request body, and each query filters by it.{% if use_expo %} Phone app sign-in adds `mobile_auth_codes` and `mobile_sessions` (migration `003`). They hold only hashes of codes and credentials.{% endif %}
 
 ![Starting data model: user_profiles has one row per person, keyed by user_id such as google:1234567890; items has many rows per person, linked by user_id.](docs/diagrams/data-model.svg)
 
-{% endif %}{% if include_frontend and include_db %}On your computer, run the backend, the Vite dev server, and Postgres in Docker. Open the app at http://localhost:5173.
+{% endif %}{% if use_expo and include_db %}On your computer, run the backend, Postgres in Docker, and the Expo dev server. Set the backend's app base URL and `EXPO_PUBLIC_API_URL` both to `http://localhost:8081`. Open the website at http://localhost:8081. The iOS simulator or the Android emulator uses the same address.
+
+![Run an app on your computer: the browser and the iOS simulator or Android emulator both use the Expo dev server on port 8081, which forwards /api and /auth to FastAPI on port 8000; FastAPI uses Postgres in Docker on port 5432 and reads settings from the .env file.](docs/diagrams/local-dev-setup-expo.svg)
+{% elif include_frontend and include_db %}On your computer, run the backend, the Vite dev server, and Postgres in Docker. Open the app at http://localhost:5173.
 
 ![Run an app on your computer: the browser opens the Vite dev server on port 5173, which forwards /api and /auth to FastAPI on port 8000, which uses Postgres in Docker on port 5432 and reads settings from the .env file.](docs/diagrams/local-dev-setup.svg)
 

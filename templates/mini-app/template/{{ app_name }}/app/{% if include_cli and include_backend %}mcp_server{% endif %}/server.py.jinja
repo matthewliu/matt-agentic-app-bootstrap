@@ -39,7 +39,8 @@ from mcp.types import ToolAnnotations
 
 from app.cli import operations
 from app.cli.client import {{ AppCls }}Client, {{ AppCls }}ClientError, get_client
-from app.cli.operations import (
+{% if auth_provider == 'google' %}from app.cli.client import transport_caller_kind
+{% endif %}from app.cli.operations import (
     ItemIdInput,
     ItemsCreateInput,
     ItemsListInput,
@@ -104,9 +105,13 @@ def build_server(
             # Validate first so bad input never reads credentials or the network.
             operations.parse_input(op_id, payload)
             async with lock:
-                client = client_factory()
+{% if auth_provider == 'google' %}                caller_token = transport_caller_kind.set("mcp")
+                try:
+{% endif %}{% filter indent(4 if auth_provider == 'google' else 0, first=True) %}                client = client_factory()
                 return await anyio.to_thread.run_sync(operations.run, op_id, client, payload)
-        except {{ AppCls }}ClientError as exc:
+{% endfilter %}{% if auth_provider == 'google' %}                finally:
+                    transport_caller_kind.reset(caller_token)
+{% endif %}        except {{ AppCls }}ClientError as exc:
             raise ToolError(f"{exc.error_code}: {exc.message}") from None
 
     @server.tool(

@@ -127,4 +127,48 @@ class CliLoginRequest(Base):
     expires_at: Mapped[datetime.datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, index=True
     )
+{% endif %}{% if use_expo %}
+
+class MobileAuthCode(Base):
+    """A one-time native sign-in code. Only its sha256 is stored.
+
+    The code lives two minutes and is bound to the app's PKCE challenge.
+    app/auth/mobile.py has the rules.
+    """
+
+    __tablename__ = "mobile_auth_codes"
+
+    code_hash: Mapped[str] = mapped_column(String(64), primary_key=True)
+    challenge: Mapped[str] = mapped_column(String(43), nullable=False)
+    # The approver's user ID, `google:<sub>`, and email at approval time.
+    actor: Mapped[str] = mapped_column(String(300), nullable=False)
+    email: Mapped[str] = mapped_column(String(320), nullable=False)
+    expires_at: Mapped[datetime.datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, index=True
+    )
+
+
+class MobileSession(Base):
+    """A native app session. Only the sha256 of its credential is stored.
+
+    It lasts 30 days after its last use, and at most 90 days after
+    `created_at`. A revoked session keeps its row until the next cleanup.
+    app/auth/mobile.py has the rules.
+    """
+
+    __tablename__ = "mobile_sessions"
+
+    token_hash: Mapped[str] = mapped_column(String(64), primary_key=True)
+    actor: Mapped[str] = mapped_column(String(300), nullable=False, index=True)
+    email: Mapped[str] = mapped_column(String(320), nullable=False)
+    created_at: Mapped[datetime.datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    last_used_at: Mapped[datetime.datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False
+    )
+    expires_at: Mapped[datetime.datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, index=True
+    )
+    revoked_at: Mapped[datetime.datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
 {% endif %}

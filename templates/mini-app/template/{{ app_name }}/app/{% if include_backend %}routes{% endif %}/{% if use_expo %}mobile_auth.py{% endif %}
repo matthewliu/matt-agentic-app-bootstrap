@@ -1,0 +1,307 @@
+"""Native app sign-in routes: /auth/mobile/*.
+
+The iOS and Android app signs in through the app's own Google browser
+session, then holds a native credential. app/auth/mobile.py has the rules.
+Every response here is `no-store` and `no-referrer`.
+"""
+
+import hmac
+from html import escape
+from typing import Literal
+from urllib.parse import parse_qs, urlencode, urlsplit
+
+from fastapi import APIRouter, Depends, HTTPException, Request, Response
+from fastapi.responses import HTMLResponse, RedirectResponse
+from fastapi.routing import APIRoute
+from pydantic import BaseModel, ValidationError
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app import telemetry
+from app.auth import middleware as auth
+from app.auth import mobile
+from app.db.engine import get_db
+from app.services.cli_login_service import WindowLimiter
+
+# Codes cannot be guessed (256 bits plus PKCE). These limits cap the database
+# work that one caller can cause. They live in process memory, like the CLI
+# login limits.
+# POST /auth/mobile/token, per client IP.
+token_limiter = WindowLimiter(limit=30, window_seconds=60)
+# POST /auth/mobile/authorize, per signed-in person. Only a confirmation that
+# passes every check counts, because only that one writes a code.
+approve_limiter = WindowLimiter(limit=10, window_seconds=60)
+
+AUTHORIZE_PATH = "/auth/mobile/authorize"
+PRIVATE_HEADERS = {
+    "Cache-Control": "no-store",
+    "Referrer-Policy": "no-referrer",
+}
+MAX_BODY_BYTES = 4096
+
+
+class PrivateRoute(APIRoute):
+    """Adds PRIVATE_HEADERS to every response, errors included."""
+
+    def get_route_handler(self):
+        handler = super().get_route_handler()
+
+        async def add_private_headers(request: Request) -> Response:
+            try:
+                response = await handler(request)
+            except HTTPException as error:
+                error.headers = {**(error.headers or {}), **PRIVATE_HEADERS}
+                raise
+            for name, value in PRIVATE_HEADERS.items():
+                response.headers.setdefault(name, value)
+            return response
+
+        return add_private_headers
+
+
+router = APIRouter(prefix="/auth/mobile", tags=["mobile-auth"], route_class=PrivateRoute)
+
+
+class TokenRequest(BaseModel):
+    code: str
+    code_verifier: str
+
+
+class TokenResponse(BaseModel):
+    access_token: str
+    token_type: Literal["bearer"] = "bearer"
+    # Seconds until the session ends if the app does not use it.
+    expires_in: int = int(mobile.SESSION_IDLE.total_seconds())
+
+
+class NativeSessionResponse(BaseModel):
+    email: str
+    # When the session ends if the app does not use it again.
+    expires_at: str
+
+
+def _public_origin() -> str:
+    auth.require_configured()
+    mobile.redirect_uri()
+    origin = auth.base_url()
+    if origin is None:
+        raise HTTPException(503, "mobile_auth_not_configured")
+    return origin
+
+
+def _same_browser_host(request: Request, origin: str) -> None:
+    if request.url.netloc.lower() != urlsplit(origin).netloc:
+        raise HTTPException(400, "mobile_origin_mismatch")
+    if "authorization" in request.headers:
+        raise HTTPException(400, "browser_session_required")
+
+
+def _authorize_params(challenge: str, state: str) -> None:
+    if not mobile.CODE_PATTERN.fullmatch(challenge) or not mobile.STATE_PATTERN.fullmatch(state):
+        raise HTTPException(400, "invalid_mobile_request")
+
+
+def _check_consent_csrf(request: Request, origin: str, sent: str) -> None:
+    # Refuse other sites. A browser can send `Origin: null` with no-referrer,
+    # so every request must also carry the signed session's CSRF token.
+    site = request.headers.get("sec-fetch-site", "").strip().lower()
+    header_origin = request.headers.get("origin")
+    expected = request.session[auth.SESSION_CSRF]
+    if (
+        site in {"cross-site", "same-site"}
+        or (header_origin is not None and header_origin.strip().lower() not in {origin, "null"})
+        or not sent.isascii()
+        or not hmac.compare_digest(sent, expected)
+    ):
+        raise HTTPException(403, "csrf_failed")
+
+
+async def _body(request: Request, media_type: str) -> bytes:
+    content_type = request.headers.get("content-type", "").split(";", 1)[0].strip().lower()
+    if content_type != media_type:
+        raise HTTPException(415, "invalid_mobile_content_type")
+    body = bytearray()
+    async for chunk in request.stream():
+        if len(chunk) + len(body) > MAX_BODY_BYTES:
+            raise HTTPException(413, "mobile_request_too_large")
+        body.extend(chunk)
+    return bytes(body)
+
+
+@router.get("/authorize", include_in_schema=False)
+async def authorize(request: Request) -> Response:
+    """The browser page the app opens. Signs in with Google first if needed."""
+    origin = _public_origin()
+    _same_browser_host(request, origin)
+    challenge = request.query_params.get("code_challenge", "")
+    state = request.query_params.get("state", "")
+    _authorize_params(challenge, state)
+    same_app_params = urlencode({"code_challenge": challenge, "state": state})
+    login_params = urlencode({"next": f"{AUTHORIZE_PATH}?{same_app_params}"})
+    login_url = f"{origin}/auth/login?{login_params}"
+    try:
+        claims = auth.session_claims(request, check_csrf=False)
+    except HTTPException as error:
+        if error.status_code != 401:
+            raise
+        return RedirectResponse(login_url, status_code=302)
+
+    callback_scheme = urlsplit(mobile.redirect_uri()).scheme
+    email = escape(claims["email"])
+    csrf = escape(request.session[auth.SESSION_CSRF])
+    return HTMLResponse(
+        f"""<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Confirm sign-in on your device</title>
+<style>
+:root {{ color-scheme: light dark; font: 100% system-ui, sans-serif; }}
+body {{ margin: 0; }}
+main {{ max-width: 32rem; margin: 8vh auto; padding: 1.5rem; }}
+button, a {{ display: inline-flex; align-items: center; min-height: 44px; font: inherit; }}
+button {{ padding-inline: 1rem; }}
+</style></head>
+<body><main>
+<h1>Confirm sign-in on your device</h1>
+<p>Continue as <strong>{email}</strong> in the app on your phone or tablet.</p>
+<form method="post" action="{AUTHORIZE_PATH}">
+<input type="hidden" name="csrf" value="{csrf}">
+<input type="hidden" name="code_challenge" value="{challenge}">
+<input type="hidden" name="state" value="{state}">
+<button type="submit">Continue to the app</button>
+</form>
+<p><a href="{escape(login_url)}">Use a different Google account</a></p>
+<p>Close this page if you did not start sign-in from the app.</p>
+</main></body></html>""",
+        headers={
+            "Content-Security-Policy": (
+                "default-src 'none'; frame-ancestors 'none'; style-src 'unsafe-inline'; "
+                f"form-action 'self' {callback_scheme}:"
+            ),
+            "X-Frame-Options": "DENY",
+        },
+    )
+
+
+@router.post("/authorize", include_in_schema=False)
+async def approve(request: Request, db: AsyncSession = Depends(get_db)) -> Response:
+    """The person confirmed: send a one-time code back to the app."""
+    origin = _public_origin()
+    _same_browser_host(request, origin)
+    claims = auth.session_claims(request, check_csrf=False)
+    try:
+        values = parse_qs(
+            (await _body(request, "application/x-www-form-urlencoded")).decode("ascii"),
+            keep_blank_values=True,
+            strict_parsing=True,
+            max_num_fields=3,
+        )
+    except ValueError:
+        raise HTTPException(400, "invalid_mobile_request") from None
+    if set(values) != {"csrf", "code_challenge", "state"} or any(
+        len(items) != 1 for items in values.values()
+    ):
+        raise HTTPException(400, "invalid_mobile_request")
+    _check_consent_csrf(request, origin, values["csrf"][0])
+    # Like other form posts, publish only after the CSRF check.
+    telemetry.publish_authenticated_actor(claims["sub"], "web", email=claims["email"])
+    challenge, state = values["code_challenge"][0], values["state"][0]
+    _authorize_params(challenge, state)
+    if not approve_limiter.allow(claims["sub"]):
+        auth.reject(429, "rate_limited", auth_method="native", sub=claims["sub"])
+    code = await mobile.issue_code(
+        db, challenge=challenge, actor=claims["sub"], email=claims["email"]
+    )
+    auth.log_decision(auth_method="native", sub=claims["sub"], decision="303:grant_approved")
+    query = urlencode({"code": code, "state": state})
+    return RedirectResponse(f"{mobile.redirect_uri()}?{query}", status_code=303)
+
+
+@router.post(
+    "/token",
+    response_model=TokenResponse,
+    openapi_extra={
+        "requestBody": {
+            "required": True,
+            "content": {"application/json": {"schema": TokenRequest.model_json_schema()}},
+        },
+    },
+)
+async def exchange(request: Request, db: AsyncSession = Depends(get_db)) -> TokenResponse:
+    """Trade a one-time code and its PKCE verifier for a native credential."""
+    _public_origin()
+    if not token_limiter.allow(auth.client_ip(request)):
+        auth.reject(429, "rate_limited", auth_method="native")
+    try:
+        body = await _body(request, "application/json")
+        try:
+            payload = TokenRequest.model_validate_json(body)
+        except ValidationError:
+            raise HTTPException(400, "invalid_mobile_grant") from None
+        token = await mobile.exchange_code(
+            db,
+            code=payload.code,
+            verifier=payload.code_verifier,
+            allowed_emails=auth.allowed_emails(),
+        )
+    except HTTPException as error:
+        # Log refused grants too, so repeated bad codes show up. Never the code or verifier.
+        auth.log_decision(
+            auth_method="native", sub=None, decision=f"{error.status_code}:{error.detail}"
+        )
+        raise
+    return TokenResponse(access_token=token)
+
+
+@router.get("/session", response_model=NativeSessionResponse)
+async def current_native_session(
+    request: Request, db: AsyncSession = Depends(get_db)
+) -> NativeSessionResponse:
+    """Who the native credential belongs to, and when it ends. Counts as use.
+
+    Accepts only `Authorization: Bearer mbl1...`. The app asks this route when
+    it opens, so it never trusts an expiry it saved earlier.
+    """
+    auth.require_configured()
+    actor = None
+    try:
+        mobile.redirect_uri()
+        authorization = request.headers.get("authorization", "")
+        if not mobile.is_native_authorization(authorization):
+            raise HTTPException(401, "invalid_native_session")
+        session = await mobile.use_session(
+            db, authorization, allowed_emails=auth.allowed_emails()
+        )
+        actor = session.actor
+    except HTTPException as error:
+        auth.log_decision(
+            auth_method="native", sub=actor, decision=f"{error.status_code}:{error.detail}"
+        )
+        raise
+    telemetry.publish_authenticated_actor(actor, "mobile", email=session.email)
+    auth.log_decision(auth_method="native", sub=actor, decision="200:native_session")
+    return NativeSessionResponse(
+        email=session.email,
+        expires_at=session.expires_at.isoformat().replace("+00:00", "Z"),
+    )
+
+
+@router.post("/logout", status_code=204)
+async def logout(request: Request, db: AsyncSession = Depends(get_db)) -> Response:
+    """End this credential's session. Browser sessions and agent keys are not touched."""
+    auth.require_configured()
+    try:
+        revoked = await mobile.revoke(
+            db, request.headers.get("authorization", ""), allowed_emails=auth.allowed_emails()
+        )
+    except HTTPException as error:
+        auth.log_decision(
+            auth_method="native", sub=None, decision=f"{error.status_code}:{error.detail}"
+        )
+        raise
+    actor = revoked.actor if revoked is not None else None
+    # Only a session that still worked names its actor: an expired one does not.
+    if revoked is not None and revoked.was_valid:
+        telemetry.publish_authenticated_actor(revoked.actor, "mobile", email=revoked.email)
+    auth.log_decision(auth_method="native", sub=actor, decision="204:native_logout")
+    return Response(status_code=204)

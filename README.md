@@ -1,6 +1,6 @@
 # Agentic App Bootstrap
 
-Bootstrap a web app with built-in access for people and AI agents. One command generates FastAPI, Postgres, and an optional React frontend. The web app, command-line interface (CLI), and Model Context Protocol (MCP) server all use the same API.
+Bootstrap an app with built-in access for people and AI agents. One command generates FastAPI, Postgres, and an Expo frontend that runs as a website and as iOS and Android apps from one codebase. The website, the phone app, the command-line interface (CLI), and the Model Context Protocol (MCP) server all use the same API.
 
 The default command validates `render.yaml`, the Render Blueprint, and pushes the scaffold to a private GitHub repo. Apply the Blueprint in Render to deploy the app for the first time. Set up Google sign-in to unlock protected routes.
 
@@ -8,7 +8,7 @@ The default command validates `render.yaml`, the Render Blueprint, and pushes th
 
 | Goal | What to install or set up |
 | --- | --- |
-| Run a local preview | Install Git and Python 3.12 or newer. Use Docker for local Postgres. Add Node.js and pnpm for the web frontend. Start with the [local quick start](#quick-start-on-your-computer). |
+| Run a local preview | Install Git and Python 3.12 or newer. Use Docker for local Postgres. Add Node.js and pnpm for the frontend. Add Xcode or Android Studio only to run the phone app. Start with the [local quick start](#quick-start-on-your-computer). |
 | Host on Render | Create GitHub and Render accounts. Install and sign in to both CLIs if you use the hosted Bootstrap command. Then review and apply the Blueprint in Render. See [Render setup](#create-an-app-with-github-and-render). |
 | Enable Google sign-in | After Render gives you the app URL, create a Google OAuth client for that URL. See [Google sign-in](#set-up-google-sign-in). |
 | Enable web analytics | For a new Umami instance, we recommend [hosting it in its own Render project](docs/umami-setup.md#host-umami-on-render). You can try it on Render's free plans. Free Render Postgres expires after 30 days. Set a website ID to enable the app's built-in tracker. |
@@ -22,7 +22,7 @@ Give this repo link to a coding agent with terminal access on your computer. Pas
 ### Local bootstrap steps for coding agents
 
 1. Confirm the app name and the parent folder. Use a name like `my-first-app`. Check that the target folder is unused. Ask for a different name or folder if the target already exists.
-2. Check Git and Python before you install Bootstrap. Check Docker Compose and confirm Docker is running before you start Postgres. Check Node.js and pnpm if you will start the web frontend. Use the [tool guide](docs/beginner-guide.md#install-the-tools) for missing tools.
+2. Check Git and Python before you install Bootstrap. Check Docker Compose and confirm Docker is running before you start Postgres. Check Node.js and pnpm if you will start the frontend. Use the [tool guide](docs/beginner-guide.md#install-the-tools) for missing tools.
 3. Install Bootstrap with [Install once](#install-once). Clone the repo URL the user gave you, or use their existing checkout. Run the following command from that folder. Replace the example name and parent folder with the user's choices.
 
    ```bash
@@ -31,13 +31,13 @@ Give this repo link to a coding agent with terminal access on your computer. Pas
    ```
 
 4. Check that the command succeeded. Open the new app's folder and read its `README.md` and `AGENTS.md`. Follow [Run the app](#run-the-app) with the correct folder and app name. Start Postgres, run the database migrations, and start the API. Start the frontend if the app includes one.
-5. Check `http://localhost:8000/health` for HTTP 200. Open `http://localhost:5173` if you started the frontend. Give the user the app path and the URLs that work. If a step fails, say what failed and what you need from the user.
+5. Check `http://localhost:8000/health` for HTTP 200. Open `http://localhost:8081` if you started the frontend (`http://localhost:5173` for a `--frontend vite` app). Give the user the app path and the URLs that work. If a step fails, say what failed and what you need from the user.
 
 The local command skips GitHub and hosting. The preview works before Google sign-in is set up. After the user approves hosting, follow [Deploy an app you already created](#deploy-an-app-you-already-created). Let the user complete sign-in through the provider's browser or app.
 
 ## Quick start on your computer
 
-Use Git and Python 3.12 or newer to create the scaffold. Start Docker to run Postgres. Install Node.js 26 LTS and pnpm if you want the web frontend. On Windows, run these commands in [WSL](https://learn.microsoft.com/windows/wsl/install). The [beginner guide](docs/beginner-guide.md#install-the-tools) has setup steps.
+Use Git and Python 3.12 or newer to create the scaffold. Start Docker to run Postgres. Install Node.js 26 LTS and pnpm if you want the frontend. On Windows, run these commands in [WSL](https://learn.microsoft.com/windows/wsl/install). The [beginner guide](docs/beginner-guide.md#install-the-tools) has setup steps.
 
 New apps use Python 3.15 in Docker and CI, FastAPI 0.168.3 or newer, and Postgres 19 for local development and new Render databases. Use Python 3.15 for the local app if available. The package still accepts Python 3.12 or newer.
 
@@ -66,7 +66,7 @@ If `python3` points to an older version, use `python3.15` or run `uv venv --pyth
 .venv/bin/agentic-app-bootstrap create-app my-first-app --no-github --no-deploy
 ```
 
-The command writes the scaffold to `~/Apps/my-first-app` and skips GitHub and Render calls. Add `--no-frontend` if you only need the API, CLI, and MCP server.
+The command writes the scaffold to `~/Apps/my-first-app` and skips GitHub and Render calls. Add `--no-frontend` if you only need the API, CLI, and MCP server. Add `--frontend vite` for a web-only Vite frontend instead of Expo.
 
 ### Run the app
 
@@ -82,19 +82,23 @@ docker compose up -d --wait db
 
 If port 5432 is in use, choose another host port in `compose.yaml` and set the same port in `DATABASE_URL` in `.env`.
 
-Open http://localhost:8000/docs to see the API. If you included the web frontend, start it in a second terminal.
+Open http://localhost:8000/docs to see the API. If you included the frontend, start the Expo dev server in a second terminal.
 
 ```bash
 cd ~/Apps/my-first-app
 pnpm install
-pnpm -C frontend dev
+pnpm web
 ```
 
-Open http://localhost:5173. The app shows "Sign-in is not configured" until you set up Google sign-in. The `/health` route works before sign-in. Protected routes return 503 `auth_not_configured`. For sign-in through Vite, set `APP_BASE_URL` to `http://localhost:5173` and register `http://localhost:5173/auth/callback` with Google. See the [Google sign-in walkthrough](docs/google-oauth-walkthrough.md).
+Open http://localhost:8081. The app shows "Sign-in is not configured" until you set up Google sign-in. The `/health` route works before sign-in. Protected routes return 503 `auth_not_configured`. For sign-in through the dev server, set `[auth].app_base_url` in `config/app.toml` to `http://localhost:8081`. A legacy Google app uses `APP_BASE_URL` in `.env`. Register `http://localhost:8081/auth/callback` with Google. See the [Google sign-in walkthrough](docs/google-oauth-walkthrough.md).
 
-![Run an app on your computer: the browser opens the Vite dev server on port 5173, which forwards /api and /auth to FastAPI on port 8000, which uses Postgres in Docker on port 5432 and reads settings from the .env file.](docs/diagrams/local-dev-setup.svg)
+To run the iOS or Android app, follow "Run the iOS or Android app" in the generated app's README. The phone app must use the same address as the app base URL.
 
-Run `.venv/bin/pytest` from the generated app folder to test the backend. Run `pnpm -C frontend test` to test the web frontend. The generated app's README has the commands for your app.
+![Run an app on your computer: the browser and the iOS simulator or Android emulator both use the Expo dev server on port 8081, which forwards /api and /auth to FastAPI on port 8000; FastAPI uses Postgres in Docker on port 5432 and reads settings from the .env file.](docs/diagrams/local-dev-setup-expo.svg)
+
+A `--frontend vite` app uses `pnpm -C frontend dev` and port 5173 instead. Its README has the steps.
+
+Run `.venv/bin/pytest` from the generated app folder to test the backend. Run `pnpm test:client` to test the frontend on the web, iOS, and Android. The generated app's README has the commands for your app.
 
 Once the web starter runs, [set up your design workflow](#change-how-an-app-looks).
 
@@ -162,13 +166,13 @@ See the [Render Blueprint guide](https://render.com/docs/infrastructure-as-code)
 Choose the **Audience** in **Google Auth Platform**.
 
 - **Internal** is for people in your Google Workspace or Cloud Identity organization. Use it for internal apps and for early testing with your team when the Google Cloud project belongs to that organization.
-- **External** is for apps that need to sign in people outside your organization. Use **Testing** while you test. Keep `AUTH_ALLOWED_EMAILS` limited to your testers. Set the production project to **External** and publish it when you are ready.
+- **External** is for apps that need to sign in people outside your organization. Use **Testing** while you test. Keep the app allowlist limited to your testers. Set the production project to **External** and publish it when you are ready.
 
 Plan time for Google review before a public launch. Google verifies the consent screen branding before it shows your app name or logo. Google also requires approval for sensitive or restricted permissions. The starter requests only `openid email`. Those permissions do not need sensitive-scope approval. See [Google's OAuth verification rules](https://developers.google.com/identity/protocols/oauth2/production-readiness/overview).
 
 1. Set **Branding** and **Audience** in **Google Auth Platform**.
 2. Under **Clients**, create a **Web application** client with the service URL followed by `/auth/callback` as its authorized redirect URI.
-3. Set `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, and `AUTH_ALLOWED_EMAILS` on the Render service's **Environment** page.
+3. Set `GOOGLE_CLIENT_ID` and `GOOGLE_CLIENT_SECRET` on the Render service's **Environment** page. Set `[auth].auth_allowed_emails` in the app's `config/render.toml`. Commit and deploy that change.
 4. Sign in at the service URL.
 5. Open `/auth/session` to check that the app recognizes you.
 
@@ -197,17 +201,17 @@ Screenshot from the [Render environment variables guide](https://render.com/docs
 | --- | --- |
 | API | FastAPI, typed requests and responses, a health route, and interactive OpenAPI docs at `/docs`. The sample Items API lets each signed-in user list, create, edit, and delete their own items. |
 | Database | One Postgres database per app, SQLAlchemy, and Alembic migrations. Use Docker Compose for the local database. |
-| Web | React, Vite, TypeScript, and Tailwind CSS. The scaffold includes sign-in and welcome screens, light and dark modes, and responsive layouts. |
-| Sign-in | Google sign-in with an email allowlist and signed session cookies. Each app has its own credentials. |
+| Website and phone app | Expo, React Native, React Native Web, TypeScript, and NativeWind in `client/`. One codebase builds the website, the iOS app, and the Android app. The scaffold includes a landing page, sign-in, a signed-in home screen, light and dark modes, responsive layouts, static HTML for search engines, and accessibility checks. `--frontend vite` gives a web-only React and Vite app instead. |
+| Sign-in | Google sign-in with an email allowlist and signed session cookies. The phone app signs in through the system browser and keeps a device credential. Each app has its own credentials. |
 | Agent access | An app-specific CLI with JSON output and an MCP server that runs locally over standard input and output. Both call the API with scoped agent keys in Google mode. |
 | Deploy and checks | A Dockerfile, a Render Blueprint, backend and frontend tests, lint checks, and GitHub Actions CI. |
 | Project guides | `AGENTS.md` for coding agents and `PRODUCT.md` for product scope. Apps with a frontend also get `DESIGN.md` and one design-token file. |
 
-![One API for people and agents: a person uses the web app, an AI agent uses the CLI or the MCP server, and all three call one FastAPI API that alone reads and writes Postgres.](docs/diagrams/one-api-three-doors.svg)
+![One API for people and agents: a person uses the website or the iOS and Android app, an AI agent uses the CLI or the MCP server, and all of them call one FastAPI API that alone reads and writes Postgres.](docs/diagrams/one-api-three-doors-expo.svg)
 
 ### Public API discovery
 
-FastAPI apps include `/llms.txt` and `/llms-openapi.json`. Both return 404 until you set `LLMS_TXT_PUBLIC_URL`. The app then serves them only on that host. Follow the generated README to list public pages and mark public API routes. The standard schema at `/openapi.json` still includes protected routes.
+FastAPI apps include `/llms.txt` and `/llms-openapi.json`. Both return 404 until you set `[llms_txt].llms_txt_public_url` in the active TOML file. An app with legacy settings uses `LLMS_TXT_PUBLIC_URL`. The app then serves them only on that host. Follow the generated README to list public pages and mark public API routes. The standard schema at `/openapi.json` still includes protected routes.
 
 ### Backend logs and Umami analytics
 
@@ -250,7 +254,8 @@ Read [choosing-options.md](docs/choosing-options.md) before you choose an option
 | `--no-github` | Do not create a GitHub repo. |
 | `--no-deploy` | Do not call Render. `render.yaml` is still created. |
 | `--output-dir PATH` | Choose the parent folder for the generated app. The default is the folder that holds `agentic-app-bootstrap`. |
-| `--no-frontend` | Backend only. No web frontend and no `DESIGN.md`. |
+| `--frontend vite` | A web-only React and Vite frontend in `frontend/` instead of the Expo app. Logto apps use Vite by default. |
+| `--no-frontend` | Backend only. No frontend and no `DESIGN.md`. |
 | `--variant lightweight-api` | Generate FastAPI, Postgres, the app CLI, and MCP without a frontend. |
 | `--auth-provider logto` | Use Logto for sign-in. See [choosing-options.md](docs/choosing-options.md). |
 | `--deploy-target railway` | Deploy on Railway. See the risks in [choosing-options.md](docs/choosing-options.md). |
@@ -278,14 +283,14 @@ Run `.venv/bin/agentic-app-bootstrap create-app --help` for every option.
 
 ## Change how an app looks
 
-The starter runs in desktop and mobile browsers.
+The starter runs in desktop and mobile browsers, and as an iOS and Android app.
 
 Open the generated app folder in your coding agent. Set up the [Impeccable skill](https://impeccable.style/docs/).
 
 1. Run `$impeccable init` in the agent. Update `PRODUCT.md` with who will use the app and what they need to do.
 2. Run `$impeccable shape <screen>` to plan the first screen. Agree on the visual direction with the agent. Record that direction in the starter `DESIGN.md`.
-3. Ask the agent to apply the design to the React frontend. Keep shared design values such as colors, fonts, and spacing in `frontend/src/design/tokens.ts`.
-4. Open the Vite dev URL in a browser. Check light and dark mode at desktop and phone widths.
+3. Ask the agent to apply the design to the frontend. Keep shared design values such as colors, fonts, and spacing in `client/src/design/tokens.ts` (`frontend/src/design/tokens.ts` in a Vite app).
+4. Open the web dev server in a browser. Check light and dark mode at desktop and phone widths. Check the phone app in the iOS simulator or Android emulator too.
 
 <details>
 <summary>See the generated frontend</summary>
@@ -296,7 +301,7 @@ Open the generated app folder in your coding agent. Set up the [Impeccable skill
 
 [Setup screen before Google is configured](docs/screenshots/setup-light.png) · [Welcome screen at phone width in dark mode](docs/screenshots/welcome-mobile-dark.png)
 
-These are local captures of the generated app. The welcome screens use a sample user.
+These are local captures of the generated app. The welcome screens use a sample user. They show the `--frontend vite` starter; the Expo starter has a different layout.
 
 </details>
 
