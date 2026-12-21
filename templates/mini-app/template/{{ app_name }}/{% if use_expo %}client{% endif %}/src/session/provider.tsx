@@ -14,6 +14,7 @@
 
 import Constants from "expo-constants";
 import * as Crypto from "expo-crypto";
+import { fetch as expoFetch } from "expo/fetch";
 import { router } from "expo-router";
 import * as WebBrowser from "expo-web-browser";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
@@ -23,12 +24,14 @@ import { AppState } from "react-native";
 import { SessionContext } from "./context";
 import { base64Url, readClientConfig, readTokenResponse, runSignIn, type ClientConfig } from "./native-flow";
 import { clearStoredSession, readStoredSession, writeStoredSession } from "./native-store";
+import { DEFAULT_STREAM_ACCEPT, streamText } from "./stream";
 import {
   ApiError,
   isAppPath,
   safeNextPath,
   SignInError,
   type ApiRequest,
+  type ApiStreamRequest,
   type Session,
   type SessionStatus,
 } from "./types";
@@ -95,6 +98,36 @@ async function send(url: string, init: RequestInit, signal?: AbortSignal): Promi
   } finally {
     clearTimeout(timer);
     signal?.removeEventListener("abort", stop);
+  }
+}
+
+/**
+ * Like `send`, for a streamed reply. React Native's fetch cannot stream a
+ * body, so this uses `expo/fetch`. The time limit stops at the reply
+ * headers. The caller's signal stays linked, so it also stops the stream.
+ */
+async function sendStream(url: string, init: RequestInit, signal?: AbortSignal): Promise<Response> {
+  const controller = new AbortController();
+  const stop = () => controller.abort();
+  if (signal?.aborted) stop();
+  else signal?.addEventListener("abort", stop, { once: true });
+  const timer = setTimeout(stop, REQUEST_TIMEOUT_MS);
+  try {
+    const response = (await expoFetch(url, {
+      method: init.method,
+      headers: init.headers as Record<string, string>,
+      body: init.body as string | undefined,
+      redirect: "error",
+      credentials: "omit",
+      signal: controller.signal,
+    })) as unknown as Response;
+    if (response.url && new URL(response.url).origin !== new URL(url).origin) {
+      void response.body?.cancel().catch(() => {});
+      throw new TypeError("The reply came from another origin.");
+    }
+    return response;
+  } finally {
+    clearTimeout(timer);
   }
 }
 
@@ -333,9 +366,45 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     [config, endIfCurrent],
   );
 
+  const apiStream = useCallback(
+    async (path: string, init: ApiStreamRequest = {}): Promise<AsyncIterable<string>> => {
+      if (!isAppPath(path)) throw new ApiError(400, "not_an_app_path");
+      const epoch = epochRef.current;
+      const token = tokenRef.current;
+      if (!config || !token) throw new ApiError(401);
+      const url = `${config.origin}${path}`;
+      // Defense in depth: the credential goes only to the configured origin.
+      if (new URL(url).origin !== config.origin) throw new ApiError(400, "not_an_app_path");
+      const accept = init.accept ?? DEFAULT_STREAM_ACCEPT;
+      const headers: Record<string, string> = {
+        Accept: accept,
+        Authorization: `Bearer ${token}`,
+        "X-Timezone": Intl.DateTimeFormat().resolvedOptions().timeZone,
+      };
+      if (init.body !== undefined) headers["Content-Type"] = "application/json";
+      const response = await sendStream(
+        url,
+        {
+          method: init.method ?? "GET",
+          headers,
+          body: init.body === undefined ? undefined : JSON.stringify(init.body),
+        },
+        init.signal,
+      );
+      if (!response.ok) {
+        const detail = await detailOf(response);
+        if (response.status === 401) await endIfCurrent(epoch, token, "signed_out");
+        else if (response.status === 403 && detail === "not_allowed") await endIfCurrent(epoch, token, "not_allowed");
+        throw new ApiError(response.status, detail);
+      }
+      return streamText(response, accept);
+    },
+    [config, endIfCurrent],
+  );
+
   const value = useMemo<Session>(
-    () => ({ status: state.status, email: state.email, signIn, signOut, refresh, apiFetch }),
-    [state.status, state.email, signIn, signOut, refresh, apiFetch],
+    () => ({ status: state.status, email: state.email, signIn, signOut, refresh, apiFetch, apiStream }),
+    [state.status, state.email, signIn, signOut, refresh, apiFetch, apiStream],
   );
 
   return <SessionContext.Provider value={value}>{children}</SessionContext.Provider>;

@@ -42,6 +42,8 @@ jest.mock("expo-web-browser", () => ({
   openAuthSessionAsync: (...args: unknown[]) => mockOpenAuthSession(...args),
 }));
 jest.mock("expo-router", () => ({ router: { replace: jest.fn() } }));
+const mockExpoFetch = jest.fn();
+jest.mock("expo/fetch", () => ({ fetch: (...args: unknown[]) => mockExpoFetch(...args) }));
 
 type Call = { url: string; init: RequestInit };
 let calls: Call[];
@@ -227,6 +229,161 @@ it("sends app paths to the configured origin with the bearer and no cookies", as
   expect(bearerOf(write)).toBe(`Bearer ${TOKEN_A}`);
   expect(write.init.credentials).toBe("omit");
   expect(write.init.redirect).toBe("error");
+});
+
+describe("apiStream", () => {
+  const streamCalls: Call[] = [];
+  let streamHandler: (init: RequestInit) => Promise<Response> = () => respond(200);
+
+  beforeEach(() => {
+    streamCalls.length = 0;
+    mockExpoFetch.mockImplementation((url: string, init: RequestInit = {}) => {
+      streamCalls.push({ url, init });
+      return streamHandler(init);
+    });
+  });
+
+  function streamReply(status: number, contentType: string, chunks: string[], body?: unknown): Promise<Response> {
+    const queue = chunks.map((chunk) => new TextEncoder().encode(chunk));
+    return Promise.resolve({
+      status,
+      ok: status >= 200 && status < 300,
+      url: `${ORIGIN}/api/ai/chat`,
+      headers: { get: (name: string) => (name.toLowerCase() === "content-type" ? contentType : null) },
+      json: async () => {
+        if (body === undefined) throw new SyntaxError("no body");
+        return body;
+      },
+      body: {
+        cancel: async () => {},
+        getReader: () => ({
+          read: async () => {
+            const value = queue.shift();
+            return value === undefined ? { done: true, value: undefined } : { done: false, value };
+          },
+          cancel: async () => {},
+          releaseLock: () => {},
+        }),
+      },
+    } as unknown as Response);
+  }
+
+  async function signedIn() {
+    storeToken(TOKEN_A);
+    mockFetch(() => respond(200, {}));
+    await mount();
+    await waitFor(() => expect(session.status).toBe("signed_in"));
+  }
+
+  it("streams through expo/fetch with the bearer, no cookies, and no redirects", async () => {
+    streamHandler = () => streamReply(200, "application/x-ndjson; charset=utf-8", ['{"a":', "1}\n"]);
+    await signedIn();
+    const before = calls.length;
+
+    let text = "";
+    await act(async () => {
+      const chunks = await session.apiStream("/api/ai/chat", {
+        method: "POST",
+        body: { message: "hi" },
+        accept: "application/x-ndjson",
+      });
+      for await (const chunk of chunks) text += chunk;
+    });
+
+    expect(text).toBe('{"a":1}\n');
+    // The stream never goes through React Native's fetch, which cannot stream.
+    expect(calls.length).toBe(before);
+    const call = streamCalls.at(0)!;
+    expect(call.url).toBe(`${ORIGIN}/api/ai/chat`);
+    expect(bearerOf(call)).toBe(`Bearer ${TOKEN_A}`);
+    expect((call.init.headers as Record<string, string>).Accept).toBe("application/x-ndjson");
+    expect(call.init.credentials).toBe("omit");
+    expect(call.init.redirect).toBe("error");
+  });
+
+  it.each([
+    [401, { detail: "x" }, "signed_out"],
+    [403, { detail: "not_allowed" }, "not_allowed"],
+  ])("throws ApiError on %s and ends the session, as apiFetch does", async (status, body, after) => {
+    streamHandler = () => streamReply(status, "application/json", [], body);
+    await signedIn();
+
+    await act(async () => {
+      await expect(session.apiStream("/api/ai/chat", { method: "POST" })).rejects.toMatchObject({ status });
+    });
+    expect(session.status).toBe(after);
+    expect(storedToken()).toBeNull();
+  });
+
+  it("refuses a reply of another media type before any text", async () => {
+    streamHandler = () => streamReply(200, "text/html", ["<html>"]);
+    await signedIn();
+
+    await act(async () => {
+      await expect(session.apiStream("/api/ai/chat", { accept: "application/x-ndjson" })).rejects.toMatchObject({
+        status: 200,
+        detail: "unexpected_content_type",
+      });
+    });
+    expect(session.status).toBe("signed_in");
+  });
+
+  it("refuses a reply that ended on another origin", async () => {
+    streamHandler = async () => ({ ...(await streamReply(200, "text/event-stream", [])), url: "https://evil.example/x" }) as Response;
+    await signedIn();
+
+    await act(async () => {
+      await expect(session.apiStream("/api/ai/chat")).rejects.toThrow("another origin");
+    });
+  });
+
+  it("keeps the caller's abort linked after the headers, and stops the time limit there", async () => {
+    let sent: AbortSignal | undefined;
+    streamHandler = (init) => {
+      sent = init.signal ?? undefined;
+      return streamReply(200, "text/event-stream", ["data: x\n\n"]);
+    };
+    await signedIn();
+    const controller = new AbortController();
+
+    jest.useFakeTimers();
+    try {
+      await act(async () => {
+        await session.apiStream("/api/ai/chat", { signal: controller.signal });
+      });
+      // A long answer outlives the 15 s limit for the headers.
+      jest.advanceTimersByTime(60_000);
+      expect(sent?.aborted).toBe(false);
+      controller.abort();
+      expect(sent?.aborted).toBe(true);
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+
+  it("rejects when the caller aborts before the reply", async () => {
+    streamHandler = (init) =>
+      new Promise<Response>((_, reject) => {
+        init.signal?.addEventListener("abort", () => reject(new DOMException("aborted", "AbortError")));
+      });
+    await signedIn();
+    const controller = new AbortController();
+
+    await act(async () => {
+      const pending = session.apiStream("/api/ai/chat", { signal: controller.signal });
+      controller.abort();
+      await expect(pending).rejects.toMatchObject({ name: "AbortError" });
+    });
+  });
+
+  it.each(["//evil.example/api", "https://evil.example/api"])("refuses %p before any request", async (path) => {
+    await signedIn();
+
+    await act(async () => {
+      await expect(session.apiStream(path)).rejects.toMatchObject({ status: 400, detail: "not_an_app_path" });
+    });
+    expect(streamCalls).toEqual([]);
+  });
 });
 
 function grantCode() {

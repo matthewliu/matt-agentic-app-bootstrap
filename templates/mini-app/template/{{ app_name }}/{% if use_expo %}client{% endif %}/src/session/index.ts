@@ -6,6 +6,7 @@ export {
   safeNextPath,
   SignInError,
   type ApiRequest,
+  type ApiStreamRequest,
   type Session,
   type SessionStatus,
   type SignInErrorCode,

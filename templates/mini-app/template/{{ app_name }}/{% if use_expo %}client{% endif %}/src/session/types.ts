@@ -32,6 +32,22 @@ export type Session = {
   refresh: () => Promise<void>;
   /** Call this app's API as the signed-in person. Throws `ApiError`. */
   apiFetch: <T = unknown>(path: string, init?: ApiRequest) => Promise<T>;
+  /**
+   * Call this app's API as the signed-in person and read the reply as it
+   * arrives, for example a chat answer. It has the same path and credential
+   * rules as `apiFetch`.
+   *
+   * - A reply that is not 2xx throws `ApiError`, as in `apiFetch`.
+   * - A 2xx reply whose `Content-Type` is not `init.accept` throws
+   *   `ApiError(status, "unexpected_content_type")` before any text.
+   * - Otherwise it resolves to UTF-8 text chunks in arrival order. Chunk
+   *   boundaries are arbitrary: split lines or events yourself.
+   * - Leaving the `for await` loop early cancels the stream. Abort
+   *   `init.signal` to stop the request or the stream at any time.
+   * - On iOS and Android, the time limit covers only the wait for the reply
+   *   headers, not the stream.
+   */
+  apiStream: (path: string, init?: ApiStreamRequest) => Promise<AsyncIterable<string>>;
 };
 
 export type ApiRequest = {
@@ -39,6 +55,11 @@ export type ApiRequest = {
   /** Sent as JSON. */
   body?: unknown;
   signal?: AbortSignal;
+};
+
+export type ApiStreamRequest = ApiRequest & {
+  /** Sent as `Accept`; the reply's media type must match. Default `text/event-stream`. */
+  accept?: string;
 };
 
 export type SignInErrorCode =
