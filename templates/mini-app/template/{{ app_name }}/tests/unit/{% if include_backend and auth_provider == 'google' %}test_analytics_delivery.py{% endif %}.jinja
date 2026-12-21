@@ -1,0 +1,185 @@
+import asyncio
+import json
+from datetime import UTC, datetime
+
+import httpx
+import pytest
+from fastapi import FastAPI, Request
+from pydantic import SecretStr
+
+from app import analytics, telemetry
+{% if use_file_config %}from app import config_files
+{% endif %}
+
+@pytest.fixture(autouse=True)
+def configured_secret(monkeypatch):
+    monkeypatch.setattr(telemetry.settings, "telemetry_id_secret", SecretStr("test-app-secret"))
+
+
+def test_provider_loads_from_app_policy(monkeypatch{% if use_file_config %}, tmp_path{% endif %}):
+{% if use_file_config %}    (tmp_path / "app.toml").write_text('[analytics]\nprovider = "off"\n')
+    monkeypatch.setattr(config_files, "CONFIG_DIR", tmp_path)
+    monkeypatch.delenv("RENDER", raising=False)
+    monkeypatch.setenv("ANALYTICS_PROVIDER", "umami")
+{% else %}    monkeypatch.setenv("ANALYTICS_PROVIDER", "off")
+{% endif %}    assert analytics.AnalyticsPolicy().provider == "off"
+
+
+@pytest.mark.asyncio
+async def test_delivery_keeps_only_registered_events_and_context(monkeypatch):
+    app = FastAPI()
+    request = Request({"type": "http", "app": app, "headers": []})
+    monkeypatch.setattr(analytics.policy, "provider", "posthog")
+    received = []
+    delivered = asyncio.Event()
+
+    async def send(event):
+        received.append(event)
+        delivered.set()
+
+    app.state.posthog_sender = lambda _client: send
+    async with analytics.delivery(app):
+        bound = telemetry.bind_request("server-request-id")
+        try:
+            telemetry.track("items_listed", request=request)
+            telemetry.publish_authenticated_actor("private-owner-id", "mcp")
+            telemetry.track("private-owner-id", request=request)
+            telemetry.track("items_listed", request=request)
+        finally:
+            telemetry.unbind_request(bound)
+        await asyncio.wait_for(delivered.wait(), 1)
+    assert [event.name for event in received] == ["items_listed"]
+    assert received[0].context.request_id == "server-request-id"
+    assert received[0].context.caller_kind == "mcp"
+    assert received[0].context.user_id == telemetry.telemetry_user_id("private-owner-id")
+    assert "private-owner-id" not in repr(received[0])
+
+
+@pytest.mark.asyncio
+async def test_slow_collector_cannot_block_enqueue(monkeypatch, caplog):
+    app = FastAPI()
+    monkeypatch.setattr(analytics.policy, "provider", "posthog")
+    monkeypatch.setattr(analytics, "QUEUE_SIZE", 2)
+    monkeypatch.setattr(analytics, "SEND_TIMEOUT", 0.01)
+    started = asyncio.Event()
+    never = asyncio.Event()
+    received = []
+
+    async def send(event):
+        received.append(event)
+        started.set()
+        await never.wait()
+
+    app.state.posthog_sender = lambda _client: send
+    event = telemetry.ProductEvent(
+        "items_listed", datetime.now(UTC), telemetry.RequestContext("private-request"),
+    )
+    async with analytics.delivery(app):
+        app.state.submit_analytics_event(event)
+        await asyncio.wait_for(started.wait(), 1)
+        for _ in range(4):
+            app.state.submit_analytics_event(event)
+    assert len(received) == 3
+    assert "Analytics events dropped: 5" in caplog.text
+    assert "private-request" not in caplog.text
+    assert not hasattr(app.state, "submit_analytics_event")
+
+
+@pytest.mark.asyncio
+async def test_isolated_drop_is_reported_while_app_is_running(monkeypatch):
+    app = FastAPI()
+    monkeypatch.setattr(analytics.policy, "provider", "posthog")
+    monkeypatch.setattr(analytics, "REPORT_INTERVAL", 0.01)
+    reported = asyncio.Event()
+    warnings = []
+
+    def warn(message, count):
+        warnings.append(message % count)
+        reported.set()
+
+    async def send(_event):
+        raise RuntimeError("private error data")
+
+    monkeypatch.setattr(analytics.logger, "warning", warn)
+    app.state.posthog_sender = lambda _client: send
+    async with analytics.delivery(app):
+        app.state.submit_analytics_event(telemetry.ProductEvent(
+            "items_listed", datetime.now(UTC), telemetry.RequestContext("request"),
+        ))
+        await asyncio.wait_for(reported.wait(), 1)
+    assert warnings == ["Analytics events dropped: 1"]
+
+
+@pytest.mark.asyncio
+async def test_shutdown_counts_the_interrupted_send(monkeypatch, caplog):
+    app = FastAPI()
+    monkeypatch.setattr(analytics.policy, "provider", "posthog")
+    monkeypatch.setattr(analytics, "SHUTDOWN_GRACE", 0.01)
+    started = asyncio.Event()
+
+    async def send(_event):
+        started.set()
+        await asyncio.Event().wait()
+
+    app.state.posthog_sender = lambda _client: send
+    async with analytics.delivery(app):
+        app.state.submit_analytics_event(telemetry.ProductEvent(
+            "items_listed", datetime.now(UTC), telemetry.RequestContext("private-request"),
+        ))
+        await asyncio.wait_for(started.wait(), 1)
+    assert "Analytics events dropped: 1" in caplog.text
+    assert "private-request" not in caplog.text
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("provider", ["off", "umami", "posthog"])
+async def test_missing_or_disabled_receiver_does_not_enqueue(monkeypatch, provider):
+    monkeypatch.setattr(analytics.policy, "provider", provider)
+    app = FastAPI()
+    async with analytics.delivery(app):
+        assert not hasattr(app.state, "submit_analytics_event")
+
+
+@pytest.mark.asyncio
+async def test_no_server_sender_without_an_identity_secret(monkeypatch, caplog):
+    monkeypatch.setattr(telemetry.settings, "telemetry_id_secret", SecretStr(""))
+    monkeypatch.setattr(analytics.policy, "provider", "posthog")
+    app = FastAPI()
+    app.state.posthog_sender = lambda _client: object()
+    async with analytics.delivery(app):
+        assert not hasattr(app.state, "submit_analytics_event")
+    assert "Analytics server events disabled because TELEMETRY_ID_SECRET is unset" in caplog.text
+
+
+@pytest.mark.asyncio
+async def test_umami_sender_uses_configured_destination_and_fixed_fields(monkeypatch):
+    monkeypatch.setattr(analytics.policy, "provider", "umami")
+    monkeypatch.setattr(analytics, "base_url", lambda: "https://sample-app.example")
+    config = analytics.UmamiConfig(
+        website_id="6e8da77c-99e6-4cac-83f2-59e9c5c24a5f",
+        send_url="https://collector.example/api/send",
+    )
+    monkeypatch.setattr(analytics, "umami_config", lambda: config)
+
+    def receive(request):
+        assert request.url == "https://collector.example/api/send"
+        assert not ({"authorization", "cookie", "referer"} & request.headers.keys())
+        assert json.loads(request.content) == {
+            "type": "event",
+            "payload": {
+                "website": str(config.website_id),
+                "hostname": "sample-app.example",
+                "url": "/",
+                "name": "item_created",
+                "id": "opaque",
+                "data": {"request_id": "request", "caller_kind": "cli"},
+            },
+        }
+        return httpx.Response(200)
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(receive)) as client:
+        send = analytics._umami_sender(client)
+        assert send is not None
+        await send(telemetry.ProductEvent(
+            "item_created", datetime.now(UTC), telemetry.RequestContext("request", "opaque", "cli"),
+        ))

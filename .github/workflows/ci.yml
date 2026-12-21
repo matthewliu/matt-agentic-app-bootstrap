@@ -105,7 +105,7 @@ jobs:
 
       - name: Fetch the Vite parity baseline
         if: vars.VITE_PARITY_REQUIRED == '1'
-        run: git fetch --no-tags --depth=1 origin 16c3b08500997a7e9346463c79dd68d7761fa35a
+        run: git fetch --no-tags --depth=1 origin aa1b6f0f5a1a02d302a150404149e64600d2f5d0
 
       - uses: actions/setup-python@v5
         with:

@@ -4,11 +4,12 @@ Each `operation_id` is a stable public name: the CLI (`app/cli/operations.py`)
 and the MCP server use the same string. Do not rename one without the others.
 """
 
-from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi import APIRouter, Depends, HTTPException, Query{% if auth_provider == 'google' %}, Request{% endif %}
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.auth.dependencies import get_or_create_user_profile
-from app.db.engine import get_db
+{% if auth_provider == 'google' %}from app.telemetry import track
+{% endif %}from app.db.engine import get_db
 from app.db.models import UserProfile
 from app.models.item import ItemCreate, ItemResponse, ItemUpdate
 from app.services import item_service
@@ -18,26 +19,34 @@ router = APIRouter(tags=["items"])
 
 @router.get("/items", response_model=list[ItemResponse], operation_id="items_list")
 async def list_items(
-    skip: int = Query(0, ge=0),
+{% if auth_provider == 'google' %}    request: Request,
+{% endif %}    skip: int = Query(0, ge=0),
     limit: int = Query(20, ge=1, le=100),
     profile: UserProfile = Depends(get_or_create_user_profile),
     db: AsyncSession = Depends(get_db),
 ):
     """List items with pagination, scoped to the current user."""
-    return await item_service.get_items(db, profile.user_id, skip=skip, limit=limit)
-
+{% if auth_provider == 'google' %}    items = await item_service.get_items(db, profile.user_id, skip=skip, limit=limit)
+    track("items_listed", request=request)
+    return items
+{% else %}    return await item_service.get_items(db, profile.user_id, skip=skip, limit=limit)
+{% endif %}
 
 @router.post(
     "/items", response_model=ItemResponse, status_code=201, operation_id="items_create"
 )
 async def create_item(
-    data: ItemCreate,
+{% if auth_provider == 'google' %}    request: Request,
+{% endif %}    data: ItemCreate,
     profile: UserProfile = Depends(get_or_create_user_profile),
     db: AsyncSession = Depends(get_db),
 ):
     """Create a new item owned by the current user."""
-    return await item_service.create_item(db, profile.user_id, data)
-
+{% if auth_provider == 'google' %}    item = await item_service.create_item(db, profile.user_id, data)
+    track("item_created", request=request)
+    return item
+{% else %}    return await item_service.create_item(db, profile.user_id, data)
+{% endif %}
 
 @router.get("/items/{item_id}", response_model=ItemResponse, operation_id="items_get")
 async def get_item(
@@ -54,7 +63,8 @@ async def get_item(
 
 @router.put("/items/{item_id}", response_model=ItemResponse, operation_id="items_update")
 async def update_item(
-    item_id: str,
+{% if auth_provider == 'google' %}    request: Request,
+{% endif %}    item_id: str,
     data: ItemUpdate,
     profile: UserProfile = Depends(get_or_create_user_profile),
     db: AsyncSession = Depends(get_db),
@@ -63,12 +73,16 @@ async def update_item(
     item = await item_service.get_item(db, profile.user_id, item_id)
     if item is None:
         raise HTTPException(status_code=404, detail="Not found")
-    return await item_service.update_item(db, item, data)
-
+{% if auth_provider == 'google' %}    updated = await item_service.update_item(db, item, data)
+    track("item_updated", request=request)
+    return updated
+{% else %}    return await item_service.update_item(db, item, data)
+{% endif %}
 
 @router.delete("/items/{item_id}", status_code=204, operation_id="items_delete")
 async def delete_item(
-    item_id: str,
+{% if auth_provider == 'google' %}    request: Request,
+{% endif %}    item_id: str,
     profile: UserProfile = Depends(get_or_create_user_profile),
     db: AsyncSession = Depends(get_db),
 ):
@@ -76,4 +90,6 @@ async def delete_item(
     item = await item_service.get_item(db, profile.user_id, item_id)
     if item is None:
         raise HTTPException(status_code=404, detail="Not found")
-    await item_service.delete_item(db, item)
+    await item_service.delete_item(db, item){% if auth_provider == 'google' %}
+    track("item_deleted", request=request)
+{% endif %}

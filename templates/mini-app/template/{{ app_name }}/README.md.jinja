@@ -69,7 +69,11 @@ A recipe can read the signed-in person's email through `app.telemetry.current_ac
 An authenticated agent can report either the CLI or MCP label. The label is for telemetry only. Access depends on the key and its scopes.
 {% if use_expo %}
 A request from the website gets the `web` label. A request with the phone app's `mbl1.` credential gets the `mobile` label. The server sets a label only after the request's credential passes its check. Outside `/auth/mobile/`, the phone app's credential passes only on `/api/` routes whose handler is listed in `NATIVE_APP_OPERATIONS` (`app/auth/mobile.py`). A route that a recipe adds must be in that list to accept the phone app and get the `mobile` label.
-{% endif %}{% endif %}
+{% endif %}
+FastAPI records successful sign-ins, agent-key approvals, and sample Item actions with `app.telemetry.track()`. The server sends a fixed event name and request context. It leaves out Item contents, raw account IDs, and credentials. Server events need a telemetry secret and a configured receiver. A request with a Do Not Track or Global Privacy Control header sends no event.
+
+Umami is the default receiver. Set {% if use_file_config %}`provider = "off"` in `[analytics]`{% else %}`ANALYTICS_PROVIDER=off`{% endif %} to stop browser and server analytics. To add an event, register its fixed name in `APP_EVENTS`. Call `track(name, request=request)` after the action succeeds and any database write commits.
+{% endif %}
 {% if include_frontend %}## Umami web analytics
 
 {% if use_file_config %}The app sends no analytics until you set `[app].umami_website_id`.{% else %}The app sends no analytics until you set `UMAMI_WEBSITE_ID`.{% endif %} For a new Umami instance, we recommend self-hosting it on Render. The [Umami setup guide](https://github.com/matthewliu/matt-agentic-app-bootstrap/blob/main/docs/umami-setup.md) explains how to host it, connect an existing instance, or use Umami Cloud. Create one website for this app in Umami. Copy its public website ID.

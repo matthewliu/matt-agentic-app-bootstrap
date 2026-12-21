@@ -1,0 +1,179 @@
+"""Provider selection and bounded delivery for product events."""
+
+import asyncio
+import logging
+from collections.abc import Awaitable, Callable
+from contextlib import asynccontextmanager, suppress
+{% if use_file_config %}from typing import ClassVar, Literal
+{% else %}from typing import Literal
+{% endif %}from urllib.parse import urlsplit
+from uuid import UUID
+
+import httpx
+from fastapi import FastAPI
+from pydantic import BaseModel, HttpUrl, ValidationError
+{% if not use_file_config %}from pydantic_settings import BaseSettings, SettingsConfigDict
+{% endif %}
+from app.auth.middleware import base_url
+{% if use_file_config %}from app.config import FileConfigSettings, settings
+{% else %}from app.config import settings
+{% endif %}from app.telemetry import ProductEvent
+from app.telemetry import settings as telemetry_settings
+
+logger = logging.getLogger(__name__)
+QUEUE_SIZE = 128
+SEND_TIMEOUT = 2.0
+SHUTDOWN_GRACE = 0.25
+REPORT_INTERVAL = 60.0
+Sender = Callable[[ProductEvent], Awaitable[None]]
+
+
+class AnalyticsPolicy({{ "FileConfigSettings" if use_file_config else "BaseSettings" }}):
+{% if use_file_config %}    config_section: ClassVar[str] = "analytics"
+{% else %}    model_config = SettingsConfigDict(
+        env_prefix="analytics_", env_file=".env", extra="ignore", hide_input_in_errors=True,
+    )
+{% endif %}
+    provider: Literal["off", "umami", "posthog"] = "umami"
+
+
+policy = AnalyticsPolicy()
+
+
+class UmamiConfig(BaseModel):
+    website_id: UUID
+    send_url: HttpUrl
+
+
+def umami_config() -> UmamiConfig | None:
+    if policy.provider != "umami":
+        return None
+    try:
+        config = UmamiConfig(
+            website_id=getattr(settings, "umami_website_id", "").strip(),
+            send_url=getattr(settings, "umami_send_url", "").strip(),
+        )
+    except ValidationError:
+        return None
+    url = config.send_url
+    if url.scheme != "https" or url.username or url.password or url.query or url.fragment:
+        return None
+    return config
+
+
+def _umami_sender(client: httpx.AsyncClient) -> Sender | None:
+    config = umami_config()
+    hostname = urlsplit(base_url() or "").hostname
+    if config is None or hostname is None:
+        return None
+
+    async def send(event: ProductEvent) -> None:
+        response = await client.post(
+            str(config.send_url),
+            headers={"User-Agent": "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36"},
+            json={
+                "type": "event",
+                "payload": {
+                    "website": str(config.website_id),
+                    "hostname": hostname,
+                    "url": "/",
+                    "name": event.name,
+                    "id": event.context.user_id,
+                    "data": {
+                        "request_id": event.context.request_id,
+                        "caller_kind": event.context.caller_kind,
+                    },
+                },
+            },
+        )
+        response.raise_for_status()
+
+    return send
+
+
+@asynccontextmanager
+async def delivery(app: FastAPI):
+    """Start one sender for this app. Request handlers only enqueue."""
+    async with httpx.AsyncClient(
+        timeout=SEND_TIMEOUT, follow_redirects=False, trust_env=False,
+    ) as client:
+        sender = None
+        if policy.provider == "umami":
+            sender = _umami_sender(client)
+        elif policy.provider == "posthog":
+            factory = getattr(app.state, "posthog_sender", None)
+            if factory is not None:
+                sender = factory(client)
+        if sender is None:
+            if policy.provider == "posthog":
+                logger.warning("PostHog selected without a configured sender.")
+            yield
+            return
+        if not telemetry_settings.telemetry_id_secret.get_secret_value().strip():
+            logger.warning("Analytics server events disabled because TELEMETRY_ID_SECRET is unset.")
+            yield
+            return
+
+        queue: asyncio.Queue[ProductEvent] = asyncio.Queue(maxsize=QUEUE_SIZE)
+        prepare = (
+            getattr(app.state, "posthog_prepare_event", None)
+            if policy.provider == "posthog" else None
+        )
+        loop = asyncio.get_running_loop()
+        dropped = 0
+        report_timer: asyncio.TimerHandle | None = None
+
+        def report() -> None:
+            nonlocal dropped, report_timer
+            report_timer = None
+            if dropped:
+                logger.warning("Analytics events dropped: %d", dropped)
+                dropped = 0
+
+        def drop() -> None:
+            nonlocal dropped, report_timer
+            dropped += 1
+            if report_timer is None:
+                report_timer = loop.call_later(REPORT_INTERVAL, report)
+
+        def submit(event: ProductEvent) -> None:
+            if queue.full():
+                drop()
+                return
+            try:
+                if prepare is not None:
+                    event = prepare(event)
+                queue.put_nowait(event)
+            except Exception:  # noqa: BLE001 — a recipe must not interrupt an app action
+                drop()
+
+        async def drain() -> None:
+            while True:
+                event = await queue.get()
+                try:
+                    await asyncio.wait_for(sender(event), SEND_TIMEOUT)
+                except asyncio.CancelledError:
+                    drop()
+                    raise
+                except Exception:  # noqa: BLE001 — a collector failure is safe to drop
+                    drop()
+                finally:
+                    queue.task_done()
+
+        worker = asyncio.create_task(drain())
+        app.state.submit_analytics_event = submit
+        try:
+            yield
+        finally:
+            del app.state.submit_analytics_event
+            try:
+                with suppress(TimeoutError):
+                    await asyncio.wait_for(queue.join(), SHUTDOWN_GRACE)
+            finally:
+                worker.cancel()
+                with suppress(asyncio.CancelledError):
+                    await worker
+                dropped += queue.qsize()
+                if report_timer is not None:
+                    report_timer.cancel()
+                report()

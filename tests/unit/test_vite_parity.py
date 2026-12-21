@@ -1,7 +1,8 @@
 """R6: a Vite app made on this branch matches one made at the baseline.
 
-The Expo option must not change Vite apps. This test renders a Google Vite
-app from the current template and from the template at ``VITE_PARITY_BASE``
+Expo-specific changes must not change Vite apps. Shared Google backend
+changes such as analytics become part of the baseline. This test renders a
+Google Vite app from the current template and from ``VITE_PARITY_BASE``
 (read with ``git archive``) and compares every file.
 
 The only allowed difference is in the answers file: its ``_commit`` and
@@ -29,7 +30,7 @@ from copier import run_copy
 from tests.conftest import REPO_ROOT
 
 # Full commit ID: CI fetches the same value by ID.
-VITE_PARITY_BASE = "16c3b08500997a7e9346463c79dd68d7761fa35a"
+VITE_PARITY_BASE = "aa1b6f0f5a1a02d302a150404149e64600d2f5d0"
 ANSWERS_FILE = ".copier-answers.yml"
 # Lines of the answers file that differ by design.
 ANSWER_LINES_ALLOWED_TO_DIFFER = ("_commit:", "_src_path:")
