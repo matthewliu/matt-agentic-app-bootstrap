@@ -9,8 +9,10 @@ them in this order:
 3. `<path>/index.html`,
 4. `+not-found.html` with status 404.
 
-A path under `/api/` or `/auth/` that no route matched gets a JSON 404, not
-the HTML page.
+The pages are the router's fallback, not a route. The app reaches them only
+when no route matches, so a route added later still wins. A request other
+than GET, and a path under `/api/` or `/auth/`, gets the app's JSON 404,
+never the HTML page.
 
 Search engines:
 
@@ -28,6 +30,7 @@ from xml.sax.saxutils import escape
 from fastapi import APIRouter, FastAPI, Request
 from fastapi.responses import FileResponse, JSONResponse, PlainTextResponse, Response
 from fastapi.staticfiles import StaticFiles
+from starlette.types import Receive, Scope, Send
 
 from app.routes.llms_txt import _normalize_host, public_origin, valid_pages
 
@@ -105,28 +108,48 @@ def _find(root: Path, path: str) -> tuple[Path, int]:
     return root / "+not-found.html", 404
 
 
+def _page(root: Path, path: str, request: Request) -> Response:
+    file_path, status = _find(root, path.strip("/") or "index.html")
+    if not file_path.is_file():
+        return JSONResponse({"detail": "Not Found"}, status_code=404)
+    headers = {"X-Content-Type-Options": "nosniff"}
+    if file_path.suffix == ".html":
+        headers["Cache-Control"] = "no-cache"
+        public = status == 200 and f"/{path.strip('/')}" in public_paths()
+        if not public or indexable_origin(request) is None:
+            headers.update(NOINDEX)
+    return FileResponse(file_path, status_code=status, headers=headers)
+
+
 def mount(app: FastAPI, dist: Path = DIST) -> None:
-    """Serve client/dist. Call this after every API router: the catch-all comes last."""
+    """Serve client/dist for a GET request that no route matched.
+
+    This sets the router's fallback and adds no catch-all route. A route
+    added after this call still wins, so the order of the calls in
+    app/main.py does not matter for API routes.
+    """
     if not dist.is_dir():
         return
     root = dist.resolve()
     if (root / "_expo").is_dir():
         app.mount("/_expo", _ImmutableFiles(directory=root / "_expo"), name="expo-bundles")
 
-    # GET only: a HEAD catch-all would also answer HEAD on backend GET routes
-    # such as /health and /robots.txt, with the not-found page.
-    @app.get("/{path:path}", include_in_schema=False)
-    async def serve_web_client(path: str, request: Request) -> Response:
-        # lstrip: `//api/x` reaches here as `/api/x` and is still an API path.
-        if path.lstrip("/").split("/", 1)[0] in {"api", "auth"}:
-            return JSONResponse({"detail": "Not Found"}, status_code=404)
-        file_path, status = _find(root, path.strip("/") or "index.html")
-        if not file_path.is_file():
-            return JSONResponse({"detail": "Not Found"}, status_code=404)
-        headers = {"X-Content-Type-Options": "nosniff"}
-        if file_path.suffix == ".html":
-            headers["Cache-Control"] = "no-cache"
-            public = status == 200 and f"/{path.strip('/')}" in public_paths()
-            if not public or indexable_origin(request) is None:
-                headers.update(NOINDEX)
-        return FileResponse(file_path, status_code=status, headers=headers)
+    # The router calls its fallback only after every route, including one
+    # added after this call, failed to match. A route that matches the path
+    # with another method still answers 405 (HEAD /robots.txt, POST /health).
+    not_found = app.router.default
+
+    async def serve_web_client(scope: Scope, receive: Receive, send: Send) -> None:
+        path = scope["path"] if scope["type"] == "http" else ""
+        # lstrip: `//api/x` is still an API path.
+        if (
+            scope["type"] != "http"
+            or scope["method"] != "GET"
+            or path.lstrip("/").split("/", 1)[0] in {"api", "auth"}
+        ):
+            await not_found(scope, receive, send)
+            return
+        response = _page(root, path, Request(scope, receive))
+        await response(scope, receive, send)
+
+    app.router.default = serve_web_client
