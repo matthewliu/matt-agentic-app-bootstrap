@@ -9,14 +9,13 @@ These issues hit multiple sibling apps. They're encoded in the template defaults
 
 ### Deployment
 {% if deploy_target == 'render' -%}
-- **tsc errors block deploys** — `npm run build` runs `tsc && vite build`. Unused imports, unused params, and prop mismatches in ANY file (including tests) kill the Docker build. Run `cd frontend && npx tsc --noEmit` before every deploy.
-- **`render.yaml` is live infrastructure** — After the Blueprint is applied, a change merged to `main` syncs to the services. Keep `ipAllowList: []` on the database and never add a literal secret `value`. `tests/unit/test_render_blueprint.py` guards both.
-- **Render passes every service env var to the Docker build** — Never add CLI-only secrets to `render.yaml`. Declare `ARG` only for `VITE_*`, and only in the Node stage.
+{% if include_frontend %}- **Type-check before you push** — `expo export` does not type-check, so the Docker build passes with type errors. CI runs `npx tsc --noEmit` in `client/`, and Render deploys only after CI passes. Run `pnpm typecheck:client` before every push.
+{% endif %}- **`render.yaml` is live infrastructure** — After the Blueprint is applied, a change merged to `main` syncs to the services. Keep `ipAllowList: []` on the database and never add a literal secret `value`. `tests/unit/test_render_blueprint.py` guards both.
+- **Render passes every service env var to the Docker build** — Never add CLI-only secrets to `render.yaml`. Do not add a Dockerfile `ARG` for a secret.
 - **CORS_ORIGINS** — Leave it unset on Render. The app then allows only `RENDER_EXTERNAL_URL`.
 {%- else -%}
-- **tsc errors block Railway deploys** — `npm run build` runs `tsc && vite build`. Unused imports, unused params, and prop mismatches in ANY file (including tests) kill the Docker build. Run `cd frontend && npx tsc --noEmit` before every deploy.
-- **VITE_* vars are build-time** — Must be set as Railway env vars BEFORE deploying. They're baked into the JS bundle via Dockerfile ARGs.
-- **Railway CVE scanner** — Blocks deploys for ANY vulnerable package in the lockfile, even transitive dev deps. Fix with `pnpm.overrides` (or `overrides`) in root `package.json`.
+{% if include_frontend %}- **Type-check before you push** — `expo export` does not type-check, so the Docker build passes with type errors. CI runs `npx tsc --noEmit` in `client/`. Run `pnpm typecheck:client` before every push.
+{% endif %}- **Railway CVE scanner** — Blocks deploys for ANY vulnerable package in the lockfile, even transitive dev deps. Fix with `pnpm.overrides` (or `overrides`) in root `package.json`.
 - **CORS_ORIGINS** — Must include your Railway domain. Set after first deploy (domain isn't known beforehand).
 {%- endif %}
 

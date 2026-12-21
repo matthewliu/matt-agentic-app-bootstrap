@@ -90,7 +90,7 @@ class SuccessEnvelope(BaseModel):
     railway: dict[str, Any] | None = None
     deploy_target: Literal["railway", "render"] | None = None
     # None when the app has no frontend (R5).
-    frontend: Literal["expo", "vite"] | None = None
+    frontend: Literal["expo"] | None = None
     render: dict[str, Any] | None = None
     auth: dict[str, Any] | None = None
     cli: dict[str, Any] | None = None

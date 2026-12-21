@@ -1,7 +1,7 @@
 # Keep host build artifacts and secrets out of the Docker build context.
-# A local `pnpm install` leaves node_modules that would overwrite the
-# container's own install through `COPY frontend/ frontend/` and break `tsc`.
-**/node_modules
+{% if use_expo %}# A local `pnpm install` leaves node_modules that would overwrite the
+# container's own install through `COPY client/ client/` and break the web export.
+{% endif %}**/node_modules
 **/dist
 .venv
 __pycache__

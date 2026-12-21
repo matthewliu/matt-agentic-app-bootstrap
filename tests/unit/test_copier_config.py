@@ -157,6 +157,7 @@ class TestCopierCopyBasic:
     def test_no_frontend_dir_when_disabled(self, copier_copy):
         """No frontend directory when include_frontend is false."""
         result_dir = copier_copy(include_frontend=False)
+        assert not (result_dir / "client").exists()
         assert not (result_dir / "frontend").exists()
 
     def test_main_py_no_static_mount_when_no_frontend(self, copier_copy):
@@ -164,4 +165,5 @@ class TestCopierCopyBasic:
         result_dir = copier_copy(include_frontend=False)
         main_py = result_dir / "app" / "main.py"
         content = main_py.read_text()
+        assert "web_client" not in content
         assert "StaticFiles" not in content

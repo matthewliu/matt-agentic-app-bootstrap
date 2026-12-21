@@ -203,7 +203,7 @@ Known limits: the operator cannot revoke one session alone. To end a person's br
 
 #### Native app sign-in (Expo apps, added 2026-12-19)
 
-An app with the Expo frontend (`--frontend expo`, the default for Google apps) has a third kind of caller: the iOS and Android app. Vite apps and apps with no frontend do not have these routes. The code is in the generated `app/auth/mobile.py` and `app/routes/mobile_auth.py`.
+An app with the Expo frontend (every Google app with a frontend) has a third kind of caller: the iOS and Android app. Apps with no frontend, and older Vite apps, do not have these routes. The code is in the generated `app/auth/mobile.py` and `app/routes/mobile_auth.py`.
 
 - **Flow.** The app opens `/auth/mobile/authorize` in the system browser with a PKCE S256 challenge and a `state` value. PKCE (Proof Key for Code Exchange) binds the code to a secret that only the app holds. The person signs in with Google and confirms on a page of this app. The backend redirects to `MOBILE_REDIRECT_URI` with a one-time code. The app sends the code and the PKCE verifier to `POST /auth/mobile/token` and gets a credential, `mbl1.<random>`.
 - **Code.** A code works once, expires after 2 minutes, and works only with the matching verifier. The server stores only the code's sha256.

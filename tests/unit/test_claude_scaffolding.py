@@ -46,8 +46,11 @@ class TestAgentsMd:
         content = (copier_copy(include_frontend=False) / "AGENTS.md").read_text()
         assert "`PRODUCT.md`" in content
 
-    @pytest.mark.parametrize("auth_provider", ["google", "logto"])
-    @pytest.mark.parametrize("include_frontend", [False, True])
+    # A Logto app has no frontend: the Expo app needs Google sign-in.
+    @pytest.mark.parametrize(
+        ("auth_provider", "include_frontend"),
+        [("google", False), ("google", True), ("logto", False)],
+    )
     def test_agents_md_under_line_limit(self, copier_copy, auth_provider, include_frontend):
         result_dir = copier_copy(
             auth_provider=auth_provider,
@@ -73,8 +76,9 @@ class TestAgentsMd:
 
     def test_agents_md_includes_frontend_when_enabled(self, copier_copy):
         content = (copier_copy(include_frontend=True) / "AGENTS.md").read_text()
-        assert "| `frontend/`" in content
-        assert "`frontend/src/design/tokens.ts`" in content
+        assert "| `client/`" in content
+        assert "`client/src/design/tokens.ts`" in content
+        assert "frontend/" not in content
         assert "### Type sync contract" in content
 
     @pytest.mark.parametrize("auth_provider", ["google", "logto"])
@@ -96,7 +100,10 @@ class TestAgentsMd:
 
     def test_agents_md_no_frontend_when_disabled(self, copier_copy):
         content = (copier_copy(include_frontend=False) / "AGENTS.md").read_text()
+        assert "| `client/`" not in content
         assert "| `frontend/`" not in content
+        # The Vite hook is gone; the timezone rule names backend files only.
+        assert "useApi" not in content
 
 
 class TestClaudeMd:

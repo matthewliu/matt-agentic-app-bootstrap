@@ -1,4 +1,4 @@
-{% set web_dir = 'client' if use_expo else 'frontend' %}name: CI
+{% set web_dir = 'client' %}name: CI
 
 on:
   push:
@@ -59,7 +59,7 @@ jobs:
       - name: Type check
         working-directory: {{ web_dir }}
         run: npx tsc --noEmit
-{% if use_expo %}
+
       - name: Export the web build
         working-directory: client
         run: pnpm run export:web
@@ -71,8 +71,4 @@ jobs:
       - name: Accessibility tests (axe WCAG 2.2 AA, keyboard, page titles)
         working-directory: client
         run: pnpm run test:a11y
-{% else %}
-      - name: Build
-        working-directory: frontend
-        run: pnpm run build
-{% endif %}{% endif %}
+{% endif %}

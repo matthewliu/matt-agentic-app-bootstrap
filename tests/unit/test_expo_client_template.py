@@ -51,8 +51,9 @@ def expo_app(tmp_path_factory) -> Path:
 
 
 @pytest.fixture(scope="module")
-def vite_app(tmp_path_factory) -> Path:
-    return _render(tmp_path_factory.mktemp("vite"), frontend_framework="vite")
+def backend_app(tmp_path_factory) -> Path:
+    """A Google app with no frontend: the one shape without the Expo client."""
+    return _render(tmp_path_factory.mktemp("backend"), include_frontend=False)
 
 
 def test_copier_refuses_expo_with_logto(tmp_path):
@@ -75,9 +76,9 @@ def test_copier_refuses_expo_without_backend_or_database(tmp_path, overrides, me
     assert not (tmp_path / "demo-app" / "client").exists()
 
 
-def test_vite_without_database_still_renders(tmp_path):
-    app = _render(tmp_path, frontend_framework="vite", with_db=False)
-    assert (app / "frontend").is_dir()
+def test_no_frontend_without_database_still_renders(tmp_path):
+    app = _render(tmp_path, include_frontend=False, with_db=False)
+    assert not (app / "client").exists()
     assert not (app / "app" / "db").exists()
 
 
@@ -95,9 +96,9 @@ def test_expo_app_has_client_and_no_vite_frontend(expo_app):
     assert not (expo_app / "frontend").exists()
 
 
-def test_vite_app_has_no_client(vite_app):
-    assert (vite_app / "frontend" / "src" / "main.tsx").is_file()
-    assert not (vite_app / "client").exists()
+def test_backend_app_has_no_client(backend_app):
+    assert not (backend_app / "client").exists()
+    assert not (backend_app / "frontend").exists()
 
 
 def test_no_jinja_syntax_left_in_client_files(expo_app):
@@ -111,9 +112,10 @@ def test_no_jinja_syntax_left_in_client_files(expo_app):
     assert offenders == []
 
 
-def test_workspace_lists_the_client(expo_app, vite_app):
-    assert "  - client\n" in (expo_app / "pnpm-workspace.yaml").read_text()
-    assert "  - frontend\n" in (vite_app / "pnpm-workspace.yaml").read_text()
+def test_workspace_lists_the_client(expo_app):
+    workspace = (expo_app / "pnpm-workspace.yaml").read_text()
+    assert "  - client\n" in workspace
+    assert "  - frontend\n" not in workspace
 
 
 def test_component_kit_folder_ships_empty(expo_app):
@@ -238,7 +240,7 @@ def test_client_scheme_check_accepts_digit_leading_parts(expo_app):
     assert re.fullmatch(_client_scheme_pattern(expo_app), "com.example.123-notes")
 
 
-@pytest.mark.parametrize(("fixture", "head"), [("expo_app", "003"), ("vite_app", "002")])
+@pytest.mark.parametrize(("fixture", "head"), [("expo_app", "003"), ("backend_app", "002")])
 def test_migrations_have_one_head(request, fixture, head):
     """Migration 003 (native sign-in) renders only for Expo and chains to 002.
 
@@ -256,8 +258,8 @@ def test_migrations_have_one_head(request, fixture, head):
     assert sorted(revisions - parents) == [head]
 
 
-def test_only_expo_apps_have_the_mobile_telemetry_label(expo_app, vite_app):
-    """The phone app's requests carry `mobile`; a Vite app keeps #38's four labels."""
+def test_only_expo_apps_have_the_mobile_telemetry_label(expo_app, backend_app):
+    """The phone app's requests carry `mobile`; an app with no client keeps #38's four labels."""
     expo_telemetry = (expo_app / "app/telemetry.py").read_text()
     assert 'CallerKind = Literal["web", "cli", "mcp", "mobile", "unknown"]' in expo_telemetry
     middleware = (expo_app / "app/auth/middleware.py").read_text()
@@ -265,9 +267,9 @@ def test_only_expo_apps_have_the_mobile_telemetry_label(expo_app, vite_app):
         'telemetry.publish_authenticated_actor(claims["sub"], "mobile", email=claims["email"])'
         in middleware
     )
-    vite_telemetry = (vite_app / "app/telemetry.py").read_text()
-    assert 'CallerKind = Literal["web", "cli", "mcp", "unknown"]' in vite_telemetry
-    assert "mobile" not in vite_telemetry
+    backend_telemetry = (backend_app / "app/telemetry.py").read_text()
+    assert 'CallerKind = Literal["web", "cli", "mcp", "unknown"]' in backend_telemetry
+    assert "mobile" not in backend_telemetry
 
 
 def test_no_lucide_barrel_import(expo_app):

@@ -54,7 +54,34 @@ def app_dir(tmp_path_factory) -> Path:
             "--data", "app_description=contract fixture",
             "--data", "github_user=testuser",
             "--data", f"platform_domain={DOMAIN}",
+            # A Logto app has no frontend: the Expo client needs Google sign-in.
+            "--data", "include_frontend=false",
+        ],
+        check=True, capture_output=True, text=True,
+    )
+    return dst / SLUG
+
+
+@pytest.fixture(scope="module")
+def expo_app_dir(tmp_path_factory) -> Path:
+    """An app with the frontend (Expo, Google sign-in), for the pnpm checks."""
+    import subprocess
+
+    from tests.conftest import COPIER_BIN, TEMPLATE_DIR  # noqa: PLC0415
+
+    dst = tmp_path_factory.mktemp("contract-expo") / "output"
+    dst.mkdir(parents=True, exist_ok=True)
+    subprocess.run(
+        [
+            COPIER_BIN, "copy", str(TEMPLATE_DIR), str(dst),
+            "--trust", "--skip-tasks", "--defaults",
+            "--data", f"app_name={SLUG}",
+            "--data", "app_description=contract fixture",
+            "--data", "github_user=testuser",
+            "--data", "auth_provider=google",
+            "--data", "deploy_target=render",
             "--data", "include_frontend=true",
+            "--data", "frontend_framework=expo",
         ],
         check=True, capture_output=True, text=True,
     )
@@ -112,18 +139,6 @@ class TestScopeNames:
 
     def test_floor_scope_constant_is_creatable(self):
         assert logto.FLOOR_SCOPE in logto.DEFAULT_SCOPES
-
-    def test_frontend_requests_only_real_scopes(self, app_dir):
-        cfg = _read(app_dir, "frontend/src/config.ts")
-        m = re.search(r"scopes:\s*\[([^\]]*)\]", cfg)
-        assert m, "frontend config.ts has no scopes array"
-        requested = re.findall(r'"([^"]+)"', m.group(1))
-        assert requested, "frontend requests no scopes at all"
-        unknown = [s for s in requested if s not in logto.DEFAULT_SCOPES]
-        assert not unknown, (
-            f"frontend requests {unknown} which Logto never creates; the token "
-            f"comes back without them and the backend 403s"
-        )
 
 
 # ---------------------------------------------------------------------------
@@ -197,6 +212,11 @@ class TestEnvVarNames:
 
 
 class TestPnpmInstallConsistency:
+    @pytest.fixture
+    def app_dir(self, expo_app_dir):
+        """The Logto app has no frontend, so these checks use the Expo app."""
+        return expo_app_dir
+
     def test_dockerfile_ci_and_eas_use_the_same_flag(self, app_dir):
         """pnpm turns --frozen-lockfile on by default when CI=true, so a
         disagreement here shows up only in CI or only in the Docker build."""

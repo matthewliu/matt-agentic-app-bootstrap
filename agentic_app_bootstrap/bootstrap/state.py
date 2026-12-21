@@ -133,7 +133,9 @@ class BootstrapState(BaseModel):
         frontend: ``expo``, ``vite``, or ``none`` for a run without a
             frontend. ``None`` only in state files from before the Expo
             option. A ``--resume`` with a different choice (including adding
-            or dropping ``--no-frontend``) fails non-retryable.
+            or dropping ``--no-frontend``) fails non-retryable. New runs never
+            record ``vite`` (the Vite frontend was removed); a ``--resume`` of
+            a ``vite`` run fails.
     """
 
     model_config = ConfigDict(extra="forbid")
@@ -155,7 +157,8 @@ class BootstrapState(BaseModel):
     railway_workspace: str | None = None
     #: The frontend this run renders: ``expo``, ``vite``, or ``none`` (no
     #: frontend). ``None`` means a state file written before the Expo option
-    #: existed; such a run resumes as Vite.
+    #: existed; such a run resolves to Vite. ``vite`` stays readable so that
+    #: ``--resume`` of an old run fails with a clear message.
     frontend: Literal["expo", "vite", "none"] | None = None
 
     @property

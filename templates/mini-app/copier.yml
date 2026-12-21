@@ -1,4 +1,8 @@
 _subdirectory: template
+# Copier 9.8.0 is the first version that validates a default answer. Older
+# versions take the `frontend_framework` default (`vite`) without the check,
+# so they could render this template over an old Vite app.
+_min_copier_version: "9.8.0"
 
 # Copier writes the answers file relative to the DESTINATION root. This
 # template renders into `{{ app_name }}/`, so the default (`.copier-answers.yml`
@@ -47,10 +51,11 @@ include_frontend:
   help: "Include a frontend?"
 
 # Which frontend. `expo` renders one Expo app for web, iOS, and Android in
-# `client/`. `vite` renders the web-only Vite app in `frontend/`. The default
-# stays `vite` because apps generated before this question have no recorded
-# answer, and `copier update` must keep their Vite files. The create-app CLI
-# resolves the value (Expo for Google apps) and always passes it.
+# `client/`. The Vite frontend was removed. The default stays `vite` because
+# apps generated before this question have no recorded answer and are Vite
+# apps: `copier update` on such an app, or on one that recorded `vite`, stops
+# with the validator message instead of changing the app. The create-app CLI
+# always passes `expo`.
 frontend_framework:
   type: str
   default: "vite"
@@ -58,7 +63,8 @@ frontend_framework:
     - "expo"
     - "vite"
   when: "{{ include_frontend }}"
-  help: "Frontend — expo (web, iOS, and Android in client/) or vite (web only, in frontend/)."
+  help: "Frontend — expo (web, iOS, and Android in client/). The Vite frontend was removed."
+  validator: "{% if include_frontend and frontend_framework == 'vite' %}This template no longer has the Vite frontend, so it cannot update or re-render a Vite app. Create a new app; its frontend is the Expo app.{% endif %}"
 
 # How people sign in. `google` renders server-side Google sign-in (OpenID
 # Connect) with a session cookie, plus operator-issued agent keys for the
@@ -74,7 +80,7 @@ auth_provider:
     - "logto"
   help: "Sign-in provider — google (Google sign-in, new default) or logto (legacy)."
   # The Expo client and its native sign-in are built on Google sign-in only.
-  validator: "{% if include_frontend and frontend_framework == 'expo' and auth_provider != 'google' %}The expo frontend needs auth_provider google. Use frontend_framework vite with logto.{% endif %}"
+  validator: "{% if include_frontend and frontend_framework == 'expo' and auth_provider != 'google' %}The expo frontend needs auth_provider google. Set include_frontend false with logto.{% endif %}"
 
 github_user:
   type: str
@@ -138,7 +144,7 @@ with_db:
   help: "Provision Postgres (defaults true for full/lightweight-api; defaults false — opt-in — for static-dashboard)."
   # Native sign-in keeps its codes and sessions in the database, behind the
   # FastAPI backend. The create-app CLI refuses the same answers.
-  validator: "{% if include_frontend and frontend_framework == 'expo' %}{% if variant == 'static-dashboard' %}The expo frontend needs the FastAPI backend. Use variant full, or frontend_framework vite.{% elif not with_db %}The expo frontend needs a database for native sign-in. Set with_db true, or use frontend_framework vite.{% endif %}{% endif %}"
+  validator: "{% if include_frontend and frontend_framework == 'expo' %}{% if variant == 'static-dashboard' %}The expo frontend needs the FastAPI backend. Use variant full, or set include_frontend false.{% elif not with_db %}The expo frontend needs a database for native sign-in. Set with_db true, or set include_frontend false.{% endif %}{% endif %}"
 
 # ---------------------------------------------------------------------------
 # Computed variables — derived from variant + opt-in flags above. Each has
@@ -182,14 +188,8 @@ use_file_config:
   default: "{{ file_config and include_backend and auth_provider == 'google' }}"
   when: false
 
-# Frontend gates for template paths. An app with no recorded
-# `frontend_framework` answer gets the Vite default, so `copier update`
-# renders the same Vite files as before.
-use_vite:
-  type: bool
-  default: "{{ include_frontend and frontend_framework == 'vite' }}"
-  when: false
-
+# Frontend gate for template paths. The validator on `frontend_framework`
+# refuses `vite`, so every app with a frontend is an Expo app.
 use_expo:
   type: bool
   default: "{{ include_frontend and frontend_framework == 'expo' }}"

@@ -30,15 +30,13 @@ Some diagrams also ship in each generated app, in `templates/mini-app/template/{
 
 | Diagram | Used in |
 | --- | --- |
-| `one-api-three-doors` | README, architecture, beginner guide, generated apps with a web app |
 | `create-app-flow` | README, architecture |
 | `google-sign-in-sequence` | Google sign-in walkthrough, Google auth design guide |
 | `cli-login-sequence` | CLI login walkthrough |
 | `google-console-setup` | Google sign-in walkthrough |
-| `auth-decision` | architecture, generated Google apps |
+| `auth-decision` | architecture, generated Google apps with no frontend |
 | `data-model` | architecture, beginner guide, generated apps with a database |
 | `choosing-options` | choosing-options |
-| `local-dev-setup` | README, beginner guide, generated apps with a web app and a database |
-| `one-api-three-doors-expo` | generated Expo apps with a CLI |
+| `one-api-three-doors-expo` | README, architecture, beginner guide, generated Expo apps with a CLI |
 | `auth-decision-expo` | generated Expo apps |
-| `local-dev-setup-expo` | generated Expo apps |
+| `local-dev-setup-expo` | README, beginner guide, generated Expo apps |

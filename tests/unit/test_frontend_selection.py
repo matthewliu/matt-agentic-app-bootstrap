@@ -1,9 +1,10 @@
-"""``--frontend``: Expo universal by default, Vite on request.
+"""Frontend choice: every frontend is the Expo app; Vite was removed.
 
 Covers the resolution rules (R1, R3, R5), the usage errors that must fire
 before any side effect (KTD14), the resume rules, and the development app
-IDs (KTD16). Logto cases are left out on purpose: Logto removal is a
-separate Bootstrap change.
+IDs (KTD16). `--frontend` stays as a hidden flag: `expo` changes nothing,
+and any other value fails. A Logto app must pass `--no-frontend`; Logto
+removal is a separate Bootstrap change.
 """
 
 from __future__ import annotations
@@ -17,6 +18,7 @@ from typer.testing import CliRunner
 from agentic_app_bootstrap import cli
 from agentic_app_bootstrap.bootstrap import orchestrator
 from agentic_app_bootstrap.bootstrap.state import BootstrapState
+from tests.conftest import plain
 from tests.unit.test_bootstrap_orchestrator import (
     _RENDER_PREFLIGHT_OK,
     _patch_all,
@@ -53,21 +55,13 @@ def test_google_app_defaults_to_expo(monkeypatch, tmp_path):
     assert data["frontend_framework"] == "expo"
 
 
-def test_explicit_vite_is_kept(monkeypatch, tmp_path):
+def test_explicit_expo_changes_nothing(monkeypatch, tmp_path):
     mocks = _patch_all(monkeypatch, tmp_path, preflight_result=_RENDER_PREFLIGHT_OK)
-    result = _render_run(tmp_path, frontend="vite")
-
-    assert result["frontend"] == "vite"
-    assert _template_data(mocks)["frontend_framework"] == "vite"
-
-
-def test_google_vite_without_a_database_is_allowed(monkeypatch, tmp_path):
-    mocks = _patch_all(monkeypatch, tmp_path, preflight_result=_RENDER_PREFLIGHT_OK)
-    result = _render_run(tmp_path, frontend="vite", with_db=False)
+    result = _render_run(tmp_path, frontend="expo")
 
     assert result["status"] == "success"
-    assert result["frontend"] == "vite"
-    assert _template_data(mocks)["with_db"] is False
+    assert result["frontend"] == "expo"
+    assert _template_data(mocks)["frontend_framework"] == "expo"
 
 
 def test_no_frontend_reports_none(monkeypatch, tmp_path):
@@ -100,6 +94,48 @@ def test_dry_run_reports_the_frontend(monkeypatch, tmp_path):
 # ---------------------------------------------------------------------------
 # Usage errors (before any side effect, dry run included)
 # ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("dry_run", [False, True])
+@pytest.mark.parametrize("overrides", [
+    {"frontend": "vite"},
+    {"frontend": "vite", "with_db": False},
+    {"frontend": "vite", "auth_provider": "logto"},
+    {"frontend": "next"},
+])
+def test_any_frontend_but_expo_is_refused(monkeypatch, tmp_path, overrides, dry_run):
+    """The Vite frontend was removed. The refusal names it and the way out."""
+    mocks = _patch_all(monkeypatch, tmp_path, preflight_result=_RENDER_PREFLIGHT_OK)
+    result = _render_run(tmp_path, dry_run=dry_run, raise_on_failure=False, **overrides)
+
+    _assert_refused_before_side_effects(result, mocks)
+    assert "the Vite frontend was removed" in result["error_message"]
+    assert "--no-frontend" in result["error_message"]
+    assert not (tmp_path / ".bootstrap-state.json").exists()
+
+
+@pytest.mark.parametrize("dry_run", [False, True])
+@pytest.mark.parametrize("frontend", [None, "expo"])
+def test_logto_app_with_a_frontend_is_refused(monkeypatch, tmp_path, frontend, dry_run):
+    """The frontend needs Google sign-in. A Logto app must say --no-frontend."""
+    mocks = _patch_all(monkeypatch, tmp_path, preflight_result=_RENDER_PREFLIGHT_OK)
+    result = _render_run(
+        tmp_path, auth_provider="logto", frontend=frontend, dry_run=dry_run,
+        raise_on_failure=False,
+    )
+
+    _assert_refused_before_side_effects(result, mocks)
+    assert "needs Google sign-in" in result["error_message"]
+    assert "--no-frontend" in result["error_message"]
+
+
+def test_logto_app_without_a_frontend_is_allowed(monkeypatch, tmp_path):
+    mocks = _patch_all(monkeypatch, tmp_path, preflight_result=_RENDER_PREFLIGHT_OK)
+    result = _render_run(tmp_path, auth_provider="logto", with_frontend=False)
+
+    assert result["status"] == "success"
+    assert result["frontend"] is None
+    assert _template_data(mocks)["include_frontend"] is False
 
 
 @pytest.mark.parametrize("dry_run", [False, True])
@@ -136,7 +172,7 @@ def test_expo_without_a_database_is_refused(monkeypatch, tmp_path, frontend, dry
     )
 
     _assert_refused_before_side_effects(result, mocks)
-    assert "--frontend vite" in result["error_message"]
+    assert "Remove --no-db, or add --no-frontend" in result["error_message"]
     assert not (tmp_path / ".bootstrap-state.json").exists()
 
 
@@ -171,7 +207,7 @@ def _write_state(tmp_path, **fields) -> str:
     return body
 
 
-def test_legacy_state_without_a_frontend_resumes_as_vite():
+def test_legacy_state_without_a_frontend_resolves_to_vite():
     state = BootstrapState.model_validate({
         "app_slug": "foo",
         "variant": "full",
@@ -183,15 +219,26 @@ def test_legacy_state_without_a_frontend_resumes_as_vite():
     assert state.resolved_frontend == "vite"
 
 
-def test_resume_of_an_older_run_keeps_vite(monkeypatch, tmp_path):
-    _write_state(tmp_path)
+@pytest.mark.parametrize("dry_run", [False, True])
+@pytest.mark.parametrize("recorded", [None, "vite"], ids=["legacy", "vite"])
+def test_resume_of_a_vite_run_is_refused(monkeypatch, tmp_path, recorded, dry_run):
+    """A run that rendered Vite cannot resume. The state file stays as it was."""
+    fields = {} if recorded is None else {"frontend": recorded}
+    before = _write_state(tmp_path, **fields)
     mocks = _patch_all(monkeypatch, tmp_path, preflight_result=_RENDER_PREFLIGHT_OK)
 
-    result = _render_run(tmp_path, resume=True)
+    result = _render_run(tmp_path, resume=True, dry_run=dry_run, raise_on_failure=False)
 
-    assert result["status"] == "success"
-    assert result["frontend"] == "vite"
-    assert _template_data(mocks)["frontend_framework"] == "vite"
+    _assert_refused_before_side_effects(result, mocks, error_code="FRONTEND_MISMATCH")
+    if recorded is None:
+        # An older state file cannot tell Vite from no frontend; say how to
+        # resume a backend-only run.
+        assert "treated as a Vite run" in result["error_message"]
+        assert "resume with --no-frontend" in result["error_message"]
+    else:
+        assert "started with the Vite frontend" in result["error_message"]
+    assert "create a new app" in result["error_message"].lower()
+    assert (tmp_path / ".bootstrap-state.json").read_text() == before
 
 
 def test_resume_uses_the_recorded_expo_choice(monkeypatch, tmp_path):
@@ -221,12 +268,11 @@ def test_resumed_expo_run_without_a_database_is_refused(monkeypatch, tmp_path):
         # A run without a frontend cannot gain one on resume.
         ("none", {"frontend": "vite"}, "--no-frontend"),
         ("none", {"frontend": "expo"}, "--no-frontend"),
-        # A run with a frontend cannot drop it or switch it on resume.
-        ("expo", {"with_frontend": False}, "--frontend expo"),
-        ("vite", {"frontend": "expo"}, "--frontend vite"),
-        ("expo", {"frontend": "vite"}, "--frontend expo"),
-        # A legacy run (before the option) resumes as Vite only.
-        (None, {"frontend": "expo"}, "--frontend vite"),
+        # A run with a frontend cannot drop it on resume.
+        ("expo", {"with_frontend": False}, "a frontend (the Expo app)"),
+        # A Vite run (recorded, or legacy before the option) cannot become Expo.
+        ("vite", {"frontend": "expo"}, "the Vite frontend"),
+        (None, {"frontend": "expo"}, "treated as a Vite run"),
     ],
 )
 def test_resume_refuses_a_different_frontend_choice(
@@ -273,15 +319,37 @@ def test_legacy_resume_with_no_frontend_is_allowed(monkeypatch, tmp_path):
     assert _template_data(mocks)["include_frontend"] is False
 
 
+@pytest.mark.parametrize("dry_run", [False, True])
+def test_legacy_resume_with_no_frontend_is_refused_over_a_vite_tree(
+    monkeypatch, tmp_path, dry_run,
+):
+    """An older state file cannot tell Vite from no frontend, but the app
+    folder can: a rendered frontend/ means the run was a Vite run."""
+    before = _write_state(tmp_path)
+    (tmp_path / "frontend").mkdir()
+    mocks = _patch_all(monkeypatch, tmp_path, preflight_result=_RENDER_PREFLIGHT_OK)
+
+    result = _render_run(
+        tmp_path, resume=True, with_frontend=False, dry_run=dry_run, raise_on_failure=False,
+    )
+
+    _assert_refused_before_side_effects(result, mocks, error_code="FRONTEND_MISMATCH")
+    assert "treated as a Vite run" in result["error_message"]
+    assert (tmp_path / ".bootstrap-state.json").read_text() == before
+
+
 def test_legacy_state_keeps_its_missing_value_when_rewritten(monkeypatch, tmp_path):
-    """A resumed legacy run rewrites the state file; the field stays absent
-    (null), so a later resume still reads it as a legacy run."""
+    """A resumed legacy run (with --no-frontend again) rewrites the state
+    file; the field stays absent (null), so a later resume still reads it as
+    a legacy run."""
     _write_state(tmp_path)
     _patch_all(
         monkeypatch, tmp_path, preflight_result=_RENDER_PREFLIGHT_OK, raise_in="github",
     )
 
-    result = _render_run(tmp_path, resume=True, raise_on_failure=False)
+    result = _render_run(
+        tmp_path, resume=True, with_frontend=False, raise_on_failure=False,
+    )
 
     assert result["status"] == "failed"
     assert json.loads((tmp_path / ".bootstrap-state.json").read_text())["frontend"] is None
@@ -347,34 +415,82 @@ def test_cli_passes_no_frontend_choice_by_default(seen):
     assert seen["frontend"] is None
 
 
-@pytest.mark.parametrize("value", ["expo", "vite", "VITE"])
+@pytest.mark.parametrize("value", ["expo", "EXPO", "vite", "VITE"])
 def test_cli_passes_the_frontend_flag(seen, value):
+    """Older scripts and the recipe runner pass --frontend. The orchestrator
+    decides; the CLI only lowercases it."""
     result = CliRunner().invoke(cli.app, ["create-app", "foo", "--frontend", value])
 
     assert result.exit_code == 0, result.stderr
     assert seen["frontend"] == value.lower()
 
 
-def test_cli_rejects_an_unknown_frontend(seen):
-    result = CliRunner().invoke(cli.app, ["create-app", "foo", "--frontend", "next"])
+def test_cli_hides_the_frontend_flag():
+    result = CliRunner().invoke(cli.app, ["create-app", "--help"])
 
-    assert result.exit_code == 2
-    assert seen == {}
+    assert result.exit_code == 0
+    # CI's help output has ANSI styling; plain() removes it.
+    lines = plain(result.stdout).split()
+    assert "--frontend" not in lines
+    assert "--no-frontend" in lines
 
 
-def test_cli_reports_the_conflict_as_json(monkeypatch, tmp_path):
-    _patch_all(monkeypatch, tmp_path, preflight_result=_RENDER_PREFLIGHT_OK)
+@pytest.mark.parametrize("args", [
+    ["--frontend", "vite"],
+    ["--frontend", "next"],
+    ["--no-frontend", "--frontend", "vite"],
+    ["--auth-provider", "logto"],
+])
+def test_cli_reports_the_conflict_as_json(monkeypatch, tmp_path, args):
+    mocks = _patch_all(monkeypatch, tmp_path, preflight_result=_RENDER_PREFLIGHT_OK)
     monkeypatch.setattr(cli, "_load_env_files", lambda: None)
 
     result = CliRunner().invoke(cli.app, [
-        "--json", "create-app", "foo", "--no-frontend", "--frontend", "vite",
-        "--output-dir", str(tmp_path / "out"),
+        "--json", "create-app", "foo", *args, "--output-dir", str(tmp_path / "out"),
     ])
 
     assert result.exit_code == 1
     envelope = json.loads(result.stdout)
     assert envelope["error_code"] == "FRONTEND_CONFLICT"
     assert envelope["retryable"] is False
+    mocks["render_template"].assert_not_called()
+    assert not (tmp_path / "out").exists()
+
+
+@pytest.mark.parametrize("args", [
+    ["--frontend", "vite"],
+    ["--auth-provider", "logto"],
+    ["--no-db"],
+])
+def test_standalone_preflight_refuses_the_same_frontend_choices(monkeypatch, tmp_path, args):
+    """--preflight must not pass a command that the real run refuses, and it
+    reports the frontend error before any credential check."""
+    mocks = _patch_all(monkeypatch, tmp_path, preflight_result=_RENDER_PREFLIGHT_OK)
+    monkeypatch.setattr(cli, "_load_env_files", lambda: None)
+
+    result = CliRunner().invoke(cli.app, [
+        "--json", "create-app", "foo", "--preflight", *args,
+        "--output-dir", str(tmp_path / "out"),
+    ])
+
+    assert result.exit_code == 1
+    envelope = json.loads(result.stdout)
+    assert envelope["error_code"] == "FRONTEND_CONFLICT"
+    assert envelope["checkpoint"] == "preflight"
+    mocks["preflight"].assert_not_called()
+
+
+def test_standalone_preflight_passes_a_backend_only_logto_app(monkeypatch, tmp_path):
+    mocks = _patch_all(monkeypatch, tmp_path, preflight_result=_RENDER_PREFLIGHT_OK)
+    monkeypatch.setattr(cli, "_load_env_files", lambda: None)
+
+    result = CliRunner().invoke(cli.app, [
+        "--json", "create-app", "foo", "--preflight", "--auth-provider", "logto",
+        "--no-frontend", "--output-dir", str(tmp_path / "out"),
+    ])
+
+    assert result.exit_code == 0, result.stdout
+    mocks["preflight"].assert_called_once()
 
 
 # ---------------------------------------------------------------------------
@@ -401,15 +517,12 @@ APP_NAMES = [
 
 
 @pytest.mark.parametrize("dry_run", [False, True])
-@pytest.mark.parametrize("frontend", ["expo", "vite"])
-def test_digit_leading_slug_is_refused_before_side_effects(
-    monkeypatch, tmp_path, frontend, dry_run
-):
+def test_digit_leading_slug_is_refused_before_side_effects(monkeypatch, tmp_path, dry_run):
     """The template validator requires a letter first, so create-app refuses earlier."""
     mocks = _patch_all(monkeypatch, tmp_path, preflight_result=_RENDER_PREFLIGHT_OK)
 
     with pytest.raises(SystemExit) as exc_info:
-        _render_run(tmp_path, slug="123-notes", frontend=frontend, dry_run=dry_run)
+        _render_run(tmp_path, slug="123-notes", dry_run=dry_run)
 
     envelope = exc_info.value.envelope
     assert envelope["error_code"] == "INVALID_SLUG"

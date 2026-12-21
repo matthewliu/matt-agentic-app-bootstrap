@@ -27,10 +27,6 @@ htmlcov/
 *.swp
 *.swo
 
-# Frontend
-frontend/node_modules/
-frontend/dist/
-
 # Mobile
 mobile/node_modules/
 mobile/.env

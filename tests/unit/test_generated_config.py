@@ -100,11 +100,13 @@ class TestGitignore:
         assert ".pytest_cache/" in content
 
     def test_gitignore_covers_frontend(self, copier_copy):
-        """Generated .gitignore includes frontend build artifacts."""
+        """The generic rules cover the client's install and web export
+        (client/node_modules, client/dist). The Vite paths are gone."""
         result_dir = copier_copy(include_frontend=False)
-        content = (result_dir / ".gitignore").read_text()
-        assert "frontend/node_modules/" in content
-        assert "frontend/dist/" in content
+        lines = (result_dir / ".gitignore").read_text().splitlines()
+        assert "node_modules/" in lines
+        assert "dist/" in lines
+        assert not [line for line in lines if line.startswith("frontend/")]
 
 
 class TestDockerfile:
@@ -143,10 +145,10 @@ class TestDockerfile:
         assert "node:" in content
         assert "frontend-build" in content
         assert "pnpm install --no-frozen-lockfile" in content
-        assert "ARG VITE_LOGTO_ENDPOINT" in content
-        assert "ARG VITE_LOGTO_APP_ID" in content
-        assert "ARG VITE_LOGTO_API_RESOURCE" in content
-        assert "COPY --from=frontend-build" in content
+        assert "cd client && pnpm run export:web" in content
+        assert "COPY --from=frontend-build /build/client/dist client/dist" in content
+        # Google sign-in needs no build-time values, so the image has no ARG.
+        assert "ARG " not in content
 
     def test_dockerignore_excludes_host_artifacts_and_env(self, copier_copy):
         """A local `pnpm install` or venv must never reach the image build context.
@@ -220,21 +222,24 @@ class TestCiYml:
         result_dir = copier_copy(include_frontend=False)
         with open(result_dir / ".github" / "workflows" / "ci.yml") as f:
             config = yaml.safe_load(f)
+        assert "client" not in config["jobs"]
         assert "frontend" not in config["jobs"]
 
     def test_ci_yml_has_frontend_when_enabled(self, copier_copy):
-        """CI yml includes frontend job when include_frontend=true."""
+        """CI yml includes the client job when include_frontend=true."""
         result_dir = copier_copy(include_frontend=True)
         with open(result_dir / ".github" / "workflows" / "ci.yml") as f:
             config = yaml.safe_load(f)
-        assert "frontend" in config["jobs"]
+        assert "client" in config["jobs"]
+        assert "frontend" not in config["jobs"]
 
     def test_ci_yml_frontend_has_npm_test(self, copier_copy):
-        """Frontend CI job includes npm test and npm run build."""
+        """The client CI job tests, type-checks, and exports the web build."""
         result_dir = copier_copy(include_frontend=True)
         content = (result_dir / ".github" / "workflows" / "ci.yml").read_text()
-        assert "npm test" in content
-        assert "npm run build" in content
+        assert "pnpm test" in content
+        assert "npx tsc --noEmit" in content
+        assert "pnpm run export:web" in content
 
 
 class TestCopierAnswers:

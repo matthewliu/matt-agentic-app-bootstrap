@@ -227,6 +227,7 @@ class TestCreateAppJsonContract:
                 "agent-sandbox",
                 "--platform-domain",
                 "example.test",
+                "--no-frontend",  # Railway defaults to Logto, which has no frontend.
                 "--dry-run",
             ],
         )

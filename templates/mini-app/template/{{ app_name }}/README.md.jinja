@@ -51,7 +51,6 @@ FastAPI auto-generates interactive API docs:
 - **Other hosts get 404.** A Render preview, or the `onrender.com` address of an app with a custom domain, does not serve the files. This check is not access control: the content is public by design.
 - **No `llms-full.txt`.** The template has no long public text to expand into a second file.
 {% if use_expo %}- **`robots.txt` and `sitemap.xml` follow the same setting.** On the public host, `robots.txt` allows the site and `sitemap.xml` lists `/` and the pages in `PUBLIC_PAGES`. On any other host, or while the setting is empty, `robots.txt` disallows all paths, `sitemap.xml` returns 404, and every page gets `X-Robots-Tag: noindex`. A page that is not in `PUBLIC_PAGES` always gets `noindex`. The pages have no canonical tag.
-{% else %}- **A static `frontend/public/llms.txt` is not served.** The backend route takes `/llms.txt` first and returns 404 while the setting is empty.
 {% endif %}- `/openapi.json`, `/docs`, and `/redoc` are a separate matter. They list every route, including protected ones, and they are public today. llms.txt does not link to them.
 
 {% endif %}{% if include_backend %}## Backend logs
@@ -84,7 +83,7 @@ Umami is the default receiver. Set {% if use_file_config %}`provider = "off"` in
 4. Finish configuring sign-in for the web app.
 5. Open the sign-in page. Check **Realtime** in Umami for a page view.
 
-{% if use_expo %}The web app tracks the landing page, the sign-in page, and the signed-in home page. iOS and Android send no page views. Do Not Track and Global Privacy Control turn page views off. To add a screen, call `usePageView` from `client/src/analytics/page-view` with a fixed label, and add the label to `PageLabel`. It sends{% else %}The app tracks the sign-in screen and the signed-in welcome screen. To add a screen, use `usePageView` in `frontend/src/analytics.ts` with a fixed label. It sends{% endif %} the hostname and route. It leaves out query strings, fragments, referrers, and user IDs. Umami receives the browser's connection details. Keep the list limited to routes that contain no personal data. Self-hosted collectors must allow browser requests from your app's origin. See the [Umami data collection guide](https://docs.umami.is/docs/api/sending-stats).
+The web app tracks the landing page, the sign-in page, and the signed-in home page. iOS and Android send no page views. Do Not Track and Global Privacy Control turn page views off. To add a screen, call `usePageView` from `client/src/analytics/page-view` with a fixed label, and add the label to `PageLabel`. It sends the hostname and route. It leaves out query strings, fragments, referrers, and user IDs. Umami receives the browser's connection details. Keep the list limited to routes that contain no personal data. Self-hosted collectors must allow browser requests from your app's origin. See the [Umami data collection guide](https://docs.umami.is/docs/api/sending-stats).
 
 {% endif %}## Add an AI provider
 
@@ -175,24 +174,6 @@ Every `EXPO_PUBLIC_*` value is copied into the app bundle, and anyone with the a
 - **Use a verified app link.** Another app on the phone can claim a custom URL scheme. Before public distribution, move the callback to a verified HTTPS link (iOS Universal Links, Android App Links). This needs code changes in both the client and the backend: today both accept only the custom-scheme callback. If you set the redirect URI to an `https://` address and change nothing else, phone sign-in stops working. This template does not include the HTTPS link setup.
 - **Android permissions.** `android.blockedPermissions` in `client/app.json` removes the storage, screen-overlay, and biometric permissions that libraries add but the app does not use. If you add biometric unlock, remove `USE_BIOMETRIC` and `USE_FINGERPRINT` from that list.
 - Store builds, signing, and store review are not part of this template.
-{% elif include_frontend %}
-## Frontend
-
-This app is a pnpm workspace. Run these commands from the app folder, not from `frontend/`.
-
-```bash
-# Install dependencies (frontend and shared packages)
-pnpm install
-
-# Run dev server (proxies /api to FastAPI)
-pnpm -C frontend dev
-
-# Run tests
-pnpm -C frontend test
-
-# Build for production
-pnpm -C frontend build
-```
 {% endif %}{% if auth_provider == 'google' and include_backend %}
 ## Google sign-in
 
@@ -253,7 +234,7 @@ If you add a custom domain later, {% if use_file_config %}set `[auth].app_base_u
 {% endif %}### Set up locally
 
 1. Create a second Google OAuth client (Web application) for local work, so the production secret stays on the app service.
-2. Add the redirect URI `http://localhost:8000/auth/callback`.{% if use_expo %} If you use the Expo web dev server, use `http://localhost:8081/auth/callback` and {% if use_file_config %}set `[auth].app_base_url` to `http://localhost:8081` in `config/app.toml`.{% else %}set `APP_BASE_URL=http://localhost:8081`.{% endif %} The phone app needs no other redirect URI: it uses the backend's callback.{% elif include_frontend %} If you use the Vite dev server, use `http://localhost:5173/auth/callback` and {% if use_file_config %}set `[auth].app_base_url` to `http://localhost:5173` in `config/app.toml`.{% else %}set `APP_BASE_URL=http://localhost:5173`.{% endif %}{% endif %}
+2. Add the redirect URI `http://localhost:8000/auth/callback`.{% if use_expo %} If you use the Expo web dev server, use `http://localhost:8081/auth/callback` and {% if use_file_config %}set `[auth].app_base_url` to `http://localhost:8081` in `config/app.toml`.{% else %}set `APP_BASE_URL=http://localhost:8081`.{% endif %} The phone app needs no other redirect URI: it uses the backend's callback.{% endif %}
 {% if use_file_config %}3. Fill in the credentials in `.env`. Add your email to `[auth].auth_allowed_emails` in `config/app.toml`.{% else %}3. Put the values in `.env` (see `.env.example`).{% endif %}
 4. {% if use_file_config %}Open the app at exactly the `[auth].app_base_url` host.{% else %}Open the app at exactly the `APP_BASE_URL` host.{% endif %} If you open `127.0.0.1` {% if use_file_config %}while the configured origin says{% else %}while `APP_BASE_URL` says{% endif %} `localhost`, the app first moves you to `localhost`.
 
@@ -265,7 +246,7 @@ Agents never use Google. The CLI (`{{ app_name }}`) and the MCP server (`{{ app_
 {{ app_name }} login --api-url <app URL>     # for example http://localhost:8000
 ```
 
-1. Run the command. You need `--api-url` only for the first login. After that, the CLI reads the URL from its config file. Use the address that people open (`APP_BASE_URL`). For an app on a custom domain, use `--api-url https://<custom domain>`.{% if use_expo %} With the Expo web dev server, use `--api-url http://localhost:8081`. Do not mix `localhost` and `127.0.0.1`.{% elif include_frontend %} With the Vite dev server, use `--api-url http://localhost:5173`. Do not mix `localhost` and `127.0.0.1`.{% endif %}
+1. Run the command. You need `--api-url` only for the first login. After that, the CLI reads the URL from its config file. Use the address that people open (`APP_BASE_URL`). For an app on a custom domain, use `--api-url https://<custom domain>`.{% if use_expo %} With the Expo web dev server, use `--api-url http://localhost:8081`. Do not mix `localhost` and `127.0.0.1`.{% endif %}
 2. The CLI first checks that the server sent the page `/auth/cli/approve` on the same address as `--api-url`. If not, the CLI stops with exit code 3 and `untrusted_verification_uri`. It shows no code and opens no page. Then the CLI prints `Open this page in a browser: <url>` and `Enter this code: <code>`. It also opens that page in your browser. Add `--no-browser` to only print the two lines, for example in an SSH session.
 3. On that page (`/auth/cli/approve`), sign in with Google and type the code. Check that the address the page shows is the address in your `--api-url`. If it is not, choose Deny. Approve only a code that your own terminal shows now. A code works once and expires after 10 minutes.
 4. The CLI saves the key, checks it, and prints your user ID and scopes. Now every CLI command and the MCP server work with no env vars.
@@ -375,8 +356,7 @@ Sign in to your [Render account](https://dashboard.render.com/). If an agent hel
 {% endif %}{% if include_backend %}{% if auth_provider == 'google' %}- Sign-in uses Google. Protected API routes return 503 `auth_not_configured` until the Google settings are set. `/health` returns 200. See "Google sign-in" for the setup order.
 {% else %}- Auth is not configured. This app has no Logto application yet. Protected API routes return 503 `auth_not_configured`, whatever token is sent. `/health` returns 200.
 - Register a Logto API resource for this app. Grant the `read` scope to the intended users. Set `LOGTO_ENDPOINT` and `LOGTO_API_RESOURCE` in the Render service environment.
-{% if include_frontend %}- Create a Logto single page app for this service. Set its redirect URI to `<service URL>/callback` and its sign-out URI to `<service URL>`. Set `LOGTO_APP_ID` to its client ID. Set `VITE_LOGTO_ENDPOINT`, `VITE_LOGTO_APP_ID`, and `VITE_LOGTO_API_RESOURCE` to the same values as their server settings. Redeploy to rebuild the frontend.
-{% endif %}- For machine access, create a separate Logto machine-to-machine client for this app. Grant it the API scopes it needs. Set `LOGTO_M2M_AGENT_APP_ID` and `{{ app_name | replace('-', '_') | upper }}_M2M_ACTOR_SUBS` on the service. Keep the client secret only where the CLI or MCP server runs.
+- For machine access, create a separate Logto machine-to-machine client for this app. Grant it the API scopes it needs. Set `LOGTO_M2M_AGENT_APP_ID` and `{{ app_name | replace('-', '_') | upper }}_M2M_ACTOR_SUBS` on the service. Keep the client secret only where the CLI or MCP server runs.
 {% endif %}- {% if use_file_config %}Leave `[app].cors_origins` unset on Render to allow only the service URL.{% else %}Leave `CORS_ORIGINS` unset on Render. The app then allows only its own `RENDER_EXTERNAL_URL`.{% endif %}
 {% endif %}- Do not add CLI-only secrets to `render.yaml`. Render passes every service env var to the Docker build.
 {% else %}
@@ -390,9 +370,9 @@ This app is configured for [Railway](https://railway.app) deployment:
 
 The diagrams are in `docs/diagrams/`. Each `.svg` file has an `.html` source that you can edit.
 
-{% if include_frontend and include_cli and include_backend %}People use the {% if use_expo %}website or the iOS and Android app{% else %}web app{% endif %}. Agents use the CLI or the MCP server. All three call the same API with the same sign-in and data rules. Only the API opens the database.
+{% if include_frontend and include_cli and include_backend %}People use the website or the iOS and Android app. Agents use the CLI or the MCP server. All three call the same API with the same sign-in and data rules. Only the API opens the database.
 
-{% if use_expo %}![One API for people and agents: a person uses the website or the iOS and Android app, an AI agent uses the CLI or the MCP server, and all of them call one FastAPI API that alone reads and writes Postgres.](docs/diagrams/one-api-three-doors-expo.svg){% else %}![One API for people and agents: a person uses the web app, an AI agent uses the CLI or the MCP server, and all three call one FastAPI API that alone reads and writes Postgres.](docs/diagrams/one-api-three-doors.svg){% endif %}
+![One API for people and agents: a person uses the website or the iOS and Android app, an AI agent uses the CLI or the MCP server, and all of them call one FastAPI API that alone reads and writes Postgres.](docs/diagrams/one-api-three-doors-expo.svg)
 
 {% endif %}{% if auth_provider == 'google' and include_backend %}{% if use_expo %}The API checks each protected request in a fixed order. A request with an `Authorization: Bearer mbl1…` header is the phone app: the credential must be valid, and the route must be listed in `NATIVE_APP_OPERATIONS`. Any other `Authorization` header must carry a valid agent key. A request without the header must carry a valid session cookie, and a write must also send the CSRF token.
 
@@ -407,10 +387,6 @@ The diagrams are in `docs/diagrams/`. Each `.svg` file has an `.html` source tha
 {% endif %}{% if use_expo and include_db %}On your computer, run the backend, Postgres in Docker, and the Expo dev server. Set the backend's app base URL and `EXPO_PUBLIC_API_URL` both to `http://localhost:8081`. Open the website at http://localhost:8081. The iOS simulator or the Android emulator uses the same address.
 
 ![Run an app on your computer: the browser and the iOS simulator or Android emulator both use the Expo dev server on port 8081, which forwards /api and /auth to FastAPI on port 8000; FastAPI uses Postgres in Docker on port 5432 and reads settings from the .env file.](docs/diagrams/local-dev-setup-expo.svg)
-{% elif include_frontend and include_db %}On your computer, run the backend, the Vite dev server, and Postgres in Docker. Open the app at http://localhost:5173.
-
-![Run an app on your computer: the browser opens the Vite dev server on port 5173, which forwards /api and /auth to FastAPI on port 8000, which uses Postgres in Docker on port 5432 and reads settings from the .env file.](docs/diagrams/local-dev-setup.svg)
-
 {% endif %}{% endif %}## Architecture
 
 ```

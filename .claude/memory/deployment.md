@@ -2,10 +2,10 @@
 
 ## Multi-Stage Dockerfile (Python + Node)
 ```
-FROM node:22-slim AS frontend-build   # Build stage: npm ci + vite build
-FROM python:3.12-slim                  # Runtime: pip install + COPY --from=frontend-build
+FROM node:26-slim AS frontend-build   # Build stage: pnpm install + expo export (client/dist)
+FROM python:3.15-slim                  # Runtime: pip install + COPY --from=frontend-build
 ```
-Keeps Node (~200MB) out of production image. VITE_* env vars must be passed as Docker build ARGs since they're baked in at build time, not runtime.
+Keeps Node (~200MB) out of production image. Google sign-in needs no build-time values: the browser asks the backend.
 Source: a past review record, feedback_fullstack_deploy
 
 ## Railway Region Configuration
@@ -32,19 +32,9 @@ Source: my-sample-notes-app live bootstrap (2026-07-15)
 pnpm 10 refuses to run dependency build scripts (e.g. esbuild) by default → frontend build fails with `ERR_PNPM_IGNORED_BUILDS`. Do NOT downgrade pnpm. Approve the specific trusted scripts via `"pnpm": { "onlyBuiltDependencies": ["esbuild"] }` in the workspace package.json, and keep `npm i -g pnpm@10`.
 Source: my-sample-notes-app live bootstrap (2026-07-15)
 
-## VITE_* Must Be Pushed by the Pipeline, Not Just Declared
-Declaring `ARG VITE_*` in the Dockerfile is necessary but not sufficient — Vite bakes `import.meta.env.VITE_*` at BUILD time from Railway service vars passed as build args. The bootstrap must actually SET `VITE_LOGTO_ENDPOINT`, `VITE_LOGTO_APP_ID` (the SPA client id), and `VITE_LOGTO_API_RESOURCE` on the service, or the frontend ships with empty auth config and renders blank.
-Source: my-sample-notes-app live bootstrap (2026-07-15)
+## Type Errors Do Not Block the Docker Build
+`expo export` does not run `tsc`, so the Docker build passes with type errors. The generated CI runs `npx tsc --noEmit` in `client/`, and Render deploys only after CI passes (`autoDeployTrigger: checksPass`). Run `pnpm typecheck:client` before you push. The generated AGENTS.md says this too.
 
-## tsc Blocks Docker Build
-`npm run build` runs `tsc && vite build`. TypeScript errors in ANY file (including tests) block the entire Docker build. Template excludes test files from tsconfig.json via `exclude: ["src/**/__tests__/**"]`.
+Earlier Vite apps ran `tsc && vite build` in the Docker build, so an unused import or an unused destructured parameter failed the deploy. The Vite frontend was removed.
 
-**Recurring patterns that cause deploy failures (hit in three early apps):**
-- Unused imports: importing a hook/type and not using it (e.g., `import { useApi } from "./useApi"` when only `fetch` is used)
-- Unused destructured params: `{ type, value, label, preview }` where `preview` isn't referenced in function body
-- shadcn component prop mismatches: e.g., `asChild` not existing on `DialogTrigger` due to version differences
-- These errors are **invisible during `npm run dev`** — Vite HMR doesn't run tsc. They only surface in the Docker build.
-
-**Prevention:** Always run `cd frontend && npx tsc --noEmit` before deploying. This is now documented in the generated AGENTS.md template (Deployment section) so future projects have the warning from day one.
-
-Source: bootstrap-fixes session (2026-03-17), feedback_fullstack_deploy, an early deploy failure (2026-03-18)
+Source: bootstrap-fixes session (2026-03-17), an early deploy failure (2026-03-18), Expo default (2026-12-19)

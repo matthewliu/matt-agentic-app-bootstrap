@@ -1,6 +1,26 @@
 """Tests that all generated Python files are syntactically valid."""
 
+import re
 import subprocess
+
+# An Expo app holds `{{` that is not Jinja: JSX style objects
+# (`{{ headerShown: false }}`) and CSS braces in Python f-strings. Both hold a
+# colon. A Jinja expression in this template holds none, for example
+# `{{ app_name | replace('-', '_') | upper }}`. An app without a frontend has
+# no such braces, so its check rejects every `{{`.
+JINJA_EXPR = re.compile(r"\{\{[^}:]+\}\}")
+
+
+def test_jinja_expr_tells_template_expressions_from_jsx():
+    for expression in (
+        "{{ app_name }}",
+        "{{ app_name | replace('-', '_') | upper }}",
+        "{{ 'Render' if deploy_target == 'render' else 'Railway' }}",
+        "{{ python_package_name.replace('_', ' ').title().replace(' ', '') }}",
+    ):
+        assert JINJA_EXPR.search(expression), expression
+    for jsx in ("{{ headerShown: false }}", "dangerouslySetInnerHTML={{ __html: script }}"):
+        assert not JINJA_EXPR.search(jsx), jsx
 
 
 class TestAllPythonFilesCompile:
@@ -86,7 +106,7 @@ class TestNoJinjaRemnantsComprehensive:
         for f in result_dir.rglob("*"):
             if f.is_file() and f.suffix in check_extensions:
                 content = f.read_text()
-                if "{{" in content or "{%" in content:
+                if JINJA_EXPR.search(content) or "{%" in content:
                     failures.append(str(f.relative_to(result_dir)))
         assert not failures, f"Jinja remnants found in: {', '.join(failures)}"
 

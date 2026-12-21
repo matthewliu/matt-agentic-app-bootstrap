@@ -27,15 +27,10 @@ GOOGLE_ONLY = [
     "tests/integration/test_cli_login.py",
     "tests/integration/test_cli_pages.py",
     "tests/unit/test_cli_login_client.py",
-    "frontend/src/auth.tsx",
-    "frontend/src/__tests__/LoginPage.test.tsx",
 ]
 LOGTO_ONLY = [
     "tests/integration/test_auth_not_configured.py",
     "tests/unit/test_auth_middleware.py",
-    "frontend/src/config.ts",
-    "frontend/src/pages/CallbackPage.tsx",
-    "frontend/.env.example",
 ]
 
 
@@ -51,7 +46,8 @@ def google_app(copier_copy):
 
 @pytest.fixture
 def logto_app(copier_copy):
-    return copier_copy(app_name="lapp", include_frontend=True)
+    # A Logto app has no frontend: the Expo app needs Google sign-in.
+    return copier_copy(app_name="lapp", include_frontend=False)
 
 
 class TestGoogleRender:
@@ -65,8 +61,8 @@ class TestGoogleRender:
     def test_no_logto_code_or_dependency(self, google_app):
         middleware = (google_app / "app/auth/middleware.py").read_text()
         assert "logto_" not in middleware and "jwks" not in middleware.lower()
-        pkg = json.loads((google_app / "frontend/package.json").read_text())
-        assert "@logto/react" not in pkg["dependencies"]
+        pkg = json.loads((google_app / "client/package.json").read_text())
+        assert not any("logto" in dep for dep in pkg["dependencies"])
         dockerfile = (google_app / "Dockerfile").read_text()
         assert "VITE_LOGTO" not in dockerfile
         config = (google_app / "app/config.py").read_text()
@@ -138,8 +134,8 @@ class TestLogtoStaysLegacy:
             assert not (logto_app / path).exists(), path
         models = (logto_app / "app/db/models.py").read_text()
         assert "class AgentKey" not in models and "class CliLoginRequest" not in models
-        pkg = json.loads((logto_app / "frontend/package.json").read_text())
-        assert "@logto/react" in pkg["dependencies"]
+        assert not (logto_app / "client").exists()
+        assert not (logto_app / "frontend").exists()
         assert not (logto_app / "mobile").exists()
 
     def test_logto_render_app_keeps_the_503_lockout(self, copier_copy):

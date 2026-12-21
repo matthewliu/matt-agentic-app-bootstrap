@@ -67,6 +67,14 @@ def copier_copy(tmp_path):
         ]
         if include_mobile is not None:
             cmd.extend(["--data", f"include_mobile={str(include_mobile).lower()}"])
+        if include_frontend and "frontend_framework" not in extra_vars:
+            # Every frontend is the Expo app, which needs Google sign-in. The
+            # Copier defaults (vite, logto) stay for old apps and are refused.
+            extra_vars["frontend_framework"] = "expo"
+            extra_vars.setdefault("auth_provider", "google")
+        elif extra_vars.get("frontend_framework", "") is None:
+            # frontend_framework=None: pass no answer, so Copier uses its default.
+            del extra_vars["frontend_framework"]
         for key, value in extra_vars.items():
             rendered = str(value).lower() if isinstance(value, bool) else value
             cmd.extend(["--data", f"{key}={rendered}"])

@@ -443,3 +443,85 @@ def test_settings_source_survives_template_updates(tmp_path, started_with_toml, 
     assert deployed_config.exists() is (started_with_toml or opt_in)
     if started_with_toml:
         assert 'auth_allowed_emails = "operator@example.com"' in deployed_config.read_text()
+
+
+VITE_REFUSAL = "no longer has the Vite frontend"
+
+
+@pytest.mark.parametrize("recorded", ["vite", None], ids=["recorded-vite", "no-answer"])
+def test_copier_never_changes_an_old_vite_app(tmp_path, recorded):
+    """An app made when the template still had Vite must stop, unchanged.
+
+    v1 stands in for that template: the current template without the
+    `frontend_framework` refusal, so it renders a `vite` answer. v2 is the
+    current template. An app from before the question has no recorded
+    answer, and the default (`vite`) must be refused too. `copier update`,
+    `copier recopy`, and `copier copy --data-file` all stop with the
+    validator message and leave every file of the app as it was.
+    """
+    import shutil
+
+    import yaml
+
+    template_repo = tmp_path / "template-repo"
+    shutil.copytree(
+        TEMPLATE_DIR, template_repo, ignore=shutil.ignore_patterns("__pycache__")
+    )
+    copier_yml = template_repo / "copier.yml"
+    current = copier_yml.read_text()
+    refusal = next(
+        line for line in current.splitlines(keepends=True)
+        if line.startswith("  validator:") and "frontend_framework == 'vite'" in line
+    )
+    copier_yml.write_text(current.replace(refusal, ""))
+    _git(template_repo, "init", "--quiet")
+    _publish(template_repo, "v1")
+
+    dst = tmp_path / "output"
+    dst.mkdir()
+    app_name = "old-vite-app"
+    copy = subprocess.run(
+        [
+            COPIER_BIN, "copy", str(template_repo), str(dst),
+            "--trust", "--skip-tasks", "--defaults", "--vcs-ref", "v1",
+            "--data", f"app_name={app_name}",
+            "--data", "include_frontend=true",
+            "--data", "frontend_framework=vite",
+        ],
+        capture_output=True, text=True, timeout=120,
+    )
+    assert copy.returncode == 0, copy.stderr
+    answers_path = dst / app_name / ".copier-answers.yml"
+    answers = yaml.safe_load(answers_path.read_text())
+    assert answers["frontend_framework"] == "vite"
+    if recorded is None:
+        del answers["frontend_framework"]
+        answers_path.write_text(yaml.safe_dump(answers, sort_keys=False))
+    _git(dst, "init", "--quiet")
+    _git(dst, "add", "-A")
+    _git(dst, "commit", "--quiet", "-m", "old Vite app")
+
+    copier_yml.write_text(current)
+    _publish(template_repo, "v2")
+
+    answers_arg = f"{app_name}/.copier-answers.yml"
+    commands = {
+        "update": [COPIER_BIN, "update", str(dst), "-a", answers_arg],
+        "recopy": [COPIER_BIN, "recopy", str(dst), "-a", answers_arg],
+        "copy --data-file": [
+            COPIER_BIN, "copy", str(template_repo), str(dst),
+            "--data-file", str(answers_path), "--overwrite",
+        ],
+    }
+    for name, command in commands.items():
+        result = subprocess.run(
+            [*command, "--trust", "--skip-tasks", "--defaults"],
+            capture_output=True, text=True, timeout=120,
+        )
+        assert result.returncode != 0, f"{name} did not stop:\n{result.stdout}"
+        assert VITE_REFUSAL in result.stdout + result.stderr, (name, result.stderr)
+        status = subprocess.run(
+            ["git", "status", "--porcelain", "--untracked-files=all"],
+            cwd=dst, capture_output=True, text=True, check=True,
+        )
+        assert status.stdout == "", f"{name} changed the app:\n{status.stdout}"

@@ -55,7 +55,7 @@ class TestPnpmWorkspace:
         result_dir = copier_copy(include_frontend=True, include_mobile=True)
         with open(result_dir / "pnpm-workspace.yaml") as f:
             ws = yaml.safe_load(f)
-        assert ws["packages"] == ["frontend", "shared"]
+        assert ws["packages"] == ["client", "shared"]
         assert not (result_dir / "mobile").exists()
 
     def test_no_pnpm_workspace_when_no_frontend(self, copier_copy):

@@ -112,6 +112,8 @@ Read `error_code` (stable, machine-readable) alongside `retryable`:
 | `PREFLIGHT_RAILWAY_WORKSPACE_REQUIRED` | `create-app` (Railway target) | Your Railway login has more than one workspace and no `--railway-workspace` was given. The message lists `name (id)` for each one. Re-run with `--railway-workspace <id>`. `retryable: false`. |
 | `RAILWAY_PROJECT_MISMATCH` | `create-app` | The resumed Railway project id doesn't match state — refuses rather than touch the wrong project. `retryable: false`. |
 | `VERIFY_NO_DOMAIN` | `create-app` (verify phase) | Post-deploy verification found no live domain to check. `retryable: false`. |
+| `FRONTEND_CONFLICT` | `create-app`, including `--preflight` and `--dry-run` | The frontend choice is not possible. `--frontend` with a value other than `expo` (the Vite frontend was removed), or a frontend with Logto sign-in or `--no-db`. Nothing was created. Follow the message: usually remove `--frontend` or add `--no-frontend`. `retryable: false`. |
+| `FRONTEND_MISMATCH` | `create-app --resume` | The resumed run started with another frontend choice, or with the removed Vite frontend. Nothing was changed. Follow the message. `retryable: false`. |
 
 ---
 
@@ -143,7 +145,7 @@ Output: full Typer tree (commands, args, options, exit codes). Cache this once p
 
 ```bash
 agentic-app-bootstrap --json create-app notes --dry-run --description "Personal notes" \
-  --deploy-target railway --auth-provider logto --platform-domain <your-domain> \
+  --deploy-target railway --auth-provider logto --no-frontend --platform-domain <your-domain> \
   --railway-workspace <workspace-id>
 ```
 
@@ -152,7 +154,7 @@ agentic-app-bootstrap --json create-app notes --dry-run --description "Personal 
 ```bash
 agentic-app-bootstrap --json create-app notes \
   --description "Personal notes" \
-  --deploy-target railway --auth-provider logto --platform-domain <your-domain> \
+  --deploy-target railway --auth-provider logto --no-frontend --platform-domain <your-domain> \
   --railway-workspace <workspace-id> \
   --variant full \
   --scaffolded-by agent \
@@ -377,7 +379,7 @@ agentic-app-bootstrap --json create-app <slug> --description "..." --scaffolded-
 # Real scaffold, Logto on Railway (see docs/choosing-options.md for the risks)
 agentic-app-bootstrap --json create-app <slug> \
   --description "..." \
-  --deploy-target railway --auth-provider logto --platform-domain <your-domain> \
+  --deploy-target railway --auth-provider logto --no-frontend --platform-domain <your-domain> \
   --railway-workspace <workspace-id> \
   --scaffolded-by agent \
   --passphrase-fd 3 3<<< "$KEYSTORE_PASSPHRASE"

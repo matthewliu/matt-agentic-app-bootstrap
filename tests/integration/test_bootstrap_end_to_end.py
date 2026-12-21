@@ -38,6 +38,7 @@ def test_clean_full_run_calls_each_provider_once_and_deletes_state(monkeypatch, 
 
     result = orchestrator.orchestrate_create_app(
         slug="foo",
+        with_frontend=False,  # Logto: the Expo frontend needs Google sign-in.
         description="a full end-to-end app",
         variant="full",
         with_auth=True,
@@ -101,6 +102,7 @@ def test_clean_full_run_no_state_file_written_after_success(monkeypatch, tmp_pat
     state_path = tmp_path / ".bootstrap-state.json"
     orchestrator.orchestrate_create_app(
         slug="foo",
+        with_frontend=False,  # Logto: the Expo frontend needs Google sign-in.
         description="x",
         with_railway=True,
         with_github=True,
@@ -131,6 +133,7 @@ def test_verify_runs_after_deploy_and_is_the_final_success_gate(monkeypatch, tmp
 
     result = orchestrator.orchestrate_create_app(
         slug="foo",
+        with_frontend=False,  # Logto: the Expo frontend needs Google sign-in.
         description="x",
         with_railway=True,
         with_github=False,
@@ -177,6 +180,7 @@ def test_end_to_end_structural_verify_failure_leaves_state_and_is_non_retryable(
     state_path = tmp_path / ".bootstrap-state.json"
     envelope = orchestrator.orchestrate_create_app(
         slug="foo",
+        with_frontend=False,  # Logto: the Expo frontend needs Google sign-in.
         description="x",
         with_railway=True,
         with_github=False,
