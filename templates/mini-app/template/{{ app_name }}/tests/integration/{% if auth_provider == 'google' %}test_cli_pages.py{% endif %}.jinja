@@ -335,7 +335,7 @@ async def test_a_same_origin_form_post_succeeds(
     html = _assert_page(response, 200)
     assert "Approved" in html
     assert telemetry_contexts[-1] == telemetry.RequestContext(
-        response.headers["X-Request-ID"], telemetry.telemetry_user_id(OWNER), "web",
+        response.headers["X-Request-ID"], telemetry.telemetry_user_id(OWNER), "web", "google",
     )
     assert actor_emails[-1] == google_fake.OWNER_EMAIL
     row = await _row(started["device_code"])

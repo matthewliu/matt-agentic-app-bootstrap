@@ -12,6 +12,7 @@ from pydantic import SecretStr
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 CallerKind = Literal["web", "cli", "mcp", {% if use_expo %}"mobile", {% endif %}"unknown"]
+SubjectKind = Literal["google", "customer"]
 AGENT_CALLER_HEADER = "X-Agent-Caller"
 STANDARD_EVENTS = frozenset({
     "sign_in_succeeded", "agent_key_approved", "profile_updated",
@@ -34,6 +35,8 @@ class RequestContext:
     request_id: str
     user_id: str | None = None
     caller_kind: CallerKind = "unknown"
+    # Analytics senders choose which fields they transmit.
+    subject_kind: SubjectKind | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -89,13 +92,17 @@ def telemetry_user_id(owner_id: str) -> str | None:
 
 
 def publish_authenticated_actor(
-    owner_id: str, caller_kind: CallerKind, *, email: str | None = None,
+    owner_id: str,
+    caller_kind: CallerKind,
+    *,
+    email: str | None = None,
+    subject_kind: SubjectKind | None = None,
 ) -> None:
     """Publish only the metadata derived from a successful auth check."""
     state = _request_state.get()
     if state is not None and state.active:
         state.snapshot = RequestContext(
-            state.snapshot.request_id, telemetry_user_id(owner_id), caller_kind,
+            state.snapshot.request_id, telemetry_user_id(owner_id), caller_kind, subject_kind,
         )
         state.actor_email = email or None
 

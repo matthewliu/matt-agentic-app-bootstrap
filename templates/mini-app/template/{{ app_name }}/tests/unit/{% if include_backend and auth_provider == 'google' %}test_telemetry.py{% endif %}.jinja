@@ -44,7 +44,10 @@ async def test_parallel_requests_and_a_background_copy():
     @app.get("/{owner}")
     async def read_context(owner: str):
         nonlocal arrived
-        telemetry.publish_authenticated_actor(owner, "web", email=f"{owner}@example.com")
+        subject_kind = "google" if owner == "owner-a" else "customer"
+        telemetry.publish_authenticated_actor(
+            owner, "web", email=f"{owner}@example.com", subject_kind=subject_kind,
+        )
         background.append(asyncio.create_task(read_after_request()))
         arrived += 1
         if arrived == 2:
@@ -68,6 +71,7 @@ async def test_parallel_requests_and_a_background_copy():
             "request_id": reply.headers["X-Request-ID"],
             "user_id": telemetry.telemetry_user_id(owner),
             "caller_kind": "web",
+            "subject_kind": "google" if owner == "owner-a" else "customer",
         }
     assert replies[0].headers["X-Request-ID"] != "caller-id"
     assert replies[0].headers["X-Request-ID"] != replies[1].headers["X-Request-ID"]

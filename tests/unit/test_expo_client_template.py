@@ -264,11 +264,13 @@ def test_only_expo_apps_have_the_mobile_telemetry_label(expo_app, backend_app):
     """The phone app's requests carry `mobile`; an app with no client keeps #38's four labels."""
     expo_telemetry = (expo_app / "app/telemetry.py").read_text()
     assert 'CallerKind = Literal["web", "cli", "mcp", "mobile", "unknown"]' in expo_telemetry
-    middleware = (expo_app / "app/auth/middleware.py").read_text()
-    assert (
-        'telemetry.publish_authenticated_actor(claims["sub"], "mobile", email=claims["email"])'
-        in middleware
+    native_auth = (expo_app / "app/auth/mobile.py").read_text()
+    assert re.search(
+        r'telemetry\.publish_authenticated_actor\(\s*session\.actor, "mobile",'
+        r'\s*email=session\.email, subject_kind=session\.subject_kind,',
+        native_auth,
     )
+    assert not (backend_app / "app/auth/mobile.py").exists()
     backend_telemetry = (backend_app / "app/telemetry.py").read_text()
     assert 'CallerKind = Literal["web", "cli", "mcp", "unknown"]' in backend_telemetry
     assert "mobile" not in backend_telemetry

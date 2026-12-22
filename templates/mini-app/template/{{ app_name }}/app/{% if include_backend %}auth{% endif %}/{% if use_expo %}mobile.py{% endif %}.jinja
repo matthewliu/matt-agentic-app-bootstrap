@@ -413,7 +413,9 @@ async def exchange_code(
     # both delete it.
     await db.commit()
     _log(sub=grant.actor, decision="200:native_session_issued")
-    telemetry.publish_authenticated_actor(grant.actor, "mobile", email=grant.email)
+    telemetry.publish_authenticated_actor(
+        grant.actor, "mobile", email=grant.email, subject_kind=grant.subject_kind,
+    )
     return token
 
 
@@ -565,6 +567,9 @@ async def native_claims(
     except HTTPException as error:
         _log(sub=actor, decision=f"{error.status_code}:{error.detail}")
         raise
+    telemetry.publish_authenticated_actor(
+        session.actor, "mobile", email=session.email, subject_kind=session.subject_kind,
+    )
     _log(sub=actor, decision="200:ok_native")
     return {
         "sub": session.actor,

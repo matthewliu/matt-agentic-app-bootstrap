@@ -200,6 +200,10 @@ async def authorize(request: Request) -> Response:
             raise
         return RedirectResponse(_login_url(request, origin, next_path), status_code=302)
 
+    if subject_kind == mobile.SUBJECT_CUSTOMER:
+        telemetry.publish_authenticated_actor(
+            actor, "web", email=subject_email, subject_kind="customer",
+        )
     callback_scheme = urlsplit(mobile.redirect_uri()).scheme
     email = escape(subject_email)
     if subject_kind == mobile.SUBJECT_GOOGLE:
@@ -276,8 +280,6 @@ async def approve(request: Request, db: AsyncSession = Depends(get_db)) -> Respo
     ):
         # The browser signed in as someone else after it showed this page.
         auth.reject(409, "mobile_subject_changed", auth_method="native", sub=actor)
-    # Like other form posts, publish only after the CSRF check.
-    telemetry.publish_authenticated_actor(actor, "web", email=email)
     challenge, state = values["code_challenge"][0], values["state"][0]
     _authorize_params(challenge, state)
     # Keyed by kind too: the limit counts per signed-in person and kind.
@@ -286,6 +288,7 @@ async def approve(request: Request, db: AsyncSession = Depends(get_db)) -> Respo
     code = await mobile.issue_code(
         db, challenge=challenge, actor=actor, email=email, subject_kind=subject_kind
     )
+    telemetry.publish_authenticated_actor(actor, "web", email=email, subject_kind=subject_kind)
     auth.log_decision(auth_method="native", sub=actor, decision="303:grant_approved")
     query = urlencode({"code": code, "state": state})
     return RedirectResponse(f"{mobile.redirect_uri()}?{query}", status_code=303)
@@ -357,7 +360,9 @@ async def current_native_session(
             auth_method="native", sub=actor, decision=f"{error.status_code}:{error.detail}"
         )
         raise
-    telemetry.publish_authenticated_actor(actor, "mobile", email=session.email)
+    telemetry.publish_authenticated_actor(
+        actor, "mobile", email=session.email, subject_kind=session.subject_kind,
+    )
     auth.log_decision(auth_method="native", sub=actor, decision="200:native_session")
     return NativeSessionResponse(
         user_id=session.actor,
@@ -383,6 +388,8 @@ async def logout(request: Request, db: AsyncSession = Depends(get_db)) -> Respon
     actor = revoked.actor if revoked is not None else None
     # Only a session that still worked names its actor: an expired one does not.
     if revoked is not None and revoked.was_valid:
-        telemetry.publish_authenticated_actor(revoked.actor, "mobile", email=revoked.email)
+        telemetry.publish_authenticated_actor(
+            revoked.actor, "mobile", email=revoked.email, subject_kind="google",
+        )
     auth.log_decision(auth_method="native", sub=actor, decision="204:native_logout")
     return Response(status_code=204)

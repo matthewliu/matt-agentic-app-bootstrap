@@ -286,7 +286,10 @@ async def _agent_key_claims(request: Request, authorization: str, db: AsyncSessi
         caller_kind = "cli"
     elif labels == ["mcp"]:
         caller_kind = "mcp"
-    telemetry.publish_authenticated_actor(claims["sub"], caller_kind, email=claims["email"])
+    telemetry.publish_authenticated_actor(
+        claims["sub"], caller_kind, email=claims["email"],
+        subject_kind="google" if claims["sub"].startswith("google:") else None,
+    )
     if claims["agent_key_source"] == "database":
         await key_store.record_use(db, claims["agent_key_id"], now)
     log_decision(auth_method="agent_key", sub=claims["sub"], decision="200:ok_agent_key",
@@ -325,7 +328,7 @@ def session_claims(request: Request, *, check_csrf: bool) -> dict:
 
     # Form posts publish after their separate CSRF check.
     if check_csrf or not needs_csrf:
-        telemetry.publish_authenticated_actor(user_id, "web", email=email)
+        telemetry.publish_authenticated_actor(user_id, "web", email=email, subject_kind="google")
     return {
         "sub": user_id,
         "email": email,
@@ -361,7 +364,7 @@ def check_form_csrf(request: Request, sent: str | None, *, sub: str) -> None:
         reject(403, "csrf_failed", auth_method="session", sub=sub)
     email = request.session.get(SESSION_EMAIL)
     telemetry.publish_authenticated_actor(
-        sub, "web", email=email if isinstance(email, str) else None,
+        sub, "web", email=email if isinstance(email, str) else None, subject_kind="google",
     )
 
 
@@ -380,11 +383,9 @@ async def validate_token(request: Request, db: AsyncSession = Depends(get_db)) -
     if authorization is not None:
 {% if use_expo %}        # The native app's credential (app/auth/mobile.py): only routes that opt in.
         if mobile.is_native_authorization(authorization):
-            claims = await mobile.native_claims(
+            return await mobile.native_claims(
                 request, authorization, db, allowed_emails=allowed_emails()
             )
-            telemetry.publish_authenticated_actor(claims["sub"], "mobile", email=claims["email"])
-            return claims
 {% endif %}        return await _agent_key_claims(request, authorization, db)
     claims = session_claims(request, check_csrf=True)
     log_decision(auth_method="session", sub=claims["sub"], decision="200:ok_session")

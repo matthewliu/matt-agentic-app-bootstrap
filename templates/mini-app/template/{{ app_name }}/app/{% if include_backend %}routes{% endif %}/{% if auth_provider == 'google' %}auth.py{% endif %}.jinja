@@ -184,7 +184,7 @@ async def callback(request: Request):
             auth.SESSION_CSRF: secrets.token_urlsafe(32),
         }
     )
-    telemetry.publish_authenticated_actor(user_id, "web", email=email)
+    telemetry.publish_authenticated_actor(user_id, "web", email=email, subject_kind="google")
     telemetry.track("sign_in_succeeded", request=request)
     auth.log_decision(auth_method="google", sub=user_id, decision="302:signed_in")
     return RedirectResponse(target, status_code=302)
