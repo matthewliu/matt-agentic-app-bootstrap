@@ -32,6 +32,7 @@ def generated_app_with_state(tmp_path):
             "--trust", "--skip-tasks", "--defaults",
             "--data", f"app_name={app_name}",
             "--data", "include_frontend=false",
+            "--data", "auth_provider=google",
         ],
         capture_output=True, text=True, timeout=60,
     )
@@ -43,10 +44,8 @@ def generated_app_with_state(tmp_path):
     env_file = app_dir / ".env"
     env_file.write_text(
         "DATABASE_URL=postgresql+asyncpg://user:pass@localhost/mydb\n"
-        "LOGTO_ENDPOINT=https://logto.example.com\n"
-        "LOGTO_APP_ID=real-app-id-123\n"
-        "LOGTO_APP_SECRET=real-secret-456\n"
-        "LOGTO_API_RESOURCE=https://api.update-test-app.example.test\n"
+        "GOOGLE_CLIENT_ID=fixture-client-id\n"
+        "GOOGLE_CLIENT_SECRET=fixture-client-secret\n"
         "CORS_ORIGINS=http://localhost:3000\n"
     )
 
@@ -94,7 +93,7 @@ class TestCopierUpdate:
 
         # Read .env before update
         env_before = (app_dir / ".env").read_text()
-        assert "real-app-id-123" in env_before
+        assert "fixture-client-id" in env_before
 
         # Run copier update
         subprocess.run(
@@ -107,7 +106,7 @@ class TestCopierUpdate:
         # copier update may return non-zero if there are no changes or
         # if it encounters conflicts — check that .env is preserved regardless
         env_after = (app_dir / ".env").read_text()
-        assert "real-app-id-123" in env_after, (
+        assert "fixture-client-id" in env_after, (
             ".env was overwritten by copier update! Content after update:\n"
             + env_after
         )
@@ -251,6 +250,7 @@ def test_update_without_deploy_target_answer_keeps_railway(tmp_path):
             "--trust", "--skip-tasks", "--defaults", "--vcs-ref", "v1",
             "--data", f"app_name={app_name}",
             "--data", "include_frontend=false",
+            "--data", "auth_provider=google",
         ],
         capture_output=True, text=True, timeout=60,
     )
@@ -348,6 +348,7 @@ def test_update_creates_product_md_once_and_keeps_owner_text(tmp_path):
             "--trust", "--skip-tasks", "--defaults", "--vcs-ref", "v1",
             "--data", f"app_name={app_name}",
             "--data", "include_frontend=false",
+            "--data", "auth_provider=google",
         ],
         capture_output=True, text=True, timeout=60,
     )
@@ -487,6 +488,7 @@ def test_copier_never_changes_an_old_vite_app(tmp_path, recorded):
             "--data", f"app_name={app_name}",
             "--data", "include_frontend=true",
             "--data", "frontend_framework=vite",
+            "--data", "auth_provider=google",
         ],
         capture_output=True, text=True, timeout=120,
     )
@@ -504,7 +506,14 @@ def test_copier_never_changes_an_old_vite_app(tmp_path, recorded):
     copier_yml.write_text(current)
     _publish(template_repo, "v2")
 
+    _assert_every_rerender_stops(dst, template_repo, app_name, VITE_REFUSAL)
+
+
+def _assert_every_rerender_stops(dst, template_repo, app_name, *messages):
+    """`copier update`, `recopy`, and `copy --data-file` all stop with each of
+    ``messages`` in the output and leave every file of the app as it was."""
     answers_arg = f"{app_name}/.copier-answers.yml"
+    answers_path = dst / answers_arg
     commands = {
         "update": [COPIER_BIN, "update", str(dst), "-a", answers_arg],
         "recopy": [COPIER_BIN, "recopy", str(dst), "-a", answers_arg],
@@ -519,9 +528,111 @@ def test_copier_never_changes_an_old_vite_app(tmp_path, recorded):
             capture_output=True, text=True, timeout=120,
         )
         assert result.returncode != 0, f"{name} did not stop:\n{result.stdout}"
-        assert VITE_REFUSAL in result.stdout + result.stderr, (name, result.stderr)
+        for message in messages:
+            assert message in result.stdout + result.stderr, (name, message, result.stderr)
         status = subprocess.run(
             ["git", "status", "--porcelain", "--untracked-files=all"],
             cwd=dst, capture_output=True, text=True, check=True,
         )
         assert status.stdout == "", f"{name} changed the app:\n{status.stdout}"
+
+
+LOGTO_REFUSAL = "no longer has Logto sign-in"
+VARIANT_REFUSAL = "no longer has the static-dashboard variant"
+
+
+def _template_without_validators(tmp_path, *markers):
+    """Copy the current template and drop every validator line that contains
+    one of ``markers``. The copy stands in for the template an old app came
+    from. Returns (template_repo, copier_yml, current copier.yml text)."""
+    import shutil
+
+    template_repo = tmp_path / "template-repo"
+    shutil.copytree(
+        TEMPLATE_DIR, template_repo, ignore=shutil.ignore_patterns("__pycache__")
+    )
+    copier_yml = template_repo / "copier.yml"
+    current = copier_yml.read_text()
+    old = current
+    for marker in markers:
+        lines = [
+            x for x in current.splitlines(keepends=True)
+            if x.startswith("  validator:") and marker in x
+        ]
+        assert lines, marker
+        for line in lines:
+            old = old.replace(line, "")
+    copier_yml.write_text(old)
+    return template_repo, copier_yml, current
+
+
+@pytest.mark.parametrize(
+    ("data", "drop_answer", "refused_by", "markers"),
+    [
+        # A Logto app that recorded its answer.
+        ({"auth_provider": "logto"}, None, LOGTO_REFUSAL, ["auth_provider != 'google'"]),
+        # An app from before the question: no answer, so the default (logto).
+        ({"auth_provider": "logto"}, "auth_provider", LOGTO_REFUSAL,
+         ["auth_provider != 'google'"]),
+        # A static-dashboard Logto app. The auth_provider validator checks a
+        # recorded static-dashboard variant first, so its message shows.
+        ({"auth_provider": "logto", "variant": "static-dashboard"}, None, VARIANT_REFUSAL,
+         ["auth_provider != 'google'", "variant == 'static-dashboard'"]),
+        # A static-dashboard app with Google sign-in (a Render run could make
+        # one). Copier drops a recorded answer that fails validation and uses
+        # the default; the variant default `full` passes, so only the check in
+        # the auth_provider validator stops it.
+        ({"auth_provider": "google", "variant": "static-dashboard"}, None,
+         VARIANT_REFUSAL, ["variant == 'static-dashboard'"]),
+        # A Logto app with the Vite frontend. frontend_framework comes first in
+        # copier.yml, so the Vite refusal stops it before the Logto one.
+        ({"auth_provider": "logto", "include_frontend": "true",
+          "frontend_framework": "vite"}, None, VITE_REFUSAL,
+         ["auth_provider != 'google'", "frontend_framework == 'vite'"]),
+    ],
+    ids=["recorded-logto", "no-answer", "static-dashboard", "google-static-dashboard",
+         "logto-and-vite"],
+)
+def test_copier_never_changes_an_old_logto_app(tmp_path, data, drop_answer, refused_by, markers):
+    """An app made when the template still had Logto must stop, unchanged.
+
+    v1 is the current template without the refusals in ``markers``, so it
+    renders the old answers. v2 is the current template. The refusal names
+    the logto-final tag (or, for Vite, says to create a new app).
+    """
+    import yaml
+
+    template_repo, copier_yml, current = _template_without_validators(tmp_path, *markers)
+    _git(template_repo, "init", "--quiet")
+    _publish(template_repo, "v1")
+
+    dst = tmp_path / "output"
+    dst.mkdir()
+    app_name = "old-logto-app"
+    args = []
+    for key, value in {"include_frontend": "false", **data}.items():
+        args += ["--data", f"{key}={value}"]
+    copy = subprocess.run(
+        [
+            COPIER_BIN, "copy", str(template_repo), str(dst),
+            "--trust", "--skip-tasks", "--defaults", "--vcs-ref", "v1",
+            "--data", f"app_name={app_name}", *args,
+        ],
+        capture_output=True, text=True, timeout=120,
+    )
+    assert copy.returncode == 0, copy.stderr
+    answers_path = dst / app_name / ".copier-answers.yml"
+    answers = yaml.safe_load(answers_path.read_text())
+    assert answers["auth_provider"] == data["auth_provider"]
+    if drop_answer:
+        del answers[drop_answer]
+        answers_path.write_text(yaml.safe_dump(answers, sort_keys=False))
+    _git(dst, "init", "--quiet")
+    _git(dst, "add", "-A")
+    _git(dst, "commit", "--quiet", "-m", "old Logto app")
+
+    copier_yml.write_text(current)
+    _publish(template_repo, "v2")
+
+    tag = ["logto-final"] if refused_by != VITE_REFUSAL else []
+    _assert_every_rerender_stops(dst, template_repo, app_name, refused_by, *tag)

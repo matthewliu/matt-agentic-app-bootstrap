@@ -28,10 +28,6 @@ These issues hit multiple sibling apps. They're encoded in the template defaults
 - **Server-side sign-in** — The backend runs the Google OpenID Connect flow and sets a signed, HttpOnly session cookie. The browser never holds a Google token.
 - **Agents use agent keys** — Never accept a Google token as a machine credential. See `AGENT_CREDENTIALS` in the README.
 - **Locked until configured** — Protected routes return 503 `auth_not_configured` until the Google settings are set.
-{% else %}### Auth (Logto)
-- **ES384 signing** — Logto uses ES384 (EC P-384), not RS256. JWKS validation configured for this.
-- **SPA auth guard** — Uses `useRef(wasAuthenticated)` to prevent redirect loops during Logto's async callback.
-- **Two+ Logto apps** — Traditional Web (backend) + SPA (frontend) + M2M (agents). All created by bootstrap.
 {% endif %}
 ## Architecture Decisions
 <!-- Record key decisions made during development -->

@@ -67,35 +67,32 @@ frontend_framework:
   validator: "{% if include_frontend and frontend_framework == 'vite' %}This template no longer has the Vite frontend, so it cannot update or re-render a Vite app. Create a new app; its frontend is the Expo app.{% endif %}"
 
 # How people sign in. `google` renders server-side Google sign-in (OpenID
-# Connect) with a session cookie, plus operator-issued agent keys for the
-# per-app CLI and MCP server. `logto` is the legacy Logto setup. The default
-# stays `logto` because apps generated before this question have no recorded
-# answer, and `copier update` must keep their auth unchanged. The create-app
-# CLI passes the selected value explicitly.
+# Connect) with a session cookie, plus agent keys for the per-app CLI and MCP
+# server. Logto sign-in was removed. The default stays `logto` because apps
+# generated before this question have no recorded answer and are Logto apps:
+# `copier update` on such an app, or on one that recorded `logto`, stops with
+# the validator message instead of changing the app. The create-app CLI
+# always passes `google`. Tag `logto-final` is the last template with Logto.
+#
+# This validator also refuses a recorded `variant: static-dashboard`, before
+# the variant question. Reason: on update and recopy, Copier deletes a recorded
+# answer that fails its own validator and uses the default. The `variant`
+# default `full` passes, so a static-dashboard app would silently become
+# `full`. Here the recorded `variant` is still in the context, and the
+# `auth_provider` default `logto` fails too, so Copier stops.
 auth_provider:
   type: str
   default: "logto"
   choices:
     - "google"
     - "logto"
-  help: "Sign-in provider — google (Google sign-in, new default) or logto (legacy)."
-  # The Expo client and its native sign-in are built on Google sign-in only.
-  validator: "{% if include_frontend and frontend_framework == 'expo' and auth_provider != 'google' %}The expo frontend needs auth_provider google. Set include_frontend false with logto.{% endif %}"
+  help: "Sign-in provider — google (Google sign-in). Logto sign-in was removed."
+  validator: "{% if variant is defined and variant == 'static-dashboard' %}This template no longer has the static-dashboard variant, so it cannot update or re-render a static-dashboard app. To re-render this app, check out the git tag logto-final of agentic-app-bootstrap and run copier copy with that checkout's templates/mini-app and this app's answers file (--data-file). The steps are in docs/choosing-options.md (Logto (removed)). New apps use variant full or lightweight-api.{% elif auth_provider != 'google' %}This template no longer has Logto sign-in, so it cannot update or re-render a Logto app. To re-render this app, check out the git tag logto-final of agentic-app-bootstrap and run copier copy with that checkout's templates/mini-app and this app's answers file (--data-file). The steps are in docs/choosing-options.md (Logto (removed)). New apps use Google sign-in.{% endif %}"
 
 github_user:
   type: str
   default: ""
   help: "GitHub username (auto-detected from gh CLI if empty)"
-
-platform_domain:
-  type: str
-  default: "example.com"
-  help: "Logto only: your domain for API resource URLs (https://<app>.<domain>/api). create-app passes it."
-
-logto_endpoint:
-  type: str
-  default: "https://your-logto-instance.up.railway.app"
-  help: "Logto auth endpoint (no trailing slash)"
 
 # Where the app deploys. `railway` renders railway.json; `render` renders a
 # render.yaml Blueprint instead. The default stays `railway` because apps
@@ -111,17 +108,11 @@ deploy_target:
   help: "Deploy target — render (render.yaml Blueprint) or railway (railway.json)."
 
 # ---------------------------------------------------------------------------
-# Variant + auth flags (added by agent-author-support / task #11 + #15).
+# Variant (added by agent-author-support / task #11 + #15).
 #
-# `variant` selects the overall app shape. `with_auth` is the opt-in toggle
-# for static-dashboard (full/lightweight-api always provision auth — for
-# them this flag is effectively ignored).
-#
-# Per R10's variant × invariant matrix, the per-app CLI (`app/cli/`) ships
-# whenever at least one of Invariants 1-3 applies — i.e. for every variant
-# EXCEPT `static-dashboard --no-auth`. The `include_cli` computed variable
-# below encodes that rule once so directory-name Jinja and file-level
-# `{% if include_cli %}` blocks stay consistent.
+# `variant` selects the overall app shape. The `static-dashboard` variant was
+# removed with Logto sign-in. It stays a choice so `copier update` on such an
+# app stops with the validator message instead of a bare "invalid choice".
 # ---------------------------------------------------------------------------
 
 variant:
@@ -131,20 +122,16 @@ variant:
     - "full"
     - "lightweight-api"
     - "static-dashboard"
-  help: "Template variant — full (FastAPI+frontend), lightweight-api (FastAPI only), or static-dashboard."
-
-with_auth:
-  type: bool
-  default: true
-  help: "Provision Logto auth (always true for full/lightweight-api; opt-in for static-dashboard)."
+  help: "Template variant — full (FastAPI+frontend) or lightweight-api (FastAPI only)."
+  validator: "{% if variant == 'static-dashboard' %}This template no longer has the static-dashboard variant, so it cannot update or re-render a static-dashboard app. To re-render this app, check out the git tag logto-final of agentic-app-bootstrap and run copier copy with that checkout's templates/mini-app and this app's answers file (--data-file). The steps are in docs/choosing-options.md (Logto (removed)). New apps use variant full or lightweight-api.{% endif %}"
 
 with_db:
   type: bool
-  default: "{{ variant != 'static-dashboard' }}"
-  help: "Provision Postgres (defaults true for full/lightweight-api; defaults false — opt-in — for static-dashboard)."
+  default: true
+  help: "Provision Postgres?"
   # Native sign-in keeps its codes and sessions in the database, behind the
   # FastAPI backend. The create-app CLI refuses the same answers.
-  validator: "{% if include_frontend and frontend_framework == 'expo' %}{% if variant == 'static-dashboard' %}The expo frontend needs the FastAPI backend. Use variant full, or set include_frontend false.{% elif not with_db %}The expo frontend needs a database for native sign-in. Set with_db true, or set include_frontend false.{% endif %}{% endif %}"
+  validator: "{% if include_frontend and frontend_framework == 'expo' and not with_db %}The expo frontend needs a database for native sign-in. Set with_db true, or set include_frontend false.{% endif %}"
 
 # ---------------------------------------------------------------------------
 # Computed variables — derived from variant + opt-in flags above. Each has
@@ -157,17 +144,19 @@ with_db:
 # elides the entire subtree.
 # ---------------------------------------------------------------------------
 
+# include_cli and include_backend are always true since the static-dashboard
+# variant was removed. The template paths still read them.
 include_cli:
   type: bool
-  default: "{{ not (variant == 'static-dashboard' and not with_auth) }}"
+  default: true
   when: false  # computed — never prompted
-  help: "Whether to render the per-app CLI (app/cli/) — auto-derived from variant + with_auth per R10."
+  help: "Whether to render the per-app CLI (app/cli/). Always true."
 
 include_backend:
   type: bool
-  default: "{{ variant != 'static-dashboard' }}"
+  default: true
   when: false  # computed — never prompted
-  help: "Whether to render the FastAPI backend (app/main.py, app/auth/, app/routes/, app/services/, app/models/) — false only for static-dashboard."
+  help: "Whether to render the FastAPI backend (app/main.py, app/auth/, app/routes/, app/services/, app/models/). Always true."
 
 include_db:
   type: bool

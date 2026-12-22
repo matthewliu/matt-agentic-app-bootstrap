@@ -29,20 +29,7 @@ class Settings({{ "HostedSettings" if use_file_config else "BaseSettings" }}):
     # Database
     database_url: str = "postgresql+asyncpg://localhost:5432/{{ python_package_name }}"
 
-{% if auth_provider == 'logto' %}    # Logto auth
-    logto_endpoint: str = "{{ logto_endpoint }}"
-    logto_app_id: str = ""
-    logto_app_secret: str = ""
-    # Must match the indicator agentic_app_bootstrap.bootstrap.logto provisions:
-    # `https://<slug>.<domain>/api`. An `api.<slug>` form fails every
-    # `aud` check on every request.
-    logto_api_resource: str = "https://{{ app_name }}.{{ platform_domain }}/api"
-
-    # Logto M2M agent credentials (for agent-to-app access via client_credentials grant)
-    logto_m2m_agent_app_id: str = ""
-    logto_m2m_agent_app_secret: str = ""
-
-{% endif %}    # CORS
+    # CORS
     cors_origins: str = "http://localhost:3000"
 {% if not use_file_config %}    # Render sets this on every web service (e.g. https://<slug>.onrender.com).
     render_external_url: str = ""{% endif %}

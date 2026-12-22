@@ -57,8 +57,8 @@ def backend_app(tmp_path_factory) -> Path:
 
 
 def test_copier_refuses_expo_with_logto(tmp_path):
-    """The CLI refuses this pair; a direct `copier copy` must refuse it too."""
-    with pytest.raises(ValueError, match="expo frontend needs auth_provider google"):
+    """The CLI refuses Logto; a direct `copier copy` must refuse it too."""
+    with pytest.raises(ValueError, match="no longer has Logto sign-in"):
         _render(tmp_path, auth_provider="logto")
     assert not (tmp_path / "demo-app" / "client").exists()
 
@@ -67,7 +67,7 @@ def test_copier_refuses_expo_with_logto(tmp_path):
     ("overrides", "message"),
     [
         ({"with_db": False}, "expo frontend needs a database"),
-        ({"variant": "static-dashboard"}, "expo frontend needs the FastAPI backend"),
+        ({"variant": "static-dashboard"}, "no longer has the static-dashboard variant"),
     ],
 )
 def test_copier_refuses_expo_without_backend_or_database(tmp_path, overrides, message):

@@ -1,4 +1,4 @@
-"""The `auth_provider` answer: Google sign-in for new apps, Logto as legacy.
+"""The `auth_provider` answer: Google sign-in for every app; Logto is refused.
 
 Rendering checks only. tests/integration/test_generated_google_app.py runs a
 generated Google app's own test suite.
@@ -28,10 +28,12 @@ GOOGLE_ONLY = [
     "tests/integration/test_cli_pages.py",
     "tests/unit/test_cli_login_client.py",
 ]
+# Files only a Logto app had. The template no longer renders them.
 LOGTO_ONLY = [
     "tests/integration/test_auth_not_configured.py",
     "tests/unit/test_auth_middleware.py",
 ]
+LOGTO_REFUSAL = "no longer has Logto sign-in"
 
 
 @pytest.fixture
@@ -42,12 +44,6 @@ def google_app(copier_copy):
         auth_provider="google",
         deploy_target="render",
     )
-
-
-@pytest.fixture
-def logto_app(copier_copy):
-    # A Logto app has no frontend: the Expo app needs Google sign-in.
-    return copier_copy(app_name="lapp", include_frontend=False)
 
 
 class TestGoogleRender:
@@ -67,6 +63,9 @@ class TestGoogleRender:
         assert "VITE_LOGTO" not in dockerfile
         config = (google_app / "app/config.py").read_text()
         assert "logto_" not in config
+        # `requests` and `filelock` served only the removed Logto code.
+        pyproject = (google_app / "pyproject.toml").read_text()
+        assert '"requests' not in pyproject and '"filelock' not in pyproject
 
     def test_backend_depends_on_authlib(self, google_app):
         pyproject = (google_app / "pyproject.toml").read_text()
@@ -124,26 +123,19 @@ class TestGoogleRender:
                 assert line.endswith("="), line
 
 
-class TestLogtoStaysLegacy:
-    def test_default_answer_is_logto(self, logto_app):
-        middleware = (logto_app / "app/auth/middleware.py").read_text()
-        assert "Logto" in middleware
-        for path in LOGTO_ONLY:
-            assert (logto_app / path).exists(), path
-        for path in GOOGLE_ONLY:
-            assert not (logto_app / path).exists(), path
-        models = (logto_app / "app/db/models.py").read_text()
-        assert "class AgentKey" not in models and "class CliLoginRequest" not in models
-        assert not (logto_app / "client").exists()
-        assert not (logto_app / "frontend").exists()
-        assert not (logto_app / "mobile").exists()
+class TestLogtoIsRefused:
+    """The Copier default stays `logto` so `copier update` never silently turns
+    an old Logto app into a Google app. The validator refuses it instead."""
 
-    def test_logto_render_app_keeps_the_503_lockout(self, copier_copy):
-        app = copier_copy(app_name="lrender", deploy_target="render")
-        assert (app / "tests/integration/test_auth_not_configured.py").is_file()
-        blueprint = (app / "render.yaml").read_text()
-        assert "GOOGLE_CLIENT_ID" not in blueprint
-        assert "TELEMETRY_ID_SECRET" not in blueprint
+    @pytest.mark.parametrize("answer", [None, "logto"], ids=["default", "explicit"])
+    @pytest.mark.parametrize("deploy_target", ["render", "railway"])
+    def test_logto_answer_is_refused_and_renders_nothing(
+        self, copier_copy, tmp_path, answer, deploy_target
+    ):
+        with pytest.raises(RuntimeError, match=LOGTO_REFUSAL) as excinfo:
+            copier_copy(app_name="lapp", auth_provider=answer, deploy_target=deploy_target)
+        assert "logto-final" in str(excinfo.value)
+        assert not (tmp_path / "output" / "lapp" / "app").exists()
 
 
 def test_google_default_has_no_mobile(copier_copy):
@@ -186,10 +178,3 @@ def test_google_config_has_no_logto_text_and_one_blank_line(google_app):
     assert "# app's own `.env`. No file that other apps share is read" in config
     # Exactly one blank line between the database setting and the CORS block.
     assert '"postgresql+asyncpg://localhost:5432/gapp"\n\n    # CORS\n' in config
-
-
-def test_logto_config_keeps_its_spacing(logto_app):
-    """Pin the Logto blank lines. The shared-env comment left on purpose (PR a)."""
-    config = (logto_app / "app" / "config.py").read_text()
-    assert ':5432/lapp"\n\n    # Logto auth\n' in config
-    assert '    logto_m2m_agent_app_secret: str = ""\n\n    # CORS\n' in config

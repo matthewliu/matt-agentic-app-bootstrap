@@ -14,8 +14,6 @@ Subcommands today:
     new mini-app (task #9). Wraps :func:`agentic_app_bootstrap.bootstrap.orchestrator.
     orchestrate_create_app` with R11 canonical flags, R12 schema versioning,
     R4 exit-code translation, and R2 stdout discipline.
-  - ``agentic-app-bootstrap admin init-keystore`` — write the encrypted Logto admin
-    keystore (task #7).
   - ``agentic-app-bootstrap list-apps`` — registry lister (task #10).
 
 Stdout discipline (R2): the root callback stashes the ``--json`` boolean on
@@ -32,7 +30,6 @@ so this safety net is load-bearing.
 
 from __future__ import annotations
 
-import os
 from enum import StrEnum
 from pathlib import Path
 from typing import Any
@@ -41,8 +38,7 @@ import typer
 from pydantic import ValidationError
 
 from agentic_app_bootstrap import __version__, agent_context, list_apps, output
-from agentic_app_bootstrap.admin import admin_app
-from agentic_app_bootstrap.bootstrap import keystore, orchestrator, preflight, teardown
+from agentic_app_bootstrap.bootstrap import orchestrator, preflight, template
 from agentic_app_bootstrap.output_schema import (
     CURRENT_SCHEMA_VERSION,
     FailureEnvelope,
@@ -59,8 +55,28 @@ class DeployTarget(StrEnum):
 
 
 class AuthProvider(StrEnum):
+    """``--auth-provider`` choices. The flag is hidden: Google is the only
+    provider, and ``logto`` exits with ``LOGTO_REMOVED`` (D3)."""
+
     google = "google"
     logto = "logto"
+
+
+#: Flags removed with Logto sign-in. Each one stays hidden for one release and
+#: exits 1 with ``REMOVED_FLAG`` and this message, so an old agent script gets
+#: a clear JSON error instead of Click's generic "No such option".
+REMOVED_FLAG_MESSAGES: dict[str, str] = {
+    "--admin-keystore": "the Logto admin keystore was removed with Logto sign-in.",
+    "--passphrase-fd": "the Logto admin keystore was removed with Logto sign-in.",
+    "--platform-domain": "it named the Logto API identifiers; Logto sign-in was removed.",
+    "--no-logto": "Logto sign-in was removed. Every app uses Google sign-in.",
+    "--no-auth": "every app now uses Google sign-in; it cannot be turned off.",
+    "--with-auth": "the static-dashboard variant was removed with Logto sign-in.",
+}
+
+#: Shown for a removed choice. The same tag name is in the Copier validators
+#: (templates/mini-app/copier.yml); keep them equal.
+LAST_LOGTO_HINT = orchestrator.LAST_LOGTO_HINT
 
 
 def _from_command_line(ctx: typer.Context, name: str) -> bool:
@@ -81,43 +97,6 @@ app = typer.Typer(
     ),
     no_args_is_help=True,
 )
-
-# `admin` subcommand group — one-time operator commands. Mounted here so
-# the root `--json` flag from the global callback propagates into
-# subcommands like `admin init-keystore` via `ctx.obj["json"]`.
-app.add_typer(admin_app, name="admin")
-
-
-#: ``./.env`` keys with this prefix are never loaded (see ``_load_env_files``).
-RAILWAY_ENV_PREFIX = "RAILWAY_"
-
-
-def _load_env_files() -> None:
-    """Load ``./.env`` so ``agentic-app-bootstrap`` works without the caller first
-    running ``set -a; source .env``.
-
-    This function loads ``./.env`` only. Already-exported shell vars win: a
-    value already present in ``os.environ`` is never replaced. A missing file
-    is skipped. The old shared settings file ``~/.agentic-apps.env`` is not
-    loaded: one value in it reached every app. (The Logto admin keystore and
-    token cache are separate credential stores.)
-
-    Keys that start with ``RAILWAY_`` are skipped. The ``railway login``
-    session is the only Railway credential, and ``--railway-workspace`` is the
-    only workspace source. Without this filter, a ``RAILWAY_*`` line in
-    ``./.env`` (a token, or a setting such as a project ID) would reach every
-    ``railway`` subprocess. ``railway.railway_env`` also removes the two token
-    variables when the shell exports them.
-    """
-    from dotenv import load_dotenv
-
-    # load_dotenv(override=False) expands ${VAR} with exported values first.
-    # Load normally, then remove the RAILWAY_ keys that this load added.
-    exported = set(os.environ)
-    load_dotenv(Path.cwd() / ".env", override=False)
-    for name in set(os.environ) - exported:
-        if name.startswith(RAILWAY_ENV_PREFIX):
-            del os.environ[name]
 
 
 def _version_callback(value: bool) -> None:
@@ -156,7 +135,7 @@ def main(
 ) -> None:
     """agentic-app-bootstrap — global flags.
 
-    Subcommands (create-app, list-apps, admin ...) are mounted in later tasks.
+    Subcommands: create-app, list-apps, agent-context.
     """
     # `version` is consumed by `_version_callback` via `is_eager=True` — by
     # the time we get here, the version path has already exited. Naming the
@@ -231,8 +210,7 @@ def _emit_failure(
     Deterministic CLI failures pass ``retryable=False``; genuinely transient
     ones keep the ``True`` default.
 
-    ``extra`` (Fix 23) merges additional fields into the JSON envelope — used
-    by teardown to preserve its per-resource summary on the failure path. The
+    ``extra`` merges additional fields into the JSON envelope. The
     ``FailureEnvelope`` model allows extra fields (``extra="allow"``).
     """
     if json_mode:
@@ -270,7 +248,7 @@ def create_app_cmd(  # noqa: PLR0913 — Typer params, not internal kwargs
     variant: str = typer.Option(
         "full",
         "--variant",
-        help="Template variant: full | lightweight-api | static-dashboard.",
+        help="Template variant: full | lightweight-api.",
     ),
     deploy_target: DeployTarget | None = typer.Option(
         None,
@@ -281,12 +259,6 @@ def create_app_cmd(  # noqa: PLR0913 — Typer params, not internal kwargs
             "railway. Default: railway when --no-railway or "
             "--railway-workspace is given on the command line, else render."
         ),
-    ),
-    auth_provider: AuthProvider | None = typer.Option(
-        None,
-        "--auth-provider",
-        case_sensitive=False,
-        help="Sign-in provider: google (default) or logto.",
     ),
     # Hidden: every frontend is the Expo app. Older scripts and the recipe
     # runner still pass `--frontend expo`, which changes nothing. Any other
@@ -318,36 +290,6 @@ def create_app_cmd(  # noqa: PLR0913 — Typer params, not internal kwargs
             "preflight fails if your Railway login has more than one workspace."
         ),
     ),
-    platform_domain: str | None = typer.Option(
-        None,
-        "--platform-domain",
-        envvar="PLATFORM_DOMAIN",
-        help=(
-            "Logto only: your domain for the API identifiers "
-            "(https://<app>.<domain>/api). Defaults to PLATFORM_DOMAIN "
-            "(including .env). Google sign-in does not use it."
-        ),
-    ),
-    keystore_path: str | None = typer.Option(
-        None,
-        "--admin-keystore",
-        help=(
-            "Override the admin keystore path. R7 precedence: this flag > "
-            "AGENTIC_CORE_ADMIN_KEYSTORE env var > "
-            "~/.agentic-core/admin.keystore.json."
-        ),
-    ),
-    passphrase_fd: int | None = typer.Option(
-        None,
-        "--passphrase-fd",
-        help=(
-            "File descriptor to read the keystore passphrase from (R1, "
-            "for agents and CI). Default: getpass prompt."
-        ),
-    ),
-    no_auth: bool = typer.Option(
-        False, "--no-auth", help="Skip all Logto provisioning (R11)."
-    ),
     no_db: bool = typer.Option(
         False, "--no-db", help="Skip Postgres provisioning (R11)."
     ),
@@ -356,7 +298,7 @@ def create_app_cmd(  # noqa: PLR0913 — Typer params, not internal kwargs
         "--no-frontend",
         help=(
             "Skip the frontend (the Expo app for web, iOS, and Android). "
-            "Required with --auth-provider logto or --no-db (R11)."
+            "Required with --no-db (R11)."
         ),
     ),
     # Older scripts can still pass this flag. It changes nothing.
@@ -367,16 +309,6 @@ def create_app_cmd(  # noqa: PLR0913 — Typer params, not internal kwargs
     no_github: bool = typer.Option(
         False, "--no-github", help="Skip GitHub repo creation (local dev) (R11)."
     ),
-    with_auth: bool = typer.Option(
-        False,
-        "--with-auth",
-        help="Opt-in Logto SPA for `static-dashboard` variant (R11).",
-    ),
-    with_db: bool = typer.Option(
-        False,
-        "--with-db",
-        help="Opt-in Postgres for `static-dashboard` variant (R11).",
-    ),
     dry_run: bool = typer.Option(
         False,
         "--dry-run",
@@ -386,8 +318,8 @@ def create_app_cmd(  # noqa: PLR0913 — Typer params, not internal kwargs
         False,
         "--preflight",
         help=(
-            "Run only credential/CLI/token/keystore preflight (§R6) and exit; "
-            "create nothing. Exit 0 if all checks pass."
+            "Run only the CLI login checks (§R6) and exit; create nothing. "
+            "Exit 0 if all checks pass."
         ),
     ),
     resume: bool = typer.Option(
@@ -409,14 +341,32 @@ def create_app_cmd(  # noqa: PLR0913 — Typer params, not internal kwargs
             f"else exits 1 with a migration pointer (R12)."
         ),
     ),
-    # Deprecated alias — caught explicitly to give a useful migration hint
-    # rather than Click's generic "No such option" message.
-    no_logto: bool = typer.Option(
-        False,
-        "--no-logto",
+    # Hidden. Google is the only provider; `logto` exits LOGTO_REMOVED (D3).
+    auth_provider: AuthProvider | None = typer.Option(
+        None,
+        "--auth-provider",
+        case_sensitive=False,
         hidden=True,
-        help="DEPRECATED — use --no-auth (R11).",
+        help="Removed. Google is the only sign-in provider.",
     ),
+    # Hidden, no effect: Postgres is on unless --no-db. It was the
+    # static-dashboard opt-in; kept so old scripts still run.
+    with_db: bool = typer.Option(
+        False, "--with-db", hidden=True, help="No effect. Postgres is on unless --no-db."
+    ),
+    # Removed flags (D3): hidden for one release, each exits REMOVED_FLAG.
+    keystore_path: str | None = typer.Option(
+        None, "--admin-keystore", hidden=True, help="Removed."
+    ),
+    passphrase_fd: int | None = typer.Option(
+        None, "--passphrase-fd", hidden=True, help="Removed."
+    ),
+    platform_domain: str | None = typer.Option(
+        None, "--platform-domain", hidden=True, help="Removed."
+    ),
+    no_logto: bool = typer.Option(False, "--no-logto", hidden=True, help="Removed."),
+    no_auth: bool = typer.Option(False, "--no-auth", hidden=True, help="Removed."),
+    with_auth: bool = typer.Option(False, "--with-auth", hidden=True, help="Removed."),
 ) -> None:
     """Scaffold + provision + deploy a new mini-app end-to-end.
 
@@ -427,90 +377,83 @@ def create_app_cmd(  # noqa: PLR0913 — Typer params, not internal kwargs
     """
     json_mode = bool(ctx.obj and ctx.obj.get("json"))
 
+    def _flag_error(error_code: str, message: str) -> None:
+        _emit_failure(
+            json_mode=json_mode,
+            app_slug=slug,
+            variant=variant,
+            checkpoint="flag_validation",
+            exit_code=1,
+            error_code=error_code,
+            error_message=message,
+            retryable=False,
+        )
+        raise typer.Exit(code=1)
+
+    # ------------------------------------------------------------------
+    # Removed options (D3) — exit 1 before any work. Click's parameter
+    # source tells a flag on the command line from a default.
+    # ------------------------------------------------------------------
+    removed = [
+        flag
+        for flag, name in (
+            ("--admin-keystore", "keystore_path"),
+            ("--passphrase-fd", "passphrase_fd"),
+            ("--platform-domain", "platform_domain"),
+            ("--no-logto", "no_logto"),
+            ("--no-auth", "no_auth"),
+            ("--with-auth", "with_auth"),
+        )
+        if _from_command_line(ctx, name)
+    ]
+    if removed:
+        _flag_error(
+            "REMOVED_FLAG",
+            f"{removed[0]} was removed: {REMOVED_FLAG_MESSAGES[removed[0]]} "
+            f"{LAST_LOGTO_HINT}",
+        )
+    if auth_provider is AuthProvider.logto:
+        _flag_error(
+            "LOGTO_REMOVED",
+            "Logto sign-in was removed. Every app uses Google sign-in. "
+            + LAST_LOGTO_HINT,
+        )
+    if variant == "static-dashboard":
+        _flag_error(
+            "VARIANT_REMOVED",
+            "The static-dashboard variant was removed with Logto sign-in. "
+            "Use --variant full or --variant lightweight-api. " + LAST_LOGTO_HINT,
+        )
+    if variant not in template.VALID_VARIANTS:
+        # Same check as the orchestrator, here so --preflight refuses too.
+        _flag_error(
+            "INVALID_VARIANT",
+            f"unknown variant {variant!r}; expected one of full | lightweight-api",
+        )
+
     # ------------------------------------------------------------------
     # Flag validation (R11 + R12) — exit 1 on user errors before any work
     # ------------------------------------------------------------------
-    if no_logto:
-        # Migration aid: --no-logto was the old name; redirect to --no-auth.
-        _emit_failure(
-            json_mode=json_mode,
-            app_slug=slug,
-            variant=variant,
-            checkpoint="flag_validation",
-            exit_code=1,
-            error_code="DEPRECATED_FLAG",
-            error_message=(
-                "--no-logto has been removed. Use --no-auth instead. "
-                "See docs/SECURITY.md or run `agentic-app-bootstrap create-app --help` "
-                "for the current flag names."
-            ),
-            retryable=False,
-        )
-        raise typer.Exit(code=1)
-
-    if no_auth and with_auth:
-        _emit_failure(
-            json_mode=json_mode,
-            app_slug=slug,
-            variant=variant,
-            checkpoint="flag_validation",
-            exit_code=1,
-            error_code="CONFLICTING_FLAGS",
-            error_message=(
-                "--no-auth and --with-auth are mutually exclusive (R11)."
-            ),
-            retryable=False,
-        )
-        raise typer.Exit(code=1)
-
     if no_db and with_db:
-        _emit_failure(
-            json_mode=json_mode,
-            app_slug=slug,
-            variant=variant,
-            checkpoint="flag_validation",
-            exit_code=1,
-            error_code="CONFLICTING_FLAGS",
-            error_message=(
-                "--no-db and --with-db are mutually exclusive (R11)."
-            ),
-            retryable=False,
+        _flag_error(
+            "CONFLICTING_FLAGS", "--no-db and --with-db are mutually exclusive (R11)."
         )
-        raise typer.Exit(code=1)
 
     if api_version != CURRENT_SCHEMA_VERSION:
         # R12: bumping requires agentic-app-bootstrap and its agent callers to
         # coordinate; we don't emit multi-version shapes.
-        _emit_failure(
-            json_mode=json_mode,
-            app_slug=slug,
-            variant=variant,
-            checkpoint="flag_validation",
-            exit_code=1,
-            error_code="UNSUPPORTED_API_VERSION",
-            error_message=(
-                f"--api-version {api_version} not supported. Today only "
-                f"version {CURRENT_SCHEMA_VERSION} exists. See "
-                f"docs/SECURITY.md changelog for migration guidance."
-            ),
-            retryable=False,
+        _flag_error(
+            "UNSUPPORTED_API_VERSION",
+            f"--api-version {api_version} not supported. Today only "
+            f"version {CURRENT_SCHEMA_VERSION} exists. Version 2 removed the "
+            "logto blocks from the JSON output. See docs/agent-manual.md.",
         )
-        raise typer.Exit(code=1)
 
     if scaffolded_by not in ("agent", "manual"):
-        _emit_failure(
-            json_mode=json_mode,
-            app_slug=slug,
-            variant=variant,
-            checkpoint="flag_validation",
-            exit_code=1,
-            error_code="INVALID_SCAFFOLDED_BY",
-            error_message=(
-                f"--scaffolded-by must be 'agent' or 'manual' (got {scaffolded_by!r})."
-            ),
-            retryable=False,
+        _flag_error(
+            "INVALID_SCAFFOLDED_BY",
+            f"--scaffolded-by must be 'agent' or 'manual' (got {scaffolded_by!r}).",
         )
-        raise typer.Exit(code=1)
 
     # ------------------------------------------------------------------
     # KTD11: resolve the deploy target. An explicit --deploy-target wins; a
@@ -521,6 +464,30 @@ def create_app_cmd(  # noqa: PLR0913 — Typer params, not internal kwargs
     # ------------------------------------------------------------------
     railway_workspace_given = _from_command_line(ctx, "railway_workspace")
     recorded = orchestrator.recorded_bootstrap_state(slug, output_dir) if resume else None
+    # A run that started with Logto or static-dashboard cannot resume: the
+    # steps it needs are gone. An old Railway state file with no auth_provider
+    # was a Logto run. Refuse here, before --dry-run, --preflight, or any
+    # write (the state file stays), with the same envelope as the orchestrator.
+    refusal = (
+        orchestrator.resume_refusal(
+            recorded, orchestrator.default_state_path(slug, output_dir)
+        )
+        if recorded is not None
+        else None
+    )
+    if refusal is not None:
+        _emit_failure(
+            json_mode=json_mode,
+            app_slug=slug,
+            variant=recorded.variant,
+            checkpoint="resume",
+            exit_code=1,
+            error_code=refusal[0],
+            error_message=refusal[1],
+            completed_steps=[k for k, v in recorded.checkpoints.items() if v],
+            retryable=False,
+        )
+        raise typer.Exit(code=1)
     recorded_target = recorded.deploy_target if recorded else None
     if deploy_target is not None:
         resolved_target = deploy_target.value
@@ -537,83 +504,28 @@ def create_app_cmd(  # noqa: PLR0913 — Typer params, not internal kwargs
             for flag, given in (
                 ("--no-railway", no_railway),
                 ("--railway-workspace", railway_workspace_given),
-                ("--with-auth", with_auth),
             )
             if given
         ]
         if conflicts:
-            _emit_failure(
-                json_mode=json_mode,
-                app_slug=slug,
-                variant=variant,
-                checkpoint="flag_validation",
-                exit_code=1,
-                error_code="DEPLOY_TARGET_CONFLICT",
-                error_message=(
-                    f"{', '.join(conflicts)} cannot be used with the Render "
-                    "deploy target. Use --deploy-target railway for these flags."
-                ),
-                retryable=False,
+            _flag_error(
+                "DEPLOY_TARGET_CONFLICT",
+                f"{', '.join(conflicts)} cannot be used with the Render "
+                "deploy target. Use --deploy-target railway for these flags.",
             )
-            raise typer.Exit(code=1)
     is_render = resolved_target == DeployTarget.render.value
-
-    if auth_provider is not None:
-        selected_auth = auth_provider.value
-    elif recorded:
-        selected_auth = recorded.resolved_auth_provider
-    elif deploy_target is None and (no_railway or railway_workspace_given):
-        # Keep existing agent scripts working until they pass both flags.
-        selected_auth = "logto"
-    else:
-        selected_auth = "google"
-
-    if with_auth and selected_auth != "logto":
-        _emit_failure(
-            json_mode=json_mode,
-            app_slug=slug,
-            variant=variant,
-            checkpoint="flag_validation",
-            exit_code=1,
-            error_code="AUTH_PROVIDER_CONFLICT",
-            error_message="--with-auth needs --auth-provider logto. Google needs a backend.",
-            retryable=False,
-        )
-        raise typer.Exit(code=1)
 
     # ------------------------------------------------------------------
     # Translate R11 flags → orchestrator booleans
     # ------------------------------------------------------------------
-    # For static-dashboard, with_auth is the explicit opt-in. For other
-    # variants, --no-auth is the canonical opt-out and with_auth is always
-    # effectively True. The orchestrator's _variant_to_logto_flags handles
-    # the matrix; we just translate the CLI surface into its inputs.
-    if variant == "static-dashboard":
-        resolved_with_auth = with_auth and not no_auth
-    else:
-        resolved_with_auth = not no_auth
-
-    resolved_with_db = (with_db or variant != "static-dashboard") and not no_db
+    resolved_with_db = not no_db
     resolved_with_frontend = not no_frontend
-    # The Render target skips the keystore and Logto (KTD11).
-    resolved_with_logto = resolved_with_auth and selected_auth == "logto" and not is_render
     resolved_with_railway = not no_railway and not no_deploy and not is_render
     resolved_with_deploy = not no_deploy
     resolved_with_github = not no_github
 
-    # Populate os.environ from ./.env before preflight, which reads the Logto
-    # values straight off the environment. Exported shell vars still win.
-    # Railway values are not taken from ./.env (see _load_env_files).
-    _load_env_files()
-
-    # Typer resolves option envvars before entering this callback, while the
-    # repo's .env file is loaded inside the callback. Re-read PLATFORM_DOMAIN
-    # (Logto API identifiers; no built-in domain) so a .env value takes effect.
-    if not platform_domain:
-        platform_domain = os.environ.get("PLATFORM_DOMAIN") or None
-
     # ------------------------------------------------------------------
-    # --preflight: validate creds/CLIs/tokens/keystore only, then exit (§R6)
+    # --preflight: check the CLI logins only, then exit (§R6)
     # ------------------------------------------------------------------
     if preflight_only:
         # Refuse the frontend choices that a real run refuses, before any
@@ -632,7 +544,6 @@ def create_app_cmd(  # noqa: PLR0913 — Typer params, not internal kwargs
         pf_frontend_error = orchestrator._frontend_conflict(
             frontend.lower() if frontend is not None else ("expo" if pf_has_frontend else None),
             has_frontend=pf_has_frontend,
-            provider=selected_auth,
             with_db=resolved_with_db,
         )
         if pf_frontend_error is not None:
@@ -659,16 +570,12 @@ def create_app_cmd(  # noqa: PLR0913 — Typer params, not internal kwargs
             railway_workspace=pf_workspace,
             railway_project_known=pf_project_known,
             with_github=resolved_with_github,
-            with_logto=resolved_with_logto,
-            keystore_path=Path(keystore_path) if keystore_path else None,
-            platform_domain=platform_domain,
         )
         if pf.get("status") == "failed":
-            # Fix 10: a preflight failure is STRUCTURAL — a missing binary, a
-            # logged-out CLI, an absent token/keystore. Re-running the exact
-            # same command cannot fix it, so mirror the orchestrator's
-            # retryable=False for the same failure classes (the full create-app
-            # path reports False; the standalone --preflight path must match).
+            # Fix 10: a preflight failure is STRUCTURAL — a missing binary or
+            # a logged-out CLI. Re-running the exact same command cannot fix
+            # it, so mirror the orchestrator's retryable=False for the same
+            # failure classes.
             _emit_failure(
                 json_mode=json_mode,
                 app_slug=slug,
@@ -683,7 +590,7 @@ def create_app_cmd(  # noqa: PLR0913 — Typer params, not internal kwargs
         if json_mode:
             output.render_json({"schema_version": CURRENT_SCHEMA_VERSION, **pf})
         else:
-            output.console.print("[green]Preflight passed[/green] — all credentials present.")
+            output.console.print("[green]Preflight passed[/green] — all CLI logins work.")
         raise typer.Exit(code=0)
 
     # ------------------------------------------------------------------
@@ -694,16 +601,11 @@ def create_app_cmd(  # noqa: PLR0913 — Typer params, not internal kwargs
             slug,
             variant=variant,
             description=description,
-            with_auth=resolved_with_auth,
             with_db=resolved_with_db,
             with_frontend=resolved_with_frontend,
             with_railway=resolved_with_railway,
-            with_logto=resolved_with_logto,
             with_github=resolved_with_github,
             railway_workspace=railway_workspace,
-            keystore_path=Path(keystore_path) if keystore_path else None,
-            passphrase_fd=passphrase_fd,
-            platform_domain=platform_domain,
             resume=resume,
             dry_run=dry_run,
             scaffolded_by=scaffolded_by,  # type: ignore[arg-type]
@@ -711,7 +613,6 @@ def create_app_cmd(  # noqa: PLR0913 — Typer params, not internal kwargs
             raise_on_failure=True,
             progress=(None if json_mode else output.console.print),
             deploy_target=resolved_target,  # type: ignore[arg-type]
-            auth_provider=selected_auth,
             with_deploy=resolved_with_deploy,
             frontend=frontend.lower() if frontend is not None else None,  # type: ignore[arg-type]
         )
@@ -824,7 +725,7 @@ def list_apps_cmd(
 ) -> None:
     """List sibling apps from on-disk ``.bootstrap-state.json`` files (§R18).
 
-    Pure registry view — does NOT call Logto, GitHub, or Railway to verify
+    Pure registry view — does NOT call GitHub, Render, or Railway to verify
     resources still exist. Agents use this for fast inventory without burning
     API quota. Operators (or a future ``agentic-app-bootstrap verify``) own live checks.
 
@@ -839,210 +740,6 @@ def list_apps_cmd(
     override = Path(root_dir).expanduser() if root_dir else None
     envelope = list_apps.scan_registry(override)
     output.render_json(envelope.model_dump(mode="json"))
-
-
-# ---------------------------------------------------------------------------
-# teardown — U8 (R7 / KTD5) manual escape hatch
-# ---------------------------------------------------------------------------
-
-
-@app.command("teardown")
-def teardown_cmd(
-    ctx: typer.Context,
-    slug: str = typer.Argument(..., help="App slug to tear down."),
-    yes: bool = typer.Option(
-        False,
-        "--yes",
-        "-y",
-        help="Skip the interactive confirmation prompt (non-interactive teardown).",
-    ),
-    root_dir: str | None = typer.Option(
-        None,
-        "--root-dir",
-        help=(
-            "Override the directory scanned for the app's state file. Defaults to the "
-            "checkout's parent for an editable install or the current directory for a wheel."
-        ),
-    ),
-) -> None:
-    """Delete the per-app Logto + Railway resources a bootstrap run created.
-
-    Reads the app's ``.bootstrap-state.json`` and deletes its Logto SPA/M2M
-    apps, API resource, user, and its Railway project. NEVER deletes the
-    GitHub repo, and NEVER targets the shared ``agentic-core-admin`` app
-    (KTD5). ALWAYS confirms first unless ``--yes`` is passed.
-    """
-    json_mode = bool(ctx.obj and ctx.obj.get("json"))
-
-    # Fix 2 — validate the slug BEFORE the confirmation prompt (and before it
-    # reaches teardown_app / any Path join). teardown is destructive and --yes
-    # skips the confirmation that would otherwise reveal a traversal slug, so a
-    # bad slug must be a clean exit-1 user error here.
-    if not teardown.SLUG_REGEX.match(slug):
-        _emit_failure(
-            json_mode=json_mode,
-            app_slug=slug,
-            variant=None,
-            checkpoint="slug_validation",
-            exit_code=1,
-            error_code="INVALID_SLUG",
-            error_message=(
-                f"slug must match {teardown.SLUG_REGEX.pattern} (got {slug!r})"
-            ),
-            retryable=False,
-        )
-        raise typer.Exit(code=1)
-
-    # INVARIANT 3 — confirmation unless --yes.
-    #
-    # Fix 11: in --json (machine / non-interactive) mode we must NOT call
-    # ``typer.confirm``. A prompt would print to stdout and a declined/aborted
-    # prompt would emit a bare "Aborted." to stderr with NO JSON envelope,
-    # leaving an agent with unparseable output. Instead emit a proper
-    # CONFIRMATION_REQUIRED failure envelope (deterministic → retryable=False)
-    # telling the caller to pass --yes, and exit non-zero. Interactive
-    # (non-json) callers keep the ``typer.confirm`` prompt, which ``abort=True``
-    # turns into a clean exit-1 abort on a declined prompt.
-    if not yes:
-        if json_mode:
-            _emit_failure(
-                json_mode=True,
-                app_slug=slug,
-                variant=None,
-                checkpoint="confirmation",
-                exit_code=1,
-                error_code="CONFIRMATION_REQUIRED",
-                error_message=(
-                    "Refusing to tear down without confirmation in --json / "
-                    "non-interactive mode. Re-run with --yes to confirm "
-                    f"deletion of ALL Logto + Railway resources for {slug!r}."
-                ),
-                retryable=False,
-            )
-            raise typer.Exit(code=1)
-        typer.confirm(
-            f"Delete ALL Logto + Railway resources for {slug!r}? "
-            "This cannot be undone.",
-            abort=True,
-        )
-
-    # Decrypt the admin keystore to get a LIVE management credential. Teardown
-    # deletes Logto resources, which needs admin auth; relying on the on-disk
-    # management-token cache fails once it expires (~1h) — the common case for
-    # a manual teardown run some time after the bootstrap. Decrypt like
-    # create-app does (getpass prompt unless --passphrase-fd), so teardown works
-    # standalone regardless of cache state.
-    # Read ./.env like create-app does: teardown needs
-    # LOGTO_ENDPOINT and LOGTO_M2M_APP_ID from there. Exported values win.
-    _load_env_files()
-    admin_credential: bytearray | None = None
-    try:
-        _ks_path = keystore.resolve_keystore_path(None)
-        _ks_env = keystore.load_keystore(_ks_path)
-        _passphrase = keystore.read_passphrase(None)
-        admin_credential = keystore.decrypt_credential(_ks_env, _passphrase)
-    except keystore.KeystoreNotFound:
-        # No keystore — fall back to cache-only (may still work if warm).
-        admin_credential = None
-    except keystore.KeystoreDecryptionError:
-        _emit_failure(
-            json_mode=json_mode,
-            app_slug=slug,
-            variant=None,
-            checkpoint="keystore",
-            exit_code=2,
-            error_code="KEYSTORE_DECRYPT_FAILED",
-            error_message="Admin keystore decryption failed (wrong passphrase?).",
-            retryable=False,
-        )
-        raise typer.Exit(code=2) from None
-
-    try:
-        summary = teardown.teardown_app(
-            slug,
-            assume_yes=True,  # confirmation already handled above (or --yes)
-            root=Path(root_dir).expanduser() if root_dir else None,
-            admin_credential=admin_credential,
-        )
-    except FileNotFoundError:
-        _emit_failure(
-            json_mode=json_mode,
-            app_slug=slug,
-            variant=None,
-            checkpoint="teardown",
-            exit_code=1,
-            error_code="STATE_NOT_FOUND",
-            error_message=(
-                f"No .bootstrap-state.json found for {slug!r}. Nothing to tear down."
-            ),
-            retryable=False,  # deterministic — the file won't appear on a retry
-        )
-        raise typer.Exit(code=1) from None
-    except Exception as exc:  # noqa: BLE001 — final safety net (R2/R3)
-        _emit_failure(
-            json_mode=json_mode,
-            app_slug=slug,
-            variant=None,
-            checkpoint="teardown",
-            exit_code=3,
-            error_code="TEARDOWN_FAILED",
-            error_message=f"{type(exc).__name__}: {exc}",
-        )
-        raise typer.Exit(code=3) from exc
-
-    # Finding 2b — a teardown that failed (a delete raised, a railway delete
-    # returned failed, or a guard refused) reports status "failed". The CLI must
-    # exit NON-ZERO so --json and human callers both see it as a failure instead
-    # of a false success. A clean success or a declined-confirmation abort stays
-    # status "success" → exit 0.
-    if summary.get("status") == "failed":
-        td = summary.get("teardown", {})
-        reason = td.get("aborted_reason")
-        failed = td.get("failed") or []
-        # Fix 22 — classify by failure kind rather than collapsing everything to
-        # exit 3. A guard refusal (admin-guard-unresolved / slug-mismatch) sets
-        # ``aborted_reason`` and is DETERMINISTIC: nothing was deleted, the
-        # operator must fix config and re-run — a user error (exit 1,
-        # retryable=False). A genuine delete failure (``failed`` non-empty, no
-        # reason) is a provisioning-class error (exit 3) that a retry may clear
-        # (retryable=True).
-        if reason:
-            error_code = "TEARDOWN_REFUSED"
-            exit_code = 1
-            retryable = False
-            message = reason
-        else:
-            error_code = "TEARDOWN_FAILED"
-            exit_code = 3
-            retryable = True
-            message = f"teardown failed to delete: {', '.join(failed) or 'unknown'}"
-        # Fix 23 — preserve the rich per-resource summary on the failure path so
-        # an operator/agent sees exactly what was and wasn't deleted, not just a
-        # bare error envelope.
-        _emit_failure(
-            json_mode=json_mode,
-            app_slug=slug,
-            variant=None,
-            checkpoint="teardown",
-            exit_code=exit_code,
-            error_code=error_code,
-            error_message=message,
-            retryable=retryable,
-            extra={"teardown": td} if td else None,
-        )
-        raise typer.Exit(code=exit_code)
-
-    if json_mode:
-        output.render_json(summary)
-    else:
-        td = summary.get("teardown", {})
-        output.console.print(
-            f"[green]Teardown[/green] [bold]{slug}[/bold] — "
-            f"deleted={td.get('deleted')}, "
-            f"already_absent={td.get('already_absent')}, "
-            f"skipped_admin={td.get('skipped_admin')}, "
-            f"preserved={td.get('preserved')}"
-        )
 
 
 if __name__ == "__main__":

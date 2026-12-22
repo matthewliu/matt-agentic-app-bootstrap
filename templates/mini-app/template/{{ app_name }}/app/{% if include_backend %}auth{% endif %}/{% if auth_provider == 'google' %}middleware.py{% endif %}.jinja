@@ -7,8 +7,8 @@
   the browser, and the backend keeps none after sign-in.
 * **Agents** (the per-app CLI and MCP server) send
   `Authorization: Bearer agk.<id>.<secret>` plus the actor header. See
-  app/auth/agent_keys.py. A Google ID token, a Google access token, or a
-  Logto token is never accepted.
+  app/auth/agent_keys.py. A Google ID token, a Google access token, or any
+  other JWT is never accepted.
 {% if use_expo %}* **The native app** (iOS and Android) sends `Authorization: Bearer mbl1...`
   after the person signs in with Google in the system browser. It works only
   on the API routes listed in app/auth/mobile.py (NATIVE_APP_OPERATIONS).

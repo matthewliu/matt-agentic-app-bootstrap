@@ -1,21 +1,18 @@
-"""Tests for the static-dashboard + lightweight-api Copier variants (Task #15).
+"""Tests for the full and lightweight-api Copier variants (Task #15).
 
-Spec §A3 + R10 matrix for what each variant SHIPS:
+What each variant SHIPS:
 
-| variant                              | app/ (FastAPI) | client/   | app/cli/ |
-|--------------------------------------|----------------|-----------|----------|
-| full                                 | yes            | yes       | yes      |
-| lightweight-api                      | yes            | NO        | yes      |
-| static-dashboard, with_auth=true     | NO             | NO        | yes (R10)|
-| static-dashboard, with_auth=false    | NO             | NO        | NO       |
+| variant          | app/ (FastAPI) | client/   | app/cli/ |
+|------------------|----------------|-----------|----------|
+| full             | yes            | yes       | yes      |
+| lightweight-api  | yes            | NO        | yes      |
 
-`client/` is the Expo app. It needs the FastAPI backend and Google sign-in, so
-only the full variant renders it. The Vite frontend was removed.
+`client/` is the Expo app. Only the full variant renders it. The Vite frontend
+was removed. The static-dashboard variant was removed with Logto sign-in;
+copier.yml refuses it with a message that names the logto-final tag.
 
-The conditional gates live in copier.yml's computed variables (`include_backend`,
-`include_frontend`, `include_cli`) which the template uses in
-directory-name Jinja (`{% if include_backend %}app{% endif %}/`) per the
-pattern established by Task #11 for `app/cli/`.
+The template paths still read copier.yml's computed variables
+(`include_backend`, `include_cli`), which are now always true.
 
 These tests use the in-process Copier wrapper (`render_template`) so a full
 render is sub-second — same fixture style as test_template_cli_rendering.py.
@@ -38,7 +35,6 @@ def _render(
     tmp_path: Path,
     *,
     variant: str,
-    with_auth: bool = True,
     app_name: str = "demo-app",
     include_frontend: bool | None = None,
 ) -> Path:
@@ -61,13 +57,9 @@ def _render(
             "app_description": "smoke",
             "include_frontend": include_frontend,
             "github_user": "testuser",
-            "logto_endpoint": "https://logto.example.com",
-            "with_auth": with_auth,
-            # Every frontend is the Expo app, which needs Google sign-in.
-            **(
-                {"frontend_framework": "expo", "auth_provider": "google"}
-                if include_frontend else {}
-            ),
+            "auth_provider": "google",
+            # Every frontend is the Expo app.
+            **({"frontend_framework": "expo"} if include_frontend else {}),
         },
         variant=variant,
     )
@@ -149,67 +141,41 @@ class TestLightweightApiVariant:
         )
 
 
-class TestStaticDashboardVariant:
-    """AC: static-dashboard renders NO FastAPI backend and no frontend."""
+class TestStaticDashboardIsRefused:
+    """The static-dashboard variant was removed with Logto sign-in."""
 
-    def test_no_app_main(self, tmp_path: Path):
-        rendered = _render(tmp_path, variant="static-dashboard")
-        assert not (rendered / "app" / "main.py").exists(), (
-            "static-dashboard must NOT render app/main.py (no FastAPI)"
-        )
+    def test_wrapper_refuses_the_variant(self, tmp_path: Path):
+        with pytest.raises(ValueError, match="static-dashboard"):
+            _render(tmp_path, variant="static-dashboard")
+        assert not (tmp_path / "out" / "demo-app").exists()
 
-    def test_no_app_db(self, tmp_path: Path):
-        rendered = _render(tmp_path, variant="static-dashboard")
-        assert not (rendered / "app" / "db" / "engine.py").exists(), (
-            "static-dashboard must NOT render app/db/ by default (no Postgres)"
-        )
-
-    def test_renders_no_frontend(self, tmp_path: Path):
-        # The Expo app needs the FastAPI backend, and the Vite frontend was removed.
-        rendered = _render(tmp_path, variant="static-dashboard")
-        assert not (rendered / "client").exists()
-        assert not (rendered / "frontend").exists()
-
-    def test_no_mobile_dir(self, tmp_path: Path):
-        rendered = _render(tmp_path, variant="static-dashboard")
-        assert not (rendered / "mobile").exists(), (
-            "static-dashboard must NOT render mobile/"
-        )
-
-    def test_with_auth_renders_cli(self, tmp_path: Path):
-        rendered = _render(tmp_path, variant="static-dashboard", with_auth=True)
-        assert (rendered / "app" / "cli" / "main.py").exists(), (
-            "static-dashboard --with-auth must render app/cli/ (R10)"
-        )
-
-    def test_no_auth_skips_cli(self, tmp_path: Path):
-        rendered = _render(tmp_path, variant="static-dashboard", with_auth=False)
-        cli_dir = rendered / "app" / "cli"
-        assert not cli_dir.exists(), (
-            f"static-dashboard --no-auth must NOT render app/cli/ (found {cli_dir})"
-        )
+    def test_copier_refuses_the_recorded_answer(self, copier_copy, tmp_path: Path):
+        # An old static-dashboard app recorded this answer. A direct Copier run
+        # (copy, recopy, or update) must stop with the message, not change it.
+        with pytest.raises(RuntimeError, match="no longer has the static-dashboard") as exc:
+            copier_copy(variant="static-dashboard")
+        assert "logto-final" in str(exc.value)
+        assert not (tmp_path / "output" / "test-app" / "app").exists()
 
 
 class TestComputedVariables:
     """copier.yml computed variables (include_backend etc.) are wired."""
 
-    def test_include_backend_derived_from_variant(self):
-        """copier.yml declares include_backend with a Jinja default."""
+    @pytest.mark.parametrize("name", ["include_backend", "include_cli"])
+    def test_backend_and_cli_are_always_on(self, name: str):
+        """Every variant has a backend and a CLI since static-dashboard was removed."""
         import yaml
 
         with open(TEMPLATE_DIR / "copier.yml") as f:
             config = yaml.safe_load(f)
 
-        assert "include_backend" in config, (
-            "copier.yml must declare include_backend computed variable"
-        )
-        # Per spec: include_backend = variant != 'static-dashboard'
-        assert "static-dashboard" in str(config["include_backend"]["default"]), (
-            "include_backend default must reference 'static-dashboard' in its expression"
-        )
+        assert config[name]["default"] is True
         # Computed — never prompted.
-        assert config["include_backend"].get("when") is False, (
-            "include_backend must have when:false (computed, never prompted)"
+        assert config[name].get("when") is False, (
+            f"{name} must have when:false (computed, never prompted)"
+        )
+        assert "static-dashboard" in config["variant"]["choices"], (
+            "keep the choice so an old answer reaches the validator message"
         )
 
     def test_include_frontend_consistent(self):
@@ -227,7 +193,7 @@ class TestComputedVariables:
 class TestVariantRenderCleanliness:
     """No Jinja remnants or stray empty dirs across all variants."""
 
-    @pytest.mark.parametrize("variant", ["full", "lightweight-api", "static-dashboard"])
+    @pytest.mark.parametrize("variant", ["full", "lightweight-api"])
     def test_no_jinja_remnants(self, tmp_path: Path, variant: str):
         rendered = _render(tmp_path, variant=variant)
         for f in rendered.rglob("*"):
@@ -249,7 +215,7 @@ class TestVariantRenderCleanliness:
                     f"variant={variant}: Jinja '{{%' remnant in {f.relative_to(rendered)}"
                 )
 
-    @pytest.mark.parametrize("variant", ["full", "lightweight-api", "static-dashboard"])
+    @pytest.mark.parametrize("variant", ["full", "lightweight-api"])
     def test_no_empty_gate_dirs(self, tmp_path: Path, variant: str):
         """No literal '{% if ... %}' directory names left in the output."""
         rendered = _render(tmp_path, variant=variant)

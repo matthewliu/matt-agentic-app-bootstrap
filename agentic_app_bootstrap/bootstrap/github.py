@@ -1,8 +1,8 @@
 """``gh`` CLI wrapper for the bootstrap orchestrator.
 
 This module wraps the ``gh`` GitHub CLI in two narrow operations the
-scaffold needs: ``create_github_repo`` and ``set_repo_secret``. Both
-return a structured ``dict`` (success or failure envelope) and never
+scaffold needs: ``create_github_repo`` and ``initialize_and_push_repo``.
+Both return a structured ``dict`` (success or failure envelope) and never
 let a ``TimeoutExpired`` traceback escape — the orchestrator's ``--json``
 stdout contract is one JSON object per run, and unhandled exceptions
 would corrupt it. (``subprocess.run`` is not called with ``check=True``,
@@ -16,10 +16,8 @@ Design choices (load-bearing for agent callers):
   inputs (slug regex is validated at Typer entry but defense-in-depth).
 - Default timeout: 60s. The task spec says "default 60s for repo
   creation; document override" — callers pass ``timeout=N`` to widen.
-- Secrets are NEVER passed via argv. ``gh secret set`` is invoked with
-  ``--body -`` (stdin) so the value doesn't show up in ``ps``.
-- Returned dicts never contain the secret value. Callers can log the
-  whole dict safely.
+- No secret passes through this module. Callers can log the whole
+  returned dict safely.
 
 Failure envelope shape (matches §R3 of the spec, scoped to this wrapper):
 
@@ -38,7 +36,7 @@ from pathlib import Path
 from typing import Any
 
 # Default subprocess timeout in seconds. The task spec calls out 60s for
-# repo/project creation; secret-set is similarly bounded (network round-trip).
+# repo/project creation.
 DEFAULT_TIMEOUT = 60
 
 
@@ -146,7 +144,7 @@ def create_github_repo(
     if result.returncode != 0:
         # Idempotent adopt-on-resume: if the repo already exists (a prior
         # partial run created it, or --resume after this step), adopt it
-        # instead of failing — mirrors the Logto/Railway find-then-create
+        # instead of failing — mirrors the Railway find-then-create
         # pattern so a mid-pipeline failure downstream of STEP_GITHUB is
         # recoverable without deleting the repo.
         if "already exists" in result.stderr.lower():
@@ -318,73 +316,3 @@ def initialize_and_push_repo(
     if isinstance(result, dict):
         return result
     return {"status": "success", "repo_url": repo_url}
-
-
-def set_repo_secret(
-    repo: str,
-    name: str,
-    value: str,
-    timeout: int = DEFAULT_TIMEOUT,
-) -> dict[str, Any]:
-    """Set a repo secret via ``gh secret set``.
-
-    The secret VALUE is passed via stdin (``--body -``), never argv,
-    so it doesn't appear in ``ps`` listings or audit logs.
-
-    Parameters
-    ----------
-    repo : str
-        ``owner/repo`` slug.
-    name : str
-        Secret name (uppercase env-var convention).
-    value : str
-        Secret value. Never echoed back in the return dict.
-    timeout : int
-        Subprocess timeout in seconds.
-
-    Returns
-    -------
-    dict
-        Success: ``{"status": "success", "secret_name": <name>, "repo": <repo>}``.
-        Failure: structured failure envelope (no secret value present).
-    """
-    argv: list[str] = [
-        "gh",
-        "secret",
-        "set",
-        name,
-        "--repo",
-        repo,
-        # `--body -` tells gh to read the secret from stdin. This keeps the
-        # secret out of argv and out of `ps`.
-        "--body",
-        "-",
-    ]
-
-    try:
-        result = subprocess.run(
-            argv,
-            input=value,
-            capture_output=True,
-            text=True,
-            timeout=timeout,
-        )
-    except subprocess.TimeoutExpired:
-        return _fail(
-            error_code="GH_TIMEOUT",
-            exit_code=None,
-            message=f"gh secret set timeout after {timeout}s",
-        )
-
-    if result.returncode != 0:
-        return _fail(
-            error_code=_classify_gh_error(result.stderr),
-            exit_code=result.returncode,
-            message=result.stderr.strip(),
-        )
-
-    return {
-        "status": "success",
-        "secret_name": name,
-        "repo": repo,
-    }

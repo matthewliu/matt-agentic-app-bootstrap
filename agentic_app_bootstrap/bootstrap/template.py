@@ -11,10 +11,8 @@ Copier. The orchestrator (#8) calls :func:`render_template`; the variant
 name + opt-out flags flow through Copier's ``data`` dict so the template's
 Jinja conditionals can branch on them.
 
-Variant note: today only ``full`` exists in ``copier.yml``;
-``static-dashboard`` and ``lightweight-api`` land with Task #15. This
-wrapper accepts all three names so #15 can plug in without touching the
-wrapper.
+Variants: ``full`` and ``lightweight-api``. The ``static-dashboard``
+variant was removed with Logto sign-in.
 """
 
 from __future__ import annotations
@@ -25,11 +23,10 @@ from typing import Any
 from copier import run_copy
 
 
-# Variants the wrapper accepts. Keep in sync with spec §A3 and copier.yml's
-# eventual variant prompt (added by Task #15). Listing them here lets the
-# wrapper fail fast on typos rather than handing a bogus name to Copier and
-# rendering the wrong tree.
-VALID_VARIANTS = frozenset({"full", "lightweight-api", "static-dashboard"})
+# Variants the wrapper accepts. Keep in sync with copier.yml's ``variant``
+# choices. Listing them here lets the wrapper fail fast on typos rather than
+# handing a bogus name to Copier and rendering the wrong tree.
+VALID_VARIANTS = frozenset({"full", "lightweight-api"})
 
 
 _PACKAGE_DIR = Path(__file__).resolve().parents[1]
@@ -69,13 +66,12 @@ def render_template(
         data: Copier variables matching keys declared in ``copier.yml``
             (currently ``app_name``, ``app_description``,
             ``python_package_name``, ``include_frontend``,
-            ``github_user``, ``platform_domain``, ``logto_endpoint``). The
-            ``variant`` arg is merged into this dict under the ``variant``
-            key so the template can branch on it via Jinja. Future opt-out
-            flags (``with_auth``, ``with_db``) land with Task #15 when the
-            ``lightweight-api`` and ``static-dashboard`` variants ship.
-        variant: ``full`` (default) | ``lightweight-api`` |
-            ``static-dashboard``. Raises ``ValueError`` for unknown names.
+            ``frontend_framework``, ``github_user``, ``with_db``,
+            ``deploy_target``, ``auth_provider``). The ``variant`` arg is
+            merged into this dict under the ``variant`` key so the template
+            can branch on it via Jinja.
+        variant: ``full`` (default) | ``lightweight-api``. Raises
+            ``ValueError`` for unknown names.
 
     PERF-004: invokes :func:`copier.run_copy` directly. Never shells out.
 

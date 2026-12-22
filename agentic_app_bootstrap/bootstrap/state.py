@@ -1,12 +1,12 @@
 """Bootstrap state file (``.bootstrap-state.json``) read/write.
 
 This module is **security-critical** (spec §R8). It persists checkpoint
-markers and resource IDs (Logto app IDs, GitHub repo URLs, Railway project
-IDs) so that ``agentic-app-bootstrap create-app --resume`` can pick up where a
-previous run left off. It MUST NOT persist secrets:
+markers and resource IDs (GitHub repo URLs, Railway project IDs; older
+files can also hold Logto app IDs) so that ``agentic-app-bootstrap create-app
+--resume`` can pick up where a previous run left off. It MUST NOT persist
+secrets:
 
-- M2M client secrets stay in process memory only.
-- Admin keystore passphrases never touch disk in plaintext.
+- No token, key, or connection string is written.
 - The state file is written ``chmod 0600`` on every write.
 
 The R8 entropy gate (test_bootstrap_state.py::TestEntropyGate) is the
@@ -103,7 +103,8 @@ class BootstrapState(BaseModel):
         schema_version: Pinned at 1; bumping requires coordinated update of
             ``read_state`` to migrate.
         app_slug: The slug being scaffolded (``my-dashboard``).
-        variant: One of ``full`` | ``lightweight-api`` | ``static-dashboard``.
+        variant: ``full`` or ``lightweight-api`` (older files can say
+            ``static-dashboard``).
             We don't ``Literal``-validate here so a future variant added by
             Task #15 doesn't break round-tripping older state files.
         scaffolded_by: §R18 — distinguishes manual runs from agent
@@ -111,7 +112,7 @@ class BootstrapState(BaseModel):
         created_at: Timestamp of state-file creation.
         checkpoints: Step-name → completed bool. The orchestrator consults
             this on ``--resume`` to skip steps already done.
-        resource_ids: External resource IDs (Logto app IDs, GitHub repo
+        resource_ids: External resource IDs (GitHub repo
             URLs, Railway project IDs). NEVER secrets — only IDs.
         last_completed_step: Human-readable last successful checkpoint name.
             Used in the failure JSON envelope (spec §R3).
@@ -151,6 +152,8 @@ class BootstrapState(BaseModel):
     last_failure_retryable: bool | None = None
     last_failure_code: str | None = None
     deploy_target: Literal["railway", "render"] = "railway"
+    #: ``logto`` is still read so a resume of an old Logto run can be refused
+    #: with LOGTO_REMOVED. New runs always write ``google``.
     auth_provider: Literal["google", "logto"] | None = None
     #: The ``--railway-workspace`` of the first run, so a ``--resume`` without
     #: the flag uses the same workspace. Older state files load as ``None``.
@@ -187,7 +190,7 @@ def write_state(path: Path, state: BootstrapState) -> None:
     #
     # We scan the ``resource_ids`` VALUES individually rather than the whole
     # serialized payload: that dict is the only sink for externally-derived
-    # values (Logto/GitHub/Railway API responses) and thus the only realistic
+    # values (GitHub/Railway API responses) and thus the only realistic
     # secret-injection vector. The other fields are internal, controlled, and
     # bool/short-code shaped (never secret-carrying).
     #

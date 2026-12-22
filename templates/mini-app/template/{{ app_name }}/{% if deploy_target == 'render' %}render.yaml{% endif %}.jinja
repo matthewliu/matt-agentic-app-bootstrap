@@ -20,9 +20,6 @@ services:
     # Database, Google sign-in, and telemetry settings. Render passes every
     # service env var to the Docker build, so CLI-only secrets must never be
     # added here. The Dockerfile declares no build ARG for these values.
-{%- else %}
-    # Only DATABASE_URL is declared. Render passes every service env var to
-    # the Docker build, so CLI-only secrets must never be added here.
 {%- endif %}
     envVars:
       - key: DATABASE_URL

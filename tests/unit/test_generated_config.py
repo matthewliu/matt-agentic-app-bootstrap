@@ -182,11 +182,11 @@ class TestEnvExample:
         result_dir = copier_copy(include_frontend=False)
         content = (result_dir / ".env.example").read_text()
         assert "DATABASE_URL" in content
-        assert "LOGTO_ENDPOINT" in content
-        assert "LOGTO_APP_ID" in content
-        assert "LOGTO_APP_SECRET" in content
-        assert "LOGTO_API_RESOURCE" in content
+        for name in ("GOOGLE_CLIENT_ID", "GOOGLE_CLIENT_SECRET", "SESSION_SECRET",
+                     "AUTH_ALLOWED_EMAILS", "AGENT_CREDENTIALS"):
+            assert f"{name}=" in content, name
         assert "CORS_ORIGINS" in content
+        assert "LOGTO" not in content
 
 
 class TestCiYml:

@@ -1,6 +1,6 @@
 # Lessons from Mobile Deployment (Expo + EAS)
 
-> **Legacy record (March 2026).** These notes describe a retired Logto and Expo template. See [README.md](README.md) for current guides.
+> **Legacy record (March 2026).** These notes describe a retired Logto and Expo template. Logto sign-in was removed from `agentic-app-bootstrap` in December 2026, so the Logto steps below, including the Logto "Template fix" items, do not apply to new apps. New Expo apps use Google sign-in. See [README.md](README.md) for current guides.
 
 > Hard-won lessons from deploying an Expo/React Native mobile app alongside a Python/FastAPI backend. Sourced from two early apps (2026-03-19 and 2026-03-20), plus cross-project memory consolidation (2026-03-20). The examples refer to the SDK and tools used in those apps.
 

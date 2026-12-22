@@ -1,7 +1,7 @@
 # Security Patterns
 
 ## Shell Injection via eval()
-Never use `eval "$output"` on external API output. Even "trusted" Python scripts ultimately carry data from external APIs (Logto, Railway). Parse with `read`, `cut`, or `grep` instead.
+Never use `eval "$output"` on external API output. Even "trusted" Python scripts ultimately carry data from external APIs (GitHub, Render, Railway). Parse with `read`, `cut`, or `grep` instead.
 Source: a past review record
 
 ## Secrets in CLI Arguments
@@ -13,7 +13,7 @@ Source: a past review record (P0, 3 reviewers)
 Source: a past review record
 
 ## Production URLs as Defaults
-Never hardcode live production URLs (e.g., Logto endpoint) as template defaults or fallbacks. Every generated app would silently validate against production on missing env vars. Use empty string + fail-fast.
+Never hardcode live production URLs (e.g., a sign-in provider endpoint) as template defaults or fallbacks. Every generated app would silently validate against production on missing env vars. Use empty string + fail-fast.
 Source: a past review record
 
 ## CORS Environment Separation

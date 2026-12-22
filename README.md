@@ -201,7 +201,7 @@ Screenshot from the [Render environment variables guide](https://render.com/docs
 | Database | One Postgres database per app, SQLAlchemy, and Alembic migrations. Use Docker Compose for the local database. |
 | Website and phone app | Expo, React Native, React Native Web, TypeScript, and NativeWind in `client/`. One codebase builds the website, the iOS app, and the Android app. The scaffold includes a landing page, sign-in, a signed-in home screen, light and dark modes, responsive layouts, static HTML for search engines, and accessibility checks. |
 | Sign-in | Google sign-in with an email allowlist and signed session cookies. The phone app signs in through the system browser and keeps a device credential. Each app has its own credentials. |
-| Agent access | An app-specific CLI with JSON output and an MCP server that runs locally over standard input and output. Both call the API with scoped agent keys in Google mode. |
+| Agent access | An app-specific CLI with JSON output and an MCP server that runs locally over standard input and output. Both call the API with scoped agent keys. |
 | Deploy and checks | A Dockerfile, a Render Blueprint, backend and frontend tests, lint checks, and GitHub Actions CI. |
 | Project guides | `AGENTS.md` for coding agents and `PRODUCT.md` for product scope. Apps with a frontend also get `DESIGN.md` and one design-token file. |
 
@@ -219,7 +219,7 @@ FastAPI apps include `/llms.txt` and `/llms-openapi.json`. Both return 404 until
 
 ## Let agents use your app
 
-Each Google-mode app with a FastAPI backend has its own CLI (`my-app`) and MCP server (`my-app-mcp`). Both call the app's API with an **agent key** tied to one person. A key has read access by default.
+Each app with a FastAPI backend has its own CLI (`my-app`) and MCP server (`my-app-mcp`). Both call the app's API with an **agent key** tied to one person. A key has read access by default.
 
 1. In the app folder, run `.venv/bin/my-app login --api-url https://my-app.onrender.com` after Google sign-in is set up. Add `--write` to ask for write access.
 2. Open the approval page that the CLI shows. Sign in with Google. Type the code shown in your terminal. Click **Approve**.
@@ -235,14 +235,15 @@ The "CLI and MCP Server" section of the generated README has the command to add 
 
 ## Sign-in and hosting options
 
-Choose the sign-in provider and hosting provider independently. Google sign-in and Render are the defaults.
+Every app uses Google sign-in. Render is the default host.
 
 | Choice | Default | Other option | When to use the other option |
 | --- | --- | --- | --- |
-| Sign-in | Google | Logto (`--auth-provider logto`) | You need one login across many apps. You must host Logto yourself. A Logto app has no frontend: add `--no-frontend`. |
 | Hosting | Render | Railway (`--deploy-target railway`) | You already use Railway. The CLI can create paid Railway resources without asking for confirmation. See the [hosting trade-offs](docs/choosing-options.md#hosting-render-or-railway). |
 
-Read [choosing-options.md](docs/choosing-options.md) before you choose an option other than the default. The setup steps are in [Other options: Logto and Railway](#other-options-logto-and-railway).
+Logto sign-in was removed in December 2026. The git tag `logto-final` keeps the last version with Logto.
+
+Read [choosing-options.md](docs/choosing-options.md) before you choose Railway. The setup steps are in [Other option: Railway](#other-option-railway).
 
 ## Useful options
 
@@ -252,9 +253,8 @@ Read [choosing-options.md](docs/choosing-options.md) before you choose an option
 | `--no-github` | Do not create a GitHub repo. |
 | `--no-deploy` | Do not call Render. `render.yaml` is still created. |
 | `--output-dir PATH` | Choose the parent folder for the generated app. The default is the folder that holds `agentic-app-bootstrap`. |
-| `--no-frontend` | Backend only. No frontend and no `DESIGN.md`. A Logto app and a `--no-db` app need it. |
+| `--no-frontend` | Backend only. No frontend and no `DESIGN.md`. A `--no-db` app needs it. |
 | `--variant lightweight-api` | Generate FastAPI, Postgres, the app CLI, and MCP without a frontend. |
-| `--auth-provider logto` | Use Logto for sign-in. Add `--no-frontend`: a Logto app has no frontend. See [choosing-options.md](docs/choosing-options.md). |
 | `--deploy-target railway` | Deploy on Railway. See the risks in [choosing-options.md](docs/choosing-options.md). |
 | `--dry-run` | Show the plan. Make no changes. |
 | `--preflight` | Check your logins and tools. Make no changes. |
@@ -265,7 +265,6 @@ Run `.venv/bin/agentic-app-bootstrap create-app --help` for every option.
 
 ### Known limits
 
-- `--variant static-dashboard` generates neither a frontend nor the FastAPI entry point that the default Dockerfile needs. Use the default variant for a web app.
 - `--no-db` removes the database package that FastAPI imports at startup. Keep Postgres enabled for backend apps.
 - Omit explicit default ports in `APP_BASE_URL`, such as `:443` for HTTPS. They can break Google sign-in and CLI key approval.
 
@@ -275,8 +274,8 @@ Run `.venv/bin/agentic-app-bootstrap create-app --help` for every option.
 | --- | --- |
 | `agentic-app-bootstrap list-apps` | Read the local bootstrap registry and print JSON. |
 | `agentic-app-bootstrap agent-context` | Print the bootstrap CLI's commands and options as JSON. |
-| `agentic-app-bootstrap admin init-keystore` | Store the Logto admin credential in an encrypted file. |
-| `agentic-app-bootstrap teardown <name>` | Delete the app's recorded Railway and Logto resources after confirmation. Manage Render resources in Render. |
+
+Bootstrap has no command to delete an app. Delete Render resources in the Render dashboard. For a Railway app, follow [Delete a Railway app](docs/choosing-options.md#delete-a-railway-app).
 
 ## Change how an app looks
 
@@ -303,35 +302,28 @@ Keep keys out of Git, frontend code, logs, and agent chat. An agent can prepare 
 
 - Any coding agent that can run shell commands works: Claude Code, Codex, Grok, Muse, Antigravity, and others.
 - To start a new app, follow the [local bootstrap steps](#local-bootstrap-steps-for-coding-agents). The CLI returns one JSON result.
-- Every app has its own CLI and MCP server. With Google sign-in they use agent keys, never Google tokens.
+- Every app has its own CLI and MCP server. They use agent keys, never Google tokens.
 - To explain a concept to a person who is new to coding, use the [beginner guide](docs/beginner-guide.md).
 - See the [agent manual](docs/agent-manual.md).
-- `agentic-app-bootstrap` and the apps it creates no longer load `~/.agentic-apps.env`. If you have that file, move the values you still need into `.env` in this checkout (for the CLI) or into each app's own `.env`. Then delete the old file.
+- `agentic-app-bootstrap` loads no settings file. It does not load `./.env` or `~/.agentic-apps.env`. It uses only your `gh`, `render`, and `railway` logins. The apps it creates do not load `~/.agentic-apps.env` either. If you have that file, move the values that an app still needs into that app's own `.env`. Then delete the old file.
 - An app made before `AGENTS.md` became the guide can have edited rules in `CLAUDE.md`. After `copier update`, `CLAUDE.md` has conflict markers. Move the app's own rules into `AGENTS.md`. Then make `CLAUDE.md` the new short file: the title, `@AGENTS.md`, and one note. `AGENTS.md` keeps any lines that you added to it.
 
-## Other options: Logto and Railway
+## Other option: Railway
 
 The default bootstrap uses your existing `gh` and `render` logins. Put the production Google sign-in settings on the Render service.
 
-[Logto](https://logto.io) is an open-source sign-in service that you host yourself. Use it when you want one account across several apps. With Railway, `create-app` registers the app using your Logto admin credentials. With Render, register the app in Logto yourself. Then configure the generated app with its own Logto credentials.
+Railway is risky. Read [choosing-options.md](docs/choosing-options.md) first. A Railway app also uses Google sign-in and can have the Expo frontend.
 
-1. Deploy your own Logto instance. See the [Logto docs](https://docs.logto.io).
-2. In the Logto Admin Console, create a Machine-to-Machine app with the "Logto Management API access" role. `agentic-app-bootstrap` uses it to create each app's sign-in resources.
-3. Copy `.env.example` to `.env`. Fill in the Logto section.
-4. Store the Machine-to-Machine secret in an encrypted file. Then delete `LOGTO_M2M_APP_SECRET` from `.env`. Keep `LOGTO_M2M_APP_ID`:
+1. Install the [Railway CLI](https://docs.railway.com/guides/cli). Run `railway login`.
+2. Create the app:
 
    ```bash
-   .venv/bin/agentic-app-bootstrap admin init-keystore
+   .venv/bin/agentic-app-bootstrap create-app my-app --deploy-target railway --railway-workspace "your workspace"
    ```
 
-5. Create the app. Use your own domain for the API identifiers (`https://<app>.<domain>/api`). A Logto app has no frontend, because the Expo app needs Google sign-in:
+3. Set up Google sign-in on the Railway service. Follow the generated app's README.
 
-   ```bash
-   .venv/bin/agentic-app-bootstrap create-app my-app --deploy-target railway --auth-provider logto \
-     --no-frontend --platform-domain your-domain.example --railway-workspace "your workspace"
-   ```
-
-The Railway target also needs `railway login`. It needs no Railway token in any file, and the CLI ignores an exported `RAILWAY_TOKEN` or `RAILWAY_API_TOKEN`. If your Railway login has more than one workspace, pass `--railway-workspace`. Railway is risky: read [choosing-options.md](docs/choosing-options.md) first. See [docs/logto-setup-guide.md](docs/logto-setup-guide.md) and [docs/README.md](docs/README.md).
+The Railway target uses only your `railway login`. It needs no Railway token in any file, and the CLI ignores an exported `RAILWAY_TOKEN` or `RAILWAY_API_TOKEN`. If your Railway login has more than one workspace, pass `--railway-workspace`. To delete a Railway app, follow [Delete a Railway app](docs/choosing-options.md#delete-a-railway-app). See [docs/README.md](docs/README.md).
 
 ## Documentation
 
@@ -340,7 +332,7 @@ The Railway target also needs `railway login`. It needs no Railway token in any 
 | [beginner-guide.md](docs/beginner-guide.md) | You are new to Python, Postgres, FastAPI, or the command line. |
 | [google-oauth-walkthrough.md](docs/google-oauth-walkthrough.md) | You set up Google sign-in: client ID, secret, and redirect URIs. |
 | [architecture.md](docs/architecture.md) | You want to know how the parts fit together, and the data model. |
-| [choosing-options.md](docs/choosing-options.md) | You consider Logto or Railway. |
+| [choosing-options.md](docs/choosing-options.md) | You consider Railway, or you want to delete a Railway app. |
 | [docs/README.md](docs/README.md) | You need every other guide. |
 
 ## Work on `agentic-app-bootstrap` itself

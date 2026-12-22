@@ -60,7 +60,6 @@ SUSPICIOUS_VAR_NAMES = (
 VARIANTS = [
     ("full", {}),
     ("lightweight-api", {"variant": "lightweight-api"}),
-    ("static-dashboard", {"variant": "static-dashboard"}),
 ]
 
 
@@ -74,7 +73,7 @@ def _render_with_canary(
         "app_description": "leakage test",
         "include_frontend": False,
         "github_user": "testuser",
-        "logto_endpoint": "https://logto.example.com",
+        "auth_provider": "google",
     }
     # Inject canary under every suspicious name. Copier ignores unknowns.
     for name in SUSPICIOUS_VAR_NAMES:

@@ -60,7 +60,7 @@ class RequestLoggingMiddleware:
             ]
             if status is not None:
                 # End a broken stream without passing exception text to the server log.
-                raise {% if auth_provider == 'google' %}ResponseAbortedError{% else %}RuntimeError{% endif %}("HTTP response failed after it started") from None
+                raise {% if auth_provider == 'google' %}ResponseAbortedError{% endif %}("HTTP response failed after it started") from None
             response = JSONResponse(
                 {"detail": "Internal server error"},
                 status_code=500,
@@ -68,10 +68,10 @@ class RequestLoggingMiddleware:
             try:
                 await response(scope, receive, send_response)
             except Exception:
-                raise {% if auth_provider == 'google' %}ResponseAbortedError{% else %}RuntimeError{% endif %}("HTTP error response failed to send") from None
+                raise {% if auth_provider == 'google' %}ResponseAbortedError{% endif %}("HTTP error response failed to send") from None
         finally:
 {% if auth_provider == 'google' %}            try:
-{% endif %}{% filter indent(4 if auth_provider == 'google' else 0, first=True) %}            if status is not None:
+{% endif %}{% filter indent(4, first=True) %}            if status is not None:
                 method = scope["method"]
                 event = {
                     "type": "http_request",
@@ -87,7 +87,6 @@ class RequestLoggingMiddleware:
 {% if auth_provider == 'google' %}                level = (
                     logging.ERROR if error_type is not None or status >= 500 else logging.INFO
                 )
-{% else %}                level = logging.ERROR if error_type is not None or status >= 500 else logging.INFO
 {% endif %}                logger.log(level, json.dumps(event))
 {% endfilter %}{% if auth_provider == 'google' %}            finally:
                 telemetry.unbind_request(context_token)

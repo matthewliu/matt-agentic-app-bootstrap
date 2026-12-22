@@ -291,13 +291,13 @@ class TestSetEnvVar:
             args=[], returncode=0, stdout="", stderr=""
         )
         with patch.object(railway.subprocess, "run", return_value=completed) as mock_run:
-            result = railway.set_env_var("LOGTO_APP_ID", "abc123")
+            result = railway.set_env_var("CORS_ORIGINS", "abc123")
 
         argv = mock_run.call_args.args[0]
         assert argv[:3] == ["railway", "variables", "--set"]
         # `--set NAME=VALUE` is the documented form; the wrapper must
         # serialize that way (one --set per call).
-        assert "LOGTO_APP_ID=abc123" in argv
+        assert "CORS_ORIGINS=abc123" in argv
         assert result["status"] == "success"
 
     def test_always_appends_skip_deploys(self):
@@ -342,7 +342,7 @@ class TestSetEnvVar:
             args=[], returncode=0, stdout="", stderr=""
         )
         with patch.object(railway.subprocess, "run", return_value=completed):
-            result = railway.set_env_var("LOGTO_APP_SECRET", "supersecret-2244")
+            result = railway.set_env_var("GOOGLE_CLIENT_SECRET", "supersecret-2244")
 
         serialized = json.dumps(result)
         assert "supersecret-2244" not in serialized
@@ -949,127 +949,6 @@ class TestGetProdDomain:
 
 
 # ---------------------------------------------------------------------------
-# delete_project — non-interactive Railway project delete for teardown (U8).
-# `railway delete --project <id> --yes --json`. `--yes` makes the CLI
-# non-interactive; the operator-facing confirmation lives in the teardown
-# layer, NOT here.
-# ---------------------------------------------------------------------------
-
-
-class TestDeleteProject:
-    def test_argv_is_delete_project_yes_json(self):
-        completed = subprocess.CompletedProcess(
-            args=[], returncode=0, stdout=json.dumps({"status": "deleting"}), stderr=""
-        )
-        with patch.object(railway.subprocess, "run", return_value=completed) as mock_run:
-            result = railway.delete_project(project_id="proj-abc")
-
-        argv = mock_run.call_args.args[0]
-        assert argv == ["railway", "delete", "--project", "proj-abc", "--yes", "--json"]
-        assert result["status"] == "success"
-
-    def test_accepts_name_when_no_project_id(self):
-        completed = subprocess.CompletedProcess(
-            args=[], returncode=0, stdout="", stderr=""
-        )
-        with patch.object(railway.subprocess, "run", return_value=completed) as mock_run:
-            result = railway.delete_project(name="foo")
-
-        argv = mock_run.call_args.args[0]
-        assert argv == ["railway", "delete", "--project", "foo", "--yes", "--json"]
-        assert result["status"] == "success"
-
-    def test_zero_exit_is_success_even_without_json_body(self):
-        """Railway docs: treat a successful response as the deletion request
-        being accepted — no --json body required (deletion is async)."""
-        completed = subprocess.CompletedProcess(
-            args=[], returncode=0, stdout="", stderr=""
-        )
-        with patch.object(railway.subprocess, "run", return_value=completed):
-            result = railway.delete_project(project_id="proj-abc")
-
-        assert result["status"] == "success"
-
-    def test_missing_target_returns_failure_without_subprocess(self):
-        with patch.object(railway.subprocess, "run") as mock_run:
-            result = railway.delete_project()
-
-        assert result["status"] == "failed"
-        assert result["error_code"] == "RAILWAY_CLI_ERROR"
-        mock_run.assert_not_called()
-
-    def test_nonzero_exit_returns_structured_failure(self):
-        completed = subprocess.CompletedProcess(
-            args=[],
-            returncode=1,
-            stdout="",
-            stderr="Error: unauthorized — run `railway login`\n",
-        )
-        with patch.object(railway.subprocess, "run", return_value=completed):
-            result = railway.delete_project(project_id="proj-abc")
-
-        assert result["status"] == "failed"
-        assert result["error_code"] == "RAILWAY_AUTH_FAILED"
-        assert result["exit_code"] == 1
-
-    def test_timeout_returns_structured_failure_not_raise(self):
-        with patch.object(
-            railway.subprocess,
-            "run",
-            side_effect=subprocess.TimeoutExpired(cmd=["railway"], timeout=60),
-        ):
-            result = railway.delete_project(project_id="proj-abc")
-
-        assert result["status"] == "failed"
-        assert result["error_code"] == "RAILWAY_TIMEOUT"
-        assert "timeout" in result["error_message"].lower()
-
-    def test_already_absent_stderr_is_success_flagged(self):
-        """Fix #17: a 'project not found' stderr on non-zero exit is tolerated
-        as already-absent (re-run teardown after the project is gone), not a
-        failure — mirroring Logto deletes' allow_missing."""
-        completed = subprocess.CompletedProcess(
-            args=[],
-            returncode=1,
-            stdout="",
-            stderr="Error: Project not found\n",
-        )
-        with patch.object(railway.subprocess, "run", return_value=completed):
-            result = railway.delete_project(project_id="proj-gone")
-
-        assert result["status"] == "success"
-        assert result["already_absent"] is True
-
-    def test_already_absent_does_not_exist_variant(self):
-        completed = subprocess.CompletedProcess(
-            args=[],
-            returncode=1,
-            stdout="",
-            stderr="Error: project does not exist\n",
-        )
-        with patch.object(railway.subprocess, "run", return_value=completed):
-            result = railway.delete_project(project_id="proj-gone")
-
-        assert result["status"] == "success"
-        assert result["already_absent"] is True
-
-    def test_auth_error_is_not_treated_as_already_absent(self):
-        """Conservative: genuine auth/other errors still fail (not already-absent)."""
-        completed = subprocess.CompletedProcess(
-            args=[],
-            returncode=1,
-            stdout="",
-            stderr="Error: unauthorized — run `railway login`\n",
-        )
-        with patch.object(railway.subprocess, "run", return_value=completed):
-            result = railway.delete_project(project_id="proj-abc")
-
-        assert result["status"] == "failed"
-        assert result["error_code"] == "RAILWAY_AUTH_FAILED"
-        assert result.get("already_absent") is not True
-
-
-# ---------------------------------------------------------------------------
 # Fix #8: every railway subprocess call must target the app dir via cwd=,
 # not the orchestrator's process cwd (railway up deploys cwd contents;
 # railway init links cwd). Each public function forwards an optional cwd
@@ -1133,14 +1012,6 @@ class TestCwdForwarding:
         )
         with patch.object(railway.subprocess, "run", return_value=completed) as mock_run:
             railway.get_prod_domain(cwd="/app/dir")
-        assert mock_run.call_args.kwargs.get("cwd") == "/app/dir"
-
-    def test_delete_project_forwards_cwd(self):
-        completed = subprocess.CompletedProcess(
-            args=[], returncode=0, stdout="", stderr=""
-        )
-        with patch.object(railway.subprocess, "run", return_value=completed) as mock_run:
-            railway.delete_project(project_id="proj-abc", cwd="/app/dir")
         assert mock_run.call_args.kwargs.get("cwd") == "/app/dir"
 
     def test_default_cwd_is_none(self):

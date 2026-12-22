@@ -73,8 +73,7 @@ def rendered_app_dir(tmp_path_factory: pytest.TempPathFactory) -> Path:
             "app_description": APP_DESCRIPTION,
             "include_frontend": False,
             "github_user": "testuser",
-            "logto_endpoint": "https://logto.example.com",
-            "with_auth": True,
+            "auth_provider": "google",
         },
         variant="full",
     )
@@ -104,9 +103,7 @@ def imported_cli(rendered_app_dir: Path, monkeypatch: pytest.MonkeyPatch):
     # plausible values so import doesn't fail on a stricter Settings init
     # someday — current Settings has defaults for every field, but defense
     # in depth.
-    monkeypatch.setenv("LOGTO_ENDPOINT", "https://logto.example.com")
-    monkeypatch.setenv("LOGTO_API_RESOURCE", f"https://api.{APP_NAME}.example.com")
-    monkeypatch.setenv("LOGTO_M2M_AGENT_APP_ID", "test-m2m-app-id")
+    monkeypatch.setenv("DATABASE_URL", "sqlite+aiosqlite://")
 
     cli_main = importlib.import_module("app.cli.main")
     yield cli_main.app
@@ -240,19 +237,18 @@ class TestAgentContextEnvelope:
         envelope = json.loads(result.stdout.strip())
         _assert_agent_context_v1_envelope(envelope, app_slug=APP_NAME)
 
-    def test_agent_context_advertises_actor_sub_env_var(self, imported_cli) -> None:
-        """``auth.required_env_vars`` lists the per-app actor-sub env (Invariant 6)."""
+    def test_agent_context_advertises_agent_key_login(self, imported_cli) -> None:
+        """``auth`` describes the agent-key login and the per-app actor-sub
+        override (Invariant 6). After `login`, no env var is required."""
         runner = CliRunner()
         result = runner.invoke(imported_cli, ["agent-context"])
-        envelope = json.loads(result.stdout.strip())
+        auth = json.loads(result.stdout.strip())["auth"]
 
         app_upper = APP_NAME.replace("-", "_").upper()
-        expected_user_sub = f"{app_upper}_USER_SUB"
-        env_vars = set(envelope["auth"]["required_env_vars"])
-        assert expected_user_sub in env_vars, (
-            f"auth.required_env_vars must include {expected_user_sub} so "
-            f"agents know which env to set; got {sorted(env_vars)}"
-        )
+        assert auth["provider"] == "agent_key"
+        assert auth["required_env_vars"] == [f"(none after `{APP_NAME} login`)"]
+        assert f"{app_upper}_USER_SUB" in auth["description"]
+        assert "logto" not in json.dumps(auth).lower()
 
     def test_agent_context_includes_example_subcommand(self, imported_cli) -> None:
         """Walking the Typer tree picks up mounted sub-typers (example group)."""
@@ -349,12 +345,7 @@ class TestInstalledBinaryEntryPoint:
 
         # Invoke `<slug> agent-context` — global --json is off by default
         # but agent-context always emits JSON per spec.
-        run_env = {
-            **os.environ,
-            "LOGTO_ENDPOINT": "https://logto.example.com",
-            "LOGTO_API_RESOURCE": f"https://api.{APP_NAME}.example.com",
-            "LOGTO_M2M_AGENT_APP_ID": "test-m2m-app-id",
-        }
+        run_env = {**os.environ, "DATABASE_URL": "sqlite+aiosqlite://"}
         ctx_result = subprocess.run(
             [str(slug_bin), "agent-context"],
             capture_output=True,

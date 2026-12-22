@@ -28,8 +28,8 @@ def render(tmp_path: Path, variant: str = "full", **extra) -> Path:
         "app_description": "CLI and MCP rendering test",
         "include_frontend": False,
         "github_user": "testuser",
-        "logto_endpoint": "https://logto.example.com",
         "deploy_target": "render",
+        "auth_provider": "google",
         **extra,
     }
     template_mod.render_template(
@@ -60,34 +60,13 @@ def test_backend_variants_render_cli_and_mcp(tmp_path, variant):
         assert f'operation_id="{op_id}"' in routes
 
 
-def test_static_dashboard_with_auth_keeps_cli_without_items_or_mcp(tmp_path):
-    app_dir = render(tmp_path, variant="static-dashboard", with_auth=True)
-    assert (app_dir / "app/cli/main.py").is_file()
-    assert (app_dir / "app/cli/operations.py").is_file()
-    for rel in MCP_FILES:
-        assert not (app_dir / rel).exists(), rel
-    pyproject = (app_dir / "pyproject.toml").read_text()
-    assert "-mcp =" not in pyproject
-    assert "mcp>=" not in pyproject
-    main = (app_dir / "app/cli/main.py").read_text()
-    assert "items_cmd" not in main
-    for doc in ("README.md", "AGENT_CONTEXT.md"):
-        text = (app_dir / doc).read_text()
-        assert f"{APP}-mcp" not in text, doc
-        assert f"{APP} items" not in text, doc
-
-
-def test_default_render_uses_logto_machine_auth(tmp_path):
-    client = (render(tmp_path) / "app/cli/client.py").read_text()
-    assert 'AUTH_PROVIDER = "logto"' in client
-
-
 def test_google_answer_renders_agent_key_client(tmp_path):
-    # `auth_provider` comes from the Google auth branch; Copier passes the
-    # extra answer through, so the client side can be checked here too.
-    client = (render(tmp_path, auth_provider="google") / "app/cli/client.py").read_text()
+    client = (render(tmp_path) / "app/cli/client.py").read_text()
     assert 'AUTH_PROVIDER = "google"' in client
     assert f"{APP_UPPER}_AGENT_KEY_FILE" in client
+    # The Logto M2M token client was removed with Logto sign-in.
+    assert "LogtoM2MTokenManager" not in client
+    assert "filelock" not in client
 
 
 def test_client_has_no_systemexit(tmp_path):
@@ -99,8 +78,9 @@ def test_client_has_no_systemexit(tmp_path):
 def test_mcp_docs_never_inline_secrets(tmp_path):
     app_dir = render(tmp_path)
     readme = (app_dir / "README.md").read_text()
-    # Credentials in the host config example are ${VAR} references only.
-    assert f'"{APP_UPPER}_M2M_APP_SECRET": "${{{APP_UPPER}_M2M_APP_SECRET}}"' in readme
+    # The host config example carries no credential at all.
+    assert f"{APP_UPPER}_AGENT_KEY\"" not in readme
+    assert "Never put a secret value in `.mcp.json`" in readme
     assert "--scope local" in readme
     for doc in ("README.md", "AGENT_CONTEXT.md"):
         text = (app_dir / doc).read_text()
@@ -109,7 +89,7 @@ def test_mcp_docs_never_inline_secrets(tmp_path):
 
 
 def test_google_docs_describe_agent_key_not_logto(tmp_path):
-    app_dir = render(tmp_path, auth_provider="google")
+    app_dir = render(tmp_path)
     readme = (app_dir / "README.md").read_text()
     context = (app_dir / "AGENT_CONTEXT.md").read_text()
     # The MCP setup snippet passes no key settings: an unset ${VAR} would stay

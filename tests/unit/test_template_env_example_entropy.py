@@ -10,11 +10,7 @@ Railway UUIDs and ISO dates segment naturally into <32-char runs):
 
     /[A-Za-z0-9+/=_]{32,}/
 
-This test renders all three variants. Today only ``full`` ships in
-``copier.yml``; ``lightweight-api`` and ``static-dashboard`` are added by
-Task #15. We test ``full`` end-to-end; the other two are parameterized via
-opt-out flags (``with_auth=False`` / ``with_db=False``) so the matrix is
-covered as soon as #15 wires the variant prompt.
+This test renders both variants, ``full`` and ``lightweight-api``.
 """
 
 from __future__ import annotations
@@ -41,7 +37,7 @@ def _render(tmp_path: Path, *, app_name: str, **overrides) -> Path:
         "app_description": "entropy test",
         "include_frontend": False,
         "github_user": "testuser",
-        "logto_endpoint": "https://logto.example.com",
+        "auth_provider": "google",
         **overrides,
     }
     run_copy(
@@ -59,13 +55,10 @@ def _render(tmp_path: Path, *, app_name: str, **overrides) -> Path:
     return rendered
 
 
-# Each tuple = (variant-slug, extra Copier data dict). Today's template only
-# has a ``full`` variant; the variant flag flows through anyway so the test
-# is forward-compatible with #15 adding the other two.
+# Each tuple = (variant-slug, extra Copier data dict).
 VARIANTS = [
     ("full", {}),
     ("lightweight-api", {"variant": "lightweight-api"}),
-    ("static-dashboard", {"variant": "static-dashboard"}),
 ]
 
 
@@ -101,9 +94,9 @@ class TestEnvExampleEntropy:
     def test_no_management_api_references(
         self, tmp_path: Path, variant_name: str, extra: dict
     ):
-        # Invariant 4: the admin client never reaches a generated app's
-        # runtime config. .env.example especially must not advertise the
-        # variable names, lest an operator paste real credentials into it.
+        # Invariant 4: no bootstrap or admin credential reaches a generated
+        # app's runtime config. .env.example especially must not advertise
+        # such variable names, lest an operator paste real credentials into it.
         rendered = _render(
             tmp_path,
             app_name=f"mgmt-{variant_name}",

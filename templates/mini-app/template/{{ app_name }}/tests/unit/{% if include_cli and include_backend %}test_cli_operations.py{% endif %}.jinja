@@ -40,10 +40,6 @@ ITEM = {
 ENV_VARS = [
     "{{ APP_UPPER }}_API_URL",
     "{{ APP_UPPER }}_USER_SUB",
-    "{{ APP_UPPER }}_LOGTO_ENDPOINT",
-    "{{ APP_UPPER }}_API_RESOURCE",
-    "{{ APP_UPPER }}_M2M_APP_ID",
-    "{{ APP_UPPER }}_M2M_APP_SECRET",
     "{{ APP_UPPER }}_AGENT_KEY",
     "{{ APP_UPPER }}_AGENT_KEY_FILE",
 ]
@@ -122,45 +118,15 @@ class TestClientConfig:
         assert exc.value.exit_code == 5
         assert exc.value.error_code == "misconfigured"
 
-    @pytest.mark.parametrize("actor", ["user one", "us\u00e9r", "x" * 256, "line\nbreak"])
-    def test_logto_actor_must_be_printable_ascii(self, monkeypatch, actor):
-        monkeypatch.setattr(client_mod, "AUTH_PROVIDER", "logto")
-        monkeypatch.setenv("{{ APP_UPPER }}_API_URL", "https://api.test")
-        monkeypatch.setenv("{{ APP_UPPER }}_USER_SUB", actor)
-        with pytest.raises({{ AppCls }}ClientError) as exc:
-            client_mod.get_client()
-        assert exc.value.error_code == "misconfigured"
-
-    @pytest.mark.parametrize(
-        "body", [b"not json", b'{"token_type": "Bearer"}', b'["a"]', b'{"access_token": ""}']
-    )
-    def test_malformed_logto_token_response_is_typed(self, tmp_path, body):
-        def handler(request):
-            return httpx.Response(200, content=body)
-
-        tokens = client_mod.LogtoM2MTokenManager(
-            endpoint="https://logto.test",
-            app_id="dummy-id",
-            app_secret="dummy-secret",
-            resource="https://api.test/api",
-            scopes=["read"],
-            cache_path=tmp_path / "token.json",
-            transport=httpx.MockTransport(handler),
-        )
-        with pytest.raises({{ AppCls }}ClientError) as exc:
-            tokens.get_token()
-        assert exc.value.exit_code == 2
-        assert exc.value.error_code == "token_mint_failed"
-        assert "dummy-secret" not in exc.value.message
-
-    def test_logto_mode_needs_m2m_settings(self, monkeypatch):
+    def test_logto_provider_is_refused(self, monkeypatch):
+        """Logto sign-in was removed: an app that still says `logto` fails closed."""
         monkeypatch.setattr(client_mod, "AUTH_PROVIDER", "logto")
         monkeypatch.setenv("{{ APP_UPPER }}_API_URL", "https://api.test")
         monkeypatch.setenv("{{ APP_UPPER }}_USER_SUB", ACTOR)
         with pytest.raises({{ AppCls }}ClientError) as exc:
             client_mod.get_client()
-        assert exc.value.error_code == "misconfigured"
-        assert "{{ APP_UPPER }}_LOGTO_ENDPOINT" in exc.value.message
+        assert exc.value.exit_code == 5
+        assert exc.value.error_code == "machine_auth_not_supported"
 
 
 class TestAgentKey:

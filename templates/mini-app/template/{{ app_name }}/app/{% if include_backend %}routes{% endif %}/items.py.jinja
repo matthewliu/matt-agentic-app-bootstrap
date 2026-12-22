@@ -29,7 +29,6 @@ async def list_items(
 {% if auth_provider == 'google' %}    items = await item_service.get_items(db, profile.user_id, skip=skip, limit=limit)
     track("items_listed", request=request)
     return items
-{% else %}    return await item_service.get_items(db, profile.user_id, skip=skip, limit=limit)
 {% endif %}
 
 @router.post(
@@ -45,7 +44,6 @@ async def create_item(
 {% if auth_provider == 'google' %}    item = await item_service.create_item(db, profile.user_id, data)
     track("item_created", request=request)
     return item
-{% else %}    return await item_service.create_item(db, profile.user_id, data)
 {% endif %}
 
 @router.get("/items/{item_id}", response_model=ItemResponse, operation_id="items_get")
@@ -76,7 +74,6 @@ async def update_item(
 {% if auth_provider == 'google' %}    updated = await item_service.update_item(db, item, data)
     track("item_updated", request=request)
     return updated
-{% else %}    return await item_service.update_item(db, item, data)
 {% endif %}
 
 @router.delete("/items/{item_id}", status_code=204, operation_id="items_delete")

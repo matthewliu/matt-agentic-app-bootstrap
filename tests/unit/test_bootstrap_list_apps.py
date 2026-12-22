@@ -5,7 +5,7 @@ Verifies the §R18 registry-only contract:
   - Scans the parent directory for sibling dirs containing
     ``.bootstrap-state.json``.
   - Each entry mirrors the state file: slug, variant, scaffolded_by,
-    logto/github/railway sub-blocks (built from ``resource_ids``), created_at.
+    github/railway sub-blocks (built from ``resource_ids``), created_at.
   - NO live status checks (no HTTP, no shelling out to ``gh``/``railway``).
   - JSON output validates against :class:`ListAppsEnvelope`.
   - Missing parent (or no siblings) returns empty list, exit 0.
@@ -93,22 +93,22 @@ class TestScanRegistry:
         env = list_apps.scan_registry(tmp_path)
         assert [a.slug for a in env.apps] == ["real-app"]
 
-    def test_logto_block_built_from_resource_ids(self, tmp_path):
+    def test_old_logto_resource_ids_are_not_listed(self, tmp_path):
+        """Schema version 2 has no logto block. A state file from a Logto
+        run still lists, without its Logto IDs."""
         _write_state(
             tmp_path,
             "ha",
             resource_ids={
                 "logto_spa_client_id": "abc123spa",
-                "logto_m2m_app_id": "m2mxyz",
-                "logto_api_resource": "https://ha.example.com/api",
+                "github_repo_url": "https://github.com/matt/ha",
             },
         )
         env = list_apps.scan_registry(tmp_path)
-        entry = env.apps[0]
-        assert entry.logto is not None
-        assert entry.logto["spa_client_id"] == "abc123spa"
-        assert entry.logto["m2m_app_id"] == "m2mxyz"
-        assert entry.logto["api_resource"] == "https://ha.example.com/api"
+        payload = env.apps[0].model_dump(mode="json")
+        assert "logto" not in payload
+        assert "abc123spa" not in str(payload)
+        assert payload["github"] == {"repo_url": "https://github.com/matt/ha"}
 
     def test_github_block_built_from_resource_ids(self, tmp_path):
         _write_state(
@@ -121,12 +121,12 @@ class TestScanRegistry:
         assert entry.github is not None
         assert entry.github["repo_url"] == "https://github.com/matt/ha"
 
-    def test_no_logto_when_no_logto_resource_ids(self, tmp_path):
+    def test_no_railway_when_no_railway_resource_ids(self, tmp_path):
         _write_state(
             tmp_path, "ha", resource_ids={"github_repo_url": "https://x/y"}
         )
         env = list_apps.scan_registry(tmp_path)
-        assert env.apps[0].logto is None
+        assert env.apps[0].railway is None
 
     def test_corrupt_state_file_skipped(self, tmp_path):
         _write_state(tmp_path, "good-one")
@@ -161,9 +161,9 @@ class TestEnvelopeValidation:
         env = list_apps.scan_registry(tmp_path)
         assert env.status == "success"
 
-    def test_envelope_schema_version_is_one(self, tmp_path):
+    def test_envelope_schema_version_is_two(self, tmp_path):
         env = list_apps.scan_registry(tmp_path)
-        assert env.schema_version == 1
+        assert env.schema_version == 2
 
 
 class TestListAppsCli:
@@ -181,7 +181,7 @@ class TestListAppsCli:
         assert result.exit_code == 0, result.stdout + (result.stderr or "")
         payload = json.loads(result.stdout.strip())
         assert payload["status"] == "success"
-        assert payload["schema_version"] == 1
+        assert payload["schema_version"] == 2
         assert len(payload["apps"]) == 2
 
     def test_cli_handles_missing_dir_gracefully(self, tmp_path, monkeypatch, runner):

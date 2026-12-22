@@ -3,8 +3,7 @@
 Covers the resolution rules (R1, R3, R5), the usage errors that must fire
 before any side effect (KTD14), the resume rules, and the development app
 IDs (KTD16). `--frontend` stays as a hidden flag: `expo` changes nothing,
-and any other value fails. A Logto app must pass `--no-frontend`; Logto
-removal is a separate Bootstrap change.
+and any other value fails.
 """
 
 from __future__ import annotations
@@ -100,7 +99,6 @@ def test_dry_run_reports_the_frontend(monkeypatch, tmp_path):
 @pytest.mark.parametrize("overrides", [
     {"frontend": "vite"},
     {"frontend": "vite", "with_db": False},
-    {"frontend": "vite", "auth_provider": "logto"},
     {"frontend": "next"},
 ])
 def test_any_frontend_but_expo_is_refused(monkeypatch, tmp_path, overrides, dry_run):
@@ -114,24 +112,9 @@ def test_any_frontend_but_expo_is_refused(monkeypatch, tmp_path, overrides, dry_
     assert not (tmp_path / ".bootstrap-state.json").exists()
 
 
-@pytest.mark.parametrize("dry_run", [False, True])
-@pytest.mark.parametrize("frontend", [None, "expo"])
-def test_logto_app_with_a_frontend_is_refused(monkeypatch, tmp_path, frontend, dry_run):
-    """The frontend needs Google sign-in. A Logto app must say --no-frontend."""
+def test_app_without_a_frontend_is_allowed(monkeypatch, tmp_path):
     mocks = _patch_all(monkeypatch, tmp_path, preflight_result=_RENDER_PREFLIGHT_OK)
-    result = _render_run(
-        tmp_path, auth_provider="logto", frontend=frontend, dry_run=dry_run,
-        raise_on_failure=False,
-    )
-
-    _assert_refused_before_side_effects(result, mocks)
-    assert "needs Google sign-in" in result["error_message"]
-    assert "--no-frontend" in result["error_message"]
-
-
-def test_logto_app_without_a_frontend_is_allowed(monkeypatch, tmp_path):
-    mocks = _patch_all(monkeypatch, tmp_path, preflight_result=_RENDER_PREFLIGHT_OK)
-    result = _render_run(tmp_path, auth_provider="logto", with_frontend=False)
+    result = _render_run(tmp_path, with_frontend=False)
 
     assert result["status"] == "success"
     assert result["frontend"] is None
@@ -392,18 +375,16 @@ def seen(monkeypatch):
     def _spy(slug, **kwargs):
         seen.update(kwargs)
         return {
-            "schema_version": 1,
+            "schema_version": 2,
             "status": "success",
             "app_slug": slug,
             "variant": kwargs.get("variant", "full"),
             "scaffolded_by": "manual",
-            "logto": None,
             "github": None,
             "railway": None,
             "completed_steps": [],
         }
 
-    monkeypatch.setattr(cli, "_load_env_files", lambda: None)
     monkeypatch.setattr(orchestrator, "orchestrate_create_app", _spy)
     return seen
 
@@ -439,11 +420,9 @@ def test_cli_hides_the_frontend_flag():
     ["--frontend", "vite"],
     ["--frontend", "next"],
     ["--no-frontend", "--frontend", "vite"],
-    ["--auth-provider", "logto"],
 ])
 def test_cli_reports_the_conflict_as_json(monkeypatch, tmp_path, args):
     mocks = _patch_all(monkeypatch, tmp_path, preflight_result=_RENDER_PREFLIGHT_OK)
-    monkeypatch.setattr(cli, "_load_env_files", lambda: None)
 
     result = CliRunner().invoke(cli.app, [
         "--json", "create-app", "foo", *args, "--output-dir", str(tmp_path / "out"),
@@ -459,14 +438,12 @@ def test_cli_reports_the_conflict_as_json(monkeypatch, tmp_path, args):
 
 @pytest.mark.parametrize("args", [
     ["--frontend", "vite"],
-    ["--auth-provider", "logto"],
     ["--no-db"],
 ])
 def test_standalone_preflight_refuses_the_same_frontend_choices(monkeypatch, tmp_path, args):
     """--preflight must not pass a command that the real run refuses, and it
     reports the frontend error before any credential check."""
     mocks = _patch_all(monkeypatch, tmp_path, preflight_result=_RENDER_PREFLIGHT_OK)
-    monkeypatch.setattr(cli, "_load_env_files", lambda: None)
 
     result = CliRunner().invoke(cli.app, [
         "--json", "create-app", "foo", "--preflight", *args,
@@ -480,12 +457,11 @@ def test_standalone_preflight_refuses_the_same_frontend_choices(monkeypatch, tmp
     mocks["preflight"].assert_not_called()
 
 
-def test_standalone_preflight_passes_a_backend_only_logto_app(monkeypatch, tmp_path):
+def test_standalone_preflight_passes_a_backend_only_app(monkeypatch, tmp_path):
     mocks = _patch_all(monkeypatch, tmp_path, preflight_result=_RENDER_PREFLIGHT_OK)
-    monkeypatch.setattr(cli, "_load_env_files", lambda: None)
 
     result = CliRunner().invoke(cli.app, [
-        "--json", "create-app", "foo", "--preflight", "--auth-provider", "logto",
+        "--json", "create-app", "foo", "--preflight",
         "--no-frontend", "--output-dir", str(tmp_path / "out"),
     ])
 

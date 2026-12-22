@@ -1,10 +1,9 @@
-"""Bootstrap orchestrator — wires keystore → logto → github → railway → template.
+"""Bootstrap orchestrator — wires preflight → github → render/railway → template.
 
 This module is the single integration seam for ``agentic-app-bootstrap create-app``.
 Each external concern lives in its own sibling module
-(:mod:`agentic_app_bootstrap.bootstrap.keystore`,
-:mod:`agentic_app_bootstrap.bootstrap.logto`,
-:mod:`agentic_app_bootstrap.bootstrap.github`,
+(:mod:`agentic_app_bootstrap.bootstrap.github`,
+:mod:`agentic_app_bootstrap.bootstrap.render`,
 :mod:`agentic_app_bootstrap.bootstrap.railway`,
 :mod:`agentic_app_bootstrap.bootstrap.template`,
 :mod:`agentic_app_bootstrap.bootstrap.state`); the orchestrator owns sequencing,
@@ -20,34 +19,23 @@ Spec invariants enforced here:
   test_invalid_slug_exits_one_before_external_calls``) mocks every external
   module and asserts that none of them fire.
 
-- **PERF-003 single decrypt:** ``keystore.decrypt_credential`` is called
-  exactly once at orchestrator startup; the resulting ``bytearray`` is
-  passed by reference to ``logto.provision_app``. The keystore wipes the
-  buffer post-flight so the secret lives in process memory for the minimum
-  possible window.
-
-- **§R10 variant×invariant matrix:** ``_variant_to_logto_flags`` translates
-  the ``variant`` string + ``with_auth`` opt-out into the four booleans
-  ``provision_app`` takes. ``static-dashboard --no-auth`` short-circuits
-  the entire Logto step (no decrypt, no provision call).
-
 - **§R14 idempotency + resume:** ``resume=True`` reads the on-disk
   ``BootstrapState`` and skips every step whose checkpoint is ``True``.
-  Each external module is already idempotent (Logto's ``provision_app``
-  does find-then-create internally; ``gh repo create`` returns the existing
-  URL on duplicate); the orchestrator just avoids re-issuing API calls
-  unnecessarily by consulting the checkpoint.
+  Each external module is already idempotent (``gh repo create`` returns the
+  existing URL on duplicate; Railway adopts a linked project); the
+  orchestrator just avoids re-issuing API calls unnecessarily by consulting
+  the checkpoint.
+
+- **Sign-in:** every app uses Google sign-in. The orchestrator provisions no
+  identity resource: the operator creates the Google OAuth client and sets
+  its settings after the deploy. Logto sign-in was removed; a ``--resume``
+  of a run that started with Logto fails with ``LOGTO_REMOVED``.
 
 - **§R3 failure envelope:** on terminal failure, the orchestrator writes
   the partial-state file (so a future ``--resume`` knows where to pick up),
   builds the §R3-shaped failure envelope, and either ``return``s it (callers
   that pass ``raise_on_failure=False``) or raises ``SystemExit(exit_code)``
   after stashing the envelope on the exception's ``args``.
-
-- **Env hygiene:** Git commands receive ``env=_sanitized_env()`` — a copy of
-  ``os.environ`` with ``AGENTIC_CORE_ADMIN_PASSPHRASE`` removed. Spec §R1
-  forbids reading the passphrase from env in the first place, but this keeps
-  it out of child processes even if a future caller violates that rule.
 
 - **§R8 state file:** ``write_state`` is called after every successful
   step, ``delete_state`` after the full-success path completes. Partial
@@ -58,10 +46,10 @@ success envelope (R3 ``status: success`` shape) on success; on failure it
 either returns a failure envelope (if ``raise_on_failure=False``) or raises
 ``SystemExit`` with the appropriate exit code.
 
-The Typer CLI command lives in task #9 and is *not* in this module — it
-imports :func:`orchestrate_create_app` and handles the JSON-vs-pretty
-rendering. Keeping the orchestrator UI-free lets an agent caller call it
-directly from Python in addition to spawning the subprocess.
+The Typer CLI command is *not* in this module — it imports
+:func:`orchestrate_create_app` and handles the JSON-vs-pretty rendering.
+Keeping the orchestrator UI-free lets an agent caller call it directly from
+Python in addition to spawning the subprocess.
 """
 
 from __future__ import annotations
@@ -77,8 +65,6 @@ import yaml
 
 from agentic_app_bootstrap.bootstrap import (
     github,
-    keystore,
-    logto,
     preflight,
     railway,
     render,
@@ -87,6 +73,7 @@ from agentic_app_bootstrap.bootstrap import (
     verify,
 )
 from agentic_app_bootstrap.bootstrap.state import BootstrapState
+from agentic_app_bootstrap.output_schema import CURRENT_SCHEMA_VERSION
 
 
 # ---------------------------------------------------------------------------
@@ -96,29 +83,18 @@ from agentic_app_bootstrap.bootstrap.state import BootstrapState
 #: §R5 slug regex. Min 3, max 50 chars, lowercase alphanumeric + hyphen,
 #: starts with a letter, cannot end with a hyphen. The first character must be
 #: a letter because the template's validator requires it: the slug becomes the
-#: Python package name (`123_notes` is not a valid one) and the app ID. Teardown
-#: keeps a looser rule (teardown.SLUG_REGEX) so older resources can be removed.
+#: Python package name (`123_notes` is not a valid one) and the app ID.
 SLUG_REGEX = re.compile(r"^[a-z][a-z0-9-]{1,48}[a-z0-9]$")
 SLUG_RULE = (
     "3 to 50 characters: lowercase letters, digits, and hyphens; "
     "start with a letter; do not end with a hyphen"
 )
 
-#: Env var we deliberately strip from every subprocess invocation.
-#: §R1 forbids reading the keystore passphrase from env in the first place;
-#: this strip is belt-and-suspenders against any future caller that violates
-#: that rule by setting it before invoking us.
-FORBIDDEN_SUBPROCESS_ENV_VARS = ("AGENTIC_CORE_ADMIN_PASSPHRASE",)
-
 #: Checkpoint marker names. The orchestrator writes one of these into the
 #: state file's ``checkpoints`` dict after each successful step so ``--resume``
 #: knows what to skip.
-STEP_KEYSTORE = "keystore"
-STEP_LOGTO = "logto"
 STEP_GITHUB = "github"
-STEP_GITHUB_SECRETS = "github_secrets"
 STEP_RAILWAY = "railway"
-STEP_RAILWAY_ENV = "railway_env"
 STEP_POSTGRES = "postgres"
 STEP_WIRING = "wiring"
 STEP_TEMPLATE = "template"
@@ -128,14 +104,10 @@ STEP_VERIFY = "verify"
 STEP_RENDER_VALIDATE = "render_validate"
 
 STEP_LABELS = {
-    STEP_KEYSTORE: "Admin keystore unlocked",
-    STEP_LOGTO: "Logto resources provisioned",
     STEP_GITHUB: "GitHub repository ready",
-    STEP_GITHUB_SECRETS: "GitHub Actions secrets configured",
     STEP_RAILWAY: "Railway project and service ready",
-    STEP_RAILWAY_ENV: "Railway environment configured",
     STEP_POSTGRES: "Railway Postgres provisioned",
-    STEP_WIRING: "Production domain, CORS, and redirect URIs configured",
+    STEP_WIRING: "Production domain and CORS configured",
     STEP_TEMPLATE: "Application template rendered",
     STEP_GIT_COMMIT: "Initial Git commit prepared",
     STEP_RAILWAY_DEPLOY: "Railway deployment succeeded",
@@ -148,8 +120,6 @@ STEP_LABELS = {
 #: always passes a value to Copier, so without this the app got an empty
 #: description (pyproject ``description = ""`` and an empty ``main.py`` title).
 DEFAULT_APP_DESCRIPTION = "A mini-app"
-#: Reserved domain (RFC 2606) for template values when no Logto domain is set.
-PLACEHOLDER_PLATFORM_DOMAIN = "example.com"
 
 #: Render target: settings the operator sets on the service before sign-in
 #: works. Names only; the values never pass through agentic-app-bootstrap.
@@ -159,12 +129,12 @@ RENDER_AUTH_REQUIRED_SETTINGS = (
     "AUTH_ALLOWED_EMAILS",
 )
 
-#: Render target: what the generated app does not support yet.
+#: What the generated app does not support yet.
 RENDER_AUTH_LIMITATIONS = (
     "Agents (the app CLI and MCP server) need an agent key; see the app README.",
 )
 
-#: Render target: the auth block's next step. No Logto app is provisioned.
+#: Render target: the auth block's next step. No identity resource is provisioned.
 RENDER_AUTH_NEXT_STEP = (
     "Sign-in uses Google and is not configured yet; every protected API route "
     "returns 503 until it is. 1) Apply the Blueprint and leave the Google "
@@ -178,25 +148,69 @@ RENDER_AUTH_NEXT_STEP = (
 #: Render target: the dashboard path that applies a Blueprint by hand.
 RENDER_DASHBOARD_PATH = "New > Blueprint"
 
+#: The last release with Logto sign-in. ``last-logto`` (2026-11-25) is older;
+#: apps made after it need this one. The Copier validators in
+#: ``templates/mini-app/copier.yml`` name the same tag: keep them equal.
+FINAL_LOGTO_TAG = "logto-final"
+LAST_LOGTO_HINT = (
+    f"To keep using Logto, run agentic-app-bootstrap from the git tag "
+    f"{FINAL_LOGTO_TAG}, the last release with Logto sign-in."
+)
+#: How to stop a run that this version cannot finish. The folder and the
+#: state file hold the IDs of what the run created, so they go last.
+_STOP_OLD_RUN = (
+    f"Finish the run from the git tag {FINAL_LOGTO_TAG}. Or stop it: first "
+    "delete what it created, then delete the app folder and its "
+    ".bootstrap-state.json, and start a new run."
+)
+#: A ``--resume`` of a Logto run. The CLI and the orchestrator both refuse it
+#: before preflight, a dry run, or any write, so the state file stays.
+LOGTO_RESUME_MESSAGE = (
+    "--resume refused: this run started with Logto sign-in, and this version "
+    "has no Logto support. " + _STOP_OLD_RUN + " A Logto run can also have "
+    "made applications in your Logto tenant: delete them in the Logto console."
+)
+#: A ``--resume`` of a static-dashboard run (refused like a Logto run).
+STATIC_DASHBOARD_RESUME_MESSAGE = (
+    "--resume refused: this run used the static-dashboard variant, which "
+    "this version no longer has. " + _STOP_OLD_RUN
+)
+#: Bootstrap has no teardown command. docs/choosing-options.md gives the steps.
+RAILWAY_MANUAL_DELETE_HINT = (
+    "The Railway project can already exist. To delete it, follow "
+    '"Delete a Railway app" in docs/choosing-options.md.'
+)
+
+
+def resume_refusal(
+    recorded: state.BootstrapState, resume_path: Path
+) -> tuple[str, str] | None:
+    """Return ``(error_code, message)`` when this version cannot resume the run.
+
+    A run that started with Logto sign-in (recorded, or an old Railway state
+    file with no ``auth_provider``) gets ``LOGTO_REMOVED``. A static-dashboard
+    run gets ``VARIANT_REMOVED``: resuming it as ``full`` would render a
+    backend over a folder that has none. The CLI and the orchestrator call
+    this before preflight, a dry run, or any write, so the state file stays.
+    """
+    if recorded.resolved_auth_provider != "google":
+        code, message = "LOGTO_REMOVED", LOGTO_RESUME_MESSAGE
+    elif recorded.variant == "static-dashboard":
+        code, message = "VARIANT_REMOVED", STATIC_DASHBOARD_RESUME_MESSAGE
+    else:
+        return None
+    if recorded.deploy_target == "railway":
+        message += " " + RAILWAY_MANUAL_DELETE_HINT
+    return code, f"{message} State file: {resume_path}."
+
 
 # ---------------------------------------------------------------------------
 # Helpers
 # ---------------------------------------------------------------------------
 
 
-def _sanitized_env() -> dict[str, str]:
-    """Return a copy of ``os.environ`` with forbidden vars stripped.
-
-    Use this for every ``subprocess.run(env=...)`` invocation. The strip is
-    belt-and-suspenders against R1 violations — see module docstring.
-    """
-    return {
-        k: v for k, v in os.environ.items() if k not in FORBIDDEN_SUBPROCESS_ENV_VARS
-    }
-
-
 def _default_output_dir() -> Path:
-    """Use the same default directory as ``list-apps`` and ``teardown``."""
+    """Use the same default directory as ``list-apps``."""
     return template.default_output_dir()
 
 
@@ -224,73 +238,11 @@ def recorded_bootstrap_state(
         return None
 
 
-def _resolve_logto_endpoint(logto_endpoint: str | None, platform_domain: str) -> str:
-    """3-tier Logto endpoint resolution used at EVERY orchestrator site.
-
-    Precedence: explicit ``--logto-endpoint`` arg → ``LOGTO_ENDPOINT`` env var →
-    ``https://auth.<platform_domain>`` default. Unifying this (Fix #12) prevents
-    drift where Logto resources get provisioned against one endpoint while the
-    deployed app is told to auth against another because an operator set the env
-    var and only some sites honored it.
-    """
-    return (
-        logto_endpoint
-        or os.environ.get("LOGTO_ENDPOINT")
-        or f"https://auth.{platform_domain}"
-    )
-
-
-def _sanitize_logto_block(logto_result: dict | None) -> dict | None:
-    """Return a copy of ``logto_result`` with secret-shaped keys removed.
-
-    The M2M app secret (and any ``*_secret`` field) must never appear in the
-    ``--json`` success envelope on stdout (Fix #4). Build a fresh dict — do NOT
-    mutate ``logto_result`` itself, since later steps (verify's minter) still
-    read the secret from the original.
-    """
-    if not isinstance(logto_result, dict):
-        return logto_result
-    return {k: v for k, v in logto_result.items() if not k.endswith("_secret")}
-
-
-def _variant_to_logto_flags(
-    variant: str, with_auth: bool
-) -> tuple[bool, bool, bool, bool] | None:
-    """Translate variant + with_auth into ``(with_spa, with_m2m, with_api, with_user)``.
-
-    Returns ``None`` if Logto provisioning should be skipped entirely
-    (``static-dashboard --no-auth``).
-
-    §R10 matrix:
-
-      ============================== === === === ===
-      Variant                         SPA M2M API Usr
-      ============================== === === === ===
-      ``full``                         Y   Y   Y   Y
-      ``lightweight-api``              N   Y   Y   Y
-      ``static-dashboard --with-auth`` Y   N   N   Y
-      ``static-dashboard --no-auth``   --- skip entirely
-      ============================== === === === ===
-    """
-    if variant == "full":
-        return (True, True, True, True)
-    if variant == "lightweight-api":
-        return (False, True, True, True)
-    if variant == "static-dashboard":
-        if not with_auth:
-            return None
-        return (True, False, False, True)
-    raise ValueError(
-        f"unknown variant {variant!r}; expected one of full | lightweight-api | static-dashboard"
-    )
-
-
 def _success_envelope(
     *,
     app_slug: str,
     variant: str,
     scaffolded_by: str,
-    logto_result: dict | None,
     github_result: dict | None,
     railway_result: dict | None,
     railway_workspace: str | None,
@@ -299,7 +251,6 @@ def _success_envelope(
     verify_summary: dict[str, Any] | None = None,
     deploy_target: Literal["railway", "render"] = "railway",
     render_block: dict[str, Any] | None = None,
-    auth_provider: Literal["google", "logto"] = "logto",
     planned_steps: list[str] | None = None,
     file_config: bool = False,
     frontend: Literal["expo"] | None = None,
@@ -310,17 +261,15 @@ def _success_envelope(
     treat absence vs null as equivalent; staying with explicit nulls keeps
     the shape stable across variants).
 
-    The ``logto`` block is sanitized of secret-shaped keys (Fix #4) so the M2M
-    app secret never lands in ``--json`` stdout. ``verify_summary`` (Fix #3),
-    when present, records whether auth was actually re-checked this run so a
-    resumed health-only run doesn't misrepresent itself as fully auth-verified.
+    ``verify_summary``, when present, records that verify checked health
+    only (``auth_checked`` is always False).
 
     For Render, ``railway`` is ``None`` and ``render`` contains Blueprint details.
-    The ``auth`` block lists any manual sign-in setup. The Render dry run
-    includes the planned steps.
+    The ``auth`` block lists the manual Google sign-in setup. The Render dry
+    run includes the planned steps.
     """
     envelope: dict[str, Any] = {
-        "schema_version": 1,
+        "schema_version": CURRENT_SCHEMA_VERSION,
         "status": "success",
         "app_slug": app_slug,
         "variant": variant,
@@ -330,7 +279,6 @@ def _success_envelope(
         # no frontend.
         "frontend": frontend,
         "completed_steps": completed_steps,
-        "logto": _sanitize_logto_block(logto_result),
         "github": github_result,
         "railway": {
             "workspace": railway_workspace,
@@ -342,45 +290,34 @@ def _success_envelope(
     if deploy_target == "render":
         envelope["railway"] = None
         envelope["render"] = render_block
-    if variant != "static-dashboard" and auth_provider == "google":
-        envelope["auth"] = {
-            "provider": "google_oidc",
-            "status": "not_configured",
-            "required_settings": list(RENDER_AUTH_REQUIRED_SETTINGS),
-            "limitations": list(RENDER_AUTH_LIMITATIONS),
-            "next_step": (
-                RENDER_AUTH_NEXT_STEP if file_config else
-                "Set GOOGLE_CLIENT_ID, GOOGLE_CLIENT_SECRET, and AUTH_ALLOWED_EMAILS "
-                "on the service. See the app README."
-            ),
+    envelope["auth"] = {
+        "provider": "google_oidc",
+        "status": "not_configured",
+        "required_settings": list(RENDER_AUTH_REQUIRED_SETTINGS),
+        "limitations": list(RENDER_AUTH_LIMITATIONS),
+        "next_step": (
+            RENDER_AUTH_NEXT_STEP if file_config else
+            "Set GOOGLE_CLIENT_ID, GOOGLE_CLIENT_SECRET, and AUTH_ALLOWED_EMAILS "
+            "on the service. See the app README."
+        ),
+    }
+    if file_config:
+        envelope["auth"]["setting_locations"] = {
+            "AUTH_ALLOWED_EMAILS": f"config/{deploy_target}.toml:[auth].auth_allowed_emails",
+            "APP_BASE_URL": f"config/{deploy_target}.toml:[auth].app_base_url",
         }
+    if deploy_target == "railway":
+        envelope["auth"]["required_settings"].append("SESSION_SECRET")
         if file_config:
-            envelope["auth"]["setting_locations"] = {
-                "AUTH_ALLOWED_EMAILS": f"config/{deploy_target}.toml:[auth].auth_allowed_emails",
-                "APP_BASE_URL": f"config/{deploy_target}.toml:[auth].app_base_url",
-            }
-        if deploy_target == "railway":
-            envelope["auth"]["required_settings"].append("SESSION_SECRET")
-            if file_config:
-                envelope["auth"]["next_step"] = (
-                    "Set the Google credentials and SESSION_SECRET in Railway. "
-                    "Set the allowlist in config/railway.toml. See the app README."
-                )
-            else:
-                envelope["auth"]["required_settings"].append("APP_BASE_URL")
-                envelope["auth"]["next_step"] = (
-                    "Set up Google sign-in in the Railway service. See the app README."
-                )
-    elif deploy_target == "render" and auth_provider == "logto" and variant != "static-dashboard":
-        envelope["auth"] = {
-            "provider": "logto",
-            "status": "not_configured",
-            "required_settings": ["LOGTO_ENDPOINT", "LOGTO_API_RESOURCE"],
-            "limitations": ["No automated Logto provisioning on Render."],
-            "next_step": (
-                "Register a Logto application and set its service variables. See the app README."
-            ),
-        }
+            envelope["auth"]["next_step"] = (
+                "Set the Google credentials and SESSION_SECRET in Railway. "
+                "Set the allowlist in config/railway.toml. See the app README."
+            )
+        else:
+            envelope["auth"]["required_settings"].append("APP_BASE_URL")
+            envelope["auth"]["next_step"] = (
+                "Set up Google sign-in in the Railway service. See the app README."
+            )
     if planned_steps is not None:
         envelope["planned_steps"] = planned_steps
     if verify_summary is not None:
@@ -408,7 +345,7 @@ def _failure_envelope(
     refuses to loop on a genuinely broken app.
     """
     return {
-        "schema_version": 1,
+        "schema_version": CURRENT_SCHEMA_VERSION,
         "status": "failed",
         "app_slug": app_slug,
         "checkpoint": checkpoint,
@@ -424,7 +361,6 @@ def _frontend_conflict(
     frontend: str | None,
     *,
     has_frontend: bool,
-    provider: str,
     with_db: bool,
 ) -> str | None:
     """Return a usage error for the ``frontend`` choice, or None.
@@ -444,11 +380,6 @@ def _frontend_conflict(
         return (
             f"--frontend {frontend} needs the full variant with a frontend. "
             "Remove --no-frontend and use the default --variant full, or remove --frontend."
-        )
-    if provider != "google":
-        return (
-            "The frontend (the Expo app) needs Google sign-in. "
-            "Add --no-frontend for a Logto app."
         )
     if not with_db:
         return (
@@ -548,15 +479,11 @@ def orchestrate_create_app(
     *,
     variant: str = "full",
     description: str = "",
-    with_auth: bool = True,
     with_db: bool = True,
     with_frontend: bool = True,
     with_railway: bool = True,
-    with_logto: bool = True,
     with_github: bool = True,
     railway_workspace: str | None = None,
-    keystore_path: Path | None = None,
-    passphrase_fd: int | None = None,
     resume: bool = False,
     dry_run: bool = False,
     scaffolded_by: Literal["agent", "manual"] = "manual",
@@ -564,43 +491,31 @@ def orchestrate_create_app(
     state_path: Path | None = None,
     template_dir: Path | None = None,
     raise_on_failure: bool = True,
-    platform_domain: str | None = None,
-    logto_endpoint: str | None = None,
-    admin_app_id: str | None = None,
     github_owner: str | None = None,
     progress: Callable[[str], None] | None = None,
     deploy_target: Literal["railway", "render"] = "railway",
-    auth_provider: Literal["google", "logto"] | None = None,
     with_deploy: bool = True,
     frontend: Literal["expo"] | None = None,
 ) -> dict[str, Any]:
     """Scaffold + provision + deploy a new mini-app end-to-end.
 
     The function is UI-free: it returns a dict (the §R3 envelope) and lets
-    the Typer command layer (task #9) handle JSON-vs-Rich rendering.
+    the Typer command layer handle JSON-vs-Rich rendering. Every app uses
+    Google sign-in; no identity resource is provisioned.
 
     Args:
       slug: Lowercase app slug. Validated against §R5 regex at function
         entry; invalid → ``SystemExit(1)`` before any external call.
-      variant: ``full`` | ``lightweight-api`` | ``static-dashboard``.
+      variant: ``full`` | ``lightweight-api``.
       description: One-line description (passed to ``gh repo create``
         and the Copier ``app_description`` variable). Blank or omitted
         gives ``DEFAULT_APP_DESCRIPTION``.
-      with_auth: Only meaningful for ``static-dashboard``: opt-in Logto SPA.
-        For ``full`` and ``lightweight-api``, this is implicitly True.
       with_db: Skip Postgres provisioning if False (template-level).
       with_frontend: Render the web frontend for the ``full`` variant.
       with_railway: ``--no-railway`` opt-out for local dev only.
-      with_logto: ``--no-auth`` opt-out — skips keystore decrypt + Logto.
-        For ``static-dashboard --no-auth``, callers pass
-        ``with_auth=False, with_logto=False`` together.
       with_github: ``--no-github`` opt-out for local dev only.
       railway_workspace: Forwarded to ``railway init -w <workspace>``;
         ``None`` ⇒ Railway CLI default (preserves the manual path).
-      keystore_path: Override the keystore location. ``None`` ⇒ R7
-        precedence (env var → VPS → local).
-      passphrase_fd: ``--passphrase-fd N`` for an agent caller's pipe-based
-        passphrase delivery. ``None`` ⇒ interactive ``getpass``.
       resume: Read the existing state file at ``state_path`` and skip
         already-done steps.
       dry_run: Short-circuit BEFORE any external call. Returns a synthetic
@@ -616,34 +531,25 @@ def orchestrate_create_app(
       raise_on_failure: True (default) ⇒ ``SystemExit(exit_code)`` on
         failure with the envelope stashed on the exception. False ⇒
         return the failure envelope dict.
-      platform_domain: Domain for the Logto API resource URL
-        (``https://<slug>.<platform_domain>/api``). ``None`` ⇒ the
-        ``PLATFORM_DOMAIN`` env var. A Logto run without either fails
-        preflight; other runs use ``PLACEHOLDER_PLATFORM_DOMAIN``.
-      logto_endpoint: Logto base URL. ``None`` ⇒ ``LOGTO_ENDPOINT``, else
-        ``https://auth.<platform_domain>``.
-      admin_app_id: Bootstrap admin M2M app ID. ``None`` ⇒ read from
-        ``LOGTO_M2M_APP_ID`` env var.
       github_owner: ``gh`` owner for repo creation. ``None`` (default) uses
         ``GITHUB_USER``, then the account ``gh`` is logged in as. If both are
         unknown, the repo name has no owner and ``gh`` uses the logged-in
         account.
       progress: Optional callback for human-readable progress messages.
       deploy_target: KTD12. ``railway`` (default, so direct Python callers
-        keep the Railway pipeline) or ``render``. The Render target skips the
-        keystore, Logto, and every Railway step whatever ``with_logto`` and
-        ``with_railway`` say. Its order is preflight, template, Blueprint
-        validation, then GitHub repo creation and push, so a failed
-        validation leaves no GitHub repo behind (KTD2).
+        keep the Railway pipeline) or ``render``. The Render target skips
+        every Railway step whatever ``with_railway`` says. Its order is
+        preflight, template, Blueprint validation, then GitHub repo creation
+        and push, so a failed validation leaves no GitHub repo behind (KTD2).
       with_deploy: Render target only. False skips the Render preflight
         checks and the Blueprint validation. ``render.yaml`` is still
         rendered. The Railway target ignores it and uses ``with_railway``.
       frontend: ``expo`` (universal client in ``client/``) or ``None``.
         Every frontend is the Expo app, so ``None`` gives the same result.
         Any other value fails: the Vite frontend was removed. Only the
-        ``full`` variant with a frontend takes it. The frontend needs Google
-        sign-in and a database, so a Logto app or an app with
-        ``with_db=False`` must pass ``with_frontend=False``. A ``--resume``
+        ``full`` variant with a frontend takes it. The frontend needs a
+        database, so an app with ``with_db=False`` must pass
+        ``with_frontend=False``. A ``--resume``
         of a run that rendered Vite fails.
 
     Returns:
@@ -658,12 +564,6 @@ def orchestrate_create_app(
     # ------------------------------------------------------------------
     # Step 1: §R5 slug validation (no external calls yet)
     # ------------------------------------------------------------------
-    # Compute the slug-prefixed env-var namespace once and reuse below.
-    # The generated app's client.py + middleware consume vars under this
-    # prefix (e.g. ``NOTES_M2M_APP_ID``) — see Invariant 1 in
-    # ``docs/SECURITY.md`` and ``templates/.../cli/client.py.jinja``.
-    # ``app_upper`` is only meaningful once we know ``slug`` is a string,
-    # so defer the assignment until after the type guard below.
     if not isinstance(slug, str) or not SLUG_REGEX.match(slug):
         # Special-case: emit a quick failure envelope and exit. We don't
         # have a state file yet (slug is the directory key), so we can't
@@ -685,18 +585,12 @@ def orchestrate_create_app(
             raise exc
         return envelope
 
-    # Slug → env-var prefix (e.g. ``my-dashboard`` → ``MY_DASHBOARD``).
-    # Generated apps consume Logto config under this namespace; see
-    # ``templates/.../cli/client.py.jinja``'s ``_build_client``.
-    app_upper = slug.replace("-", "_").upper()
     # TOML basic strings cannot contain literal newlines. Normalize all
     # whitespace at the orchestration boundary before this value reaches
     # GitHub metadata or the generated pyproject.toml. A blank value takes
     # the template default, so GitHub and the app get the same description.
     description = " ".join(description.split()) or DEFAULT_APP_DESCRIPTION
 
-    # Render never provisions Logto. Google never needs the Logto admin
-    # credentials, regardless of target.
     is_render = deploy_target == "render"
     # Normalized once: any value other than "render" takes the Railway path.
     target: Literal["railway", "render"] = "render" if is_render else "railway"
@@ -711,11 +605,25 @@ def orchestrate_create_app(
             recorded_state = state.read_state(resume_path)
         except (FileNotFoundError, state.StateFileCorrupt):
             pass  # The normal resume path reports these errors.
-    provider = auth_provider or (
-        recorded_state.resolved_auth_provider
-        if recorded_state else ("google" if is_render else "logto")
-    )
-    with_logto = with_logto and not is_render and provider == "logto"
+    # LOGTO_REMOVED / VARIANT_REMOVED: a run that started with Logto sign-in
+    # or the static-dashboard variant cannot continue. This version has no
+    # code for either, and switching the half-made app would leave old
+    # resources and files behind. Refuse before the dry-run preview,
+    # preflight, or any write, so the state file stays.
+    refusal = resume_refusal(recorded_state, resume_path) if recorded_state else None
+    if refusal is not None:
+        return _fail(
+            app_slug=slug,
+            checkpoint="resume",
+            exit_code=1,
+            error_code=refusal[0],
+            error_message=refusal[1],
+            completed_steps=[k for k, v in recorded_state.checkpoints.items() if v],
+            state_path=None,
+            state_obj=None,
+            raise_on_failure=raise_on_failure,
+            retryable=False,
+        )
     # Resolve the frontend before any external call or file write, and
     # before the dry-run preview, so a preview refuses what the real run
     # refuses. The resolved choice is checked, not only an explicit one: a
@@ -767,10 +675,7 @@ def orchestrate_create_app(
             )
             refusal = f"--resume refused: this run started with {started_with}."
         if target == "railway" and recorded_state.frontend in (None, "vite"):
-            refusal += (
-                " The Railway project can already exist: remove it with "
-                "`agentic-app-bootstrap teardown`."
-            )
+            refusal += " " + RAILWAY_MANUAL_DELETE_HINT
         return _fail(
             app_slug=slug,
             checkpoint="resume",
@@ -786,7 +691,6 @@ def orchestrate_create_app(
     frontend_conflict = _frontend_conflict(
         frontend if frontend is not None else selected_frontend,
         has_frontend=has_frontend,
-        provider=provider,
         with_db=with_db,
     )
     if frontend_conflict is not None:
@@ -802,60 +706,48 @@ def orchestrate_create_app(
             raise_on_failure=raise_on_failure,
             retryable=False,
         )
-    file_config = provider == "google" and variant != "static-dashboard"
-    if file_config and recorded_state and recorded_state.checkpoints.get(STEP_TEMPLATE):
+    # New apps keep their non-secret settings in config/<target>.toml. A
+    # resume of an app rendered before that option keeps env-var config.
+    file_config = True
+    if recorded_state and recorded_state.checkpoints.get(STEP_TEMPLATE):
         source_dir = Path(output_dir) if output_dir is not None else _default_output_dir()
         try:
             answers = yaml.safe_load((source_dir / slug / ".copier-answers.yml").read_text())
         except (OSError, yaml.YAMLError):
             answers = None
         file_config = isinstance(answers, dict) and answers.get("file_config") is True
-    # Logto API identifiers are https://<slug>.<platform_domain>/api. There is
-    # no built-in domain: preflight fails a Logto run that names none. Other
-    # runs render the template with a reserved placeholder domain.
-    platform_domain = (platform_domain or "").strip() or os.environ.get(
-        "PLATFORM_DOMAIN", ""
-    ).strip() or None
-    # A resume that names no domain reuses the one in the recorded API
-    # resource (https://<slug>.<domain>/api), so a domain passed only as a
-    # flag on the first run does not have to be typed again.
-    if platform_domain is None and recorded_state is not None:
-        recorded_resource = recorded_state.resource_ids.get("logto_api_resource", "")
-        prefix, suffix = f"https://{slug}.", "/api"
-        if recorded_resource.startswith(prefix) and recorded_resource.endswith(suffix):
-            platform_domain = recorded_resource[len(prefix) : -len(suffix)] or None
-    logto_domain_given = platform_domain is not None
-    platform_domain = platform_domain or PLACEHOLDER_PLATFORM_DOMAIN
     # A blank or padded --railway-workspace is normalized once, so preflight
     # and `railway init -w` see the same value. A resume that names no
-    # workspace reuses the recorded one (like the domain above).
+    # workspace reuses the recorded one.
     railway_workspace, railway_project_known = resolve_railway_workspace(
         railway_workspace, recorded_state
     )
 
     # ------------------------------------------------------------------
+    # Reject an unknown variant before the dry-run preview and preflight,
+    # so a preview refuses what the real run refuses.
+    # ------------------------------------------------------------------
+    if variant not in template.VALID_VARIANTS:
+        return _fail(
+            app_slug=slug,
+            checkpoint="variant_resolution",
+            exit_code=1,
+            error_code="INVALID_VARIANT",
+            error_message=(
+                f"unknown variant {variant!r}; expected one of "
+                "full | lightweight-api"
+            ),
+            completed_steps=[],
+            state_path=None,
+            state_obj=None,
+            raise_on_failure=raise_on_failure,
+            retryable=False,
+        )
+
+    # ------------------------------------------------------------------
     # Step 0: dry-run short-circuit (before ANY external call)
     # ------------------------------------------------------------------
     if dry_run:
-        # A local check, no external call: a Logto plan with no domain would
-        # fail preflight, so the preview must say so too.
-        if with_logto and not logto_domain_given:
-            return _fail(
-                app_slug=slug,
-                checkpoint="preflight",
-                exit_code=5,
-                error_code="PREFLIGHT_ENV_MISSING",
-                error_message=(
-                    "Logto sign-in needs a platform domain for its API "
-                    "identifiers. Pass --platform-domain <domain>, or set "
-                    "PLATFORM_DOMAIN in .env."
-                ),
-                completed_steps=[],
-                state_path=None,
-                state_obj=None,
-                raise_on_failure=raise_on_failure,
-                retryable=False,
-            )
         planned: list[str] | None = None
         dry_render_block: dict[str, Any] | None = None
         if is_render:
@@ -877,7 +769,6 @@ def orchestrate_create_app(
             app_slug=slug,
             variant=variant,
             scaffolded_by=scaffolded_by,
-            logto_result=None,
             github_result=None,
             railway_result=None,
             railway_workspace=railway_workspace,
@@ -885,30 +776,9 @@ def orchestrate_create_app(
             dry_run=True,
             deploy_target=target,
             render_block=dry_render_block,
-            auth_provider=provider,
             frontend=selected_frontend,
             planned_steps=planned,
             file_config=file_config,
-        )
-
-    # ------------------------------------------------------------------
-    # Reject an unknown variant before preflight for either target.
-    # ------------------------------------------------------------------
-    if variant not in template.VALID_VARIANTS:
-        return _fail(
-            app_slug=slug,
-            checkpoint="variant_resolution",
-            exit_code=1,
-            error_code="INVALID_VARIANT",
-            error_message=(
-                f"unknown variant {variant!r}; expected one of "
-                "full | lightweight-api | static-dashboard"
-            ),
-            completed_steps=[],
-            state_path=None,
-            state_obj=None,
-            raise_on_failure=raise_on_failure,
-            retryable=False,
         )
 
     # ------------------------------------------------------------------
@@ -929,12 +799,14 @@ def orchestrate_create_app(
     state_path = Path(state_path)
 
     # ------------------------------------------------------------------
+    # Resume checks that run BEFORE preflight. Pass no state object so a
+    # refusal does not rewrite the state file. (LOGTO_REMOVED is checked
+    # earlier, before the dry-run preview.)
+    #
     # KTD8: a resume must keep the target the run started with. The
     # checkpoints of one target mean nothing to the other. Check this BEFORE
-    # preflight, which checks only the requested target's CLIs and
-    # credentials and would otherwise hide this error behind an unrelated
-    # one. Pass no state object so the refusal does not rewrite the state
-    # file: a later resume with the original target must still work.
+    # preflight, which checks only the requested target's CLIs and would
+    # otherwise hide this error behind an unrelated one.
     # ------------------------------------------------------------------
     if recorded_state is not None:
         if recorded_state.deploy_target != target:
@@ -959,28 +831,11 @@ def orchestrate_create_app(
                 retryable=False,
             )
 
-        if recorded_state.resolved_auth_provider != provider:
-            return _fail(
-                app_slug=slug,
-                checkpoint="resume",
-                exit_code=1,
-                error_code="AUTH_PROVIDER_MISMATCH",
-                error_message=(
-                    f"--resume refused: this run started with "
-                    f"--auth-provider {recorded_state.resolved_auth_provider}."
-                ),
-                completed_steps=[k for k, v in recorded_state.checkpoints.items() if v],
-                state_path=None,
-                state_obj=None,
-                raise_on_failure=raise_on_failure,
-                retryable=False,
-            )
-
     # ------------------------------------------------------------------
-    # Preflight: validate every credential/CLI/token/keystore this run needs
-    # BEFORE any external system is touched (§R6 / SC4). A failure here is
-    # structural — nothing has been created — so it exits non-retryable.
-    # dry-run already returned above (no live creds needed for a plan preview).
+    # Preflight: validate every CLI login this run needs BEFORE any external
+    # system is touched (§R6 / SC4). A failure here is structural — nothing
+    # has been created — so it exits non-retryable. dry-run already returned
+    # above (no live logins needed for a plan preview).
     # ------------------------------------------------------------------
     pf = preflight.run_preflight(
         deploy_target=target,
@@ -989,11 +844,6 @@ def orchestrate_create_app(
         railway_workspace=railway_workspace,
         railway_project_known=railway_project_known,
         with_github=with_github,
-        with_logto=with_logto,
-        keystore_path=keystore_path,
-        logto_endpoint=logto_endpoint,
-        platform_domain=platform_domain if logto_domain_given else None,
-        admin_app_id=admin_app_id,
     )
     if pf.get("status") == "failed":
         return _fail(
@@ -1097,7 +947,7 @@ def orchestrate_create_app(
             resource_ids={},
             last_completed_step=None,
             deploy_target=target,
-            auth_provider=provider,
+            auth_provider="google",
             railway_workspace=railway_workspace if target == "railway" else None,
             frontend=selected_frontend or "none",
         )
@@ -1125,245 +975,6 @@ def orchestrate_create_app(
 
     def _done(step: str) -> bool:
         return state_obj.checkpoints.get(step, False)
-
-    # ------------------------------------------------------------------
-    # A resume must keep the Logto domain the run started with. The API
-    # resource in state was created for that domain; another domain would
-    # create a second resource, or render config that names the wrong one.
-    # Pass no state object so the refusal does not rewrite the state file.
-    # ------------------------------------------------------------------
-    recorded_resource = state_obj.resource_ids.get("logto_api_resource")
-    if with_logto and recorded_resource:
-        expected_resource = logto.api_resource_indicator(slug, platform_domain)
-        if recorded_resource != expected_resource:
-            return _fail(
-                app_slug=slug,
-                checkpoint="resume",
-                exit_code=1,
-                error_code="PLATFORM_DOMAIN_MISMATCH",
-                error_message=(
-                    f"--resume refused: this app's Logto API resource is "
-                    f"{recorded_resource}, but this run's platform domain "
-                    f"gives {expected_resource}. Resume with the original "
-                    "--platform-domain."
-                ),
-                completed_steps=completed_steps,
-                state_path=None,
-                state_obj=None,
-                raise_on_failure=raise_on_failure,
-                retryable=False,
-            )
-
-    # ------------------------------------------------------------------
-    # Decide what Logto provisioning is needed (§R10 matrix)
-    # ------------------------------------------------------------------
-    logto_flags: tuple[bool, bool, bool, bool] | None = None
-    if with_logto:
-        try:
-            logto_flags = _variant_to_logto_flags(variant, with_auth=with_auth)
-        except ValueError as exc:
-            return _fail(
-                app_slug=slug,
-                checkpoint="variant_resolution",
-                exit_code=1,
-                error_code="INVALID_VARIANT",
-                error_message=str(exc),
-                completed_steps=completed_steps,
-                state_path=state_path,
-                state_obj=state_obj,
-                raise_on_failure=raise_on_failure,
-                retryable=False,
-            )
-        # `static-dashboard --no-auth` → logto_flags is None → skip Logto entirely
-        if logto_flags is None:
-            with_logto = False
-
-    # Finding 5: unpack the four R10 booleans on a path reached by BOTH fresh
-    # and resume runs (not just inside the STEP_LOGTO block below). The
-    # secret-dependent guards in STEP_GITHUB_SECRETS / STEP_RAILWAY_ENV must know
-    # whether this variant even HAS an M2M secret: `static-dashboard --with-auth`
-    # → with_m2m=False → a None `logto_result` on resume means "no secret exists"
-    # (a no-op), NOT "unrecoverable secret". Defaults to all-False when Logto is
-    # skipped entirely so no NameError downstream.
-    with_spa, with_m2m, with_api_resource, with_user = (
-        logto_flags if logto_flags else (False, False, False, False)
-    )
-
-    # ------------------------------------------------------------------
-    # Step 2 + 3: Decrypt keystore + provision Logto (only if needed)
-    # ------------------------------------------------------------------
-    logto_result: dict | None = None
-    admin_credential: bytearray | None = None
-    if with_logto and not _done(STEP_LOGTO):
-        # Step 2: Decrypt keystore (called exactly once per orchestration — PERF-003)
-        try:
-            resolved_path = (
-                Path(keystore_path)
-                if keystore_path
-                else keystore.resolve_keystore_path(None)
-            )
-            envelope_dict = keystore.load_keystore(resolved_path)
-            passphrase = keystore.read_passphrase(passphrase_fd)
-            admin_credential = keystore.decrypt_credential(envelope_dict, passphrase)
-            _mark(STEP_KEYSTORE)
-        except keystore.KeystoreNotFound as exc:
-            return _fail(
-                app_slug=slug,
-                checkpoint=STEP_KEYSTORE,
-                exit_code=2,
-                error_code="KEYSTORE_NOT_FOUND",
-                error_message=str(exc),
-                completed_steps=completed_steps,
-                state_path=state_path,
-                state_obj=state_obj,
-                raise_on_failure=raise_on_failure,
-            )
-        except keystore.KeystoreDecryptionError as exc:
-            return _fail(
-                app_slug=slug,
-                checkpoint=STEP_KEYSTORE,
-                exit_code=2,
-                error_code="KEYSTORE_DECRYPT_FAILED",
-                error_message=str(exc),
-                completed_steps=completed_steps,
-                state_path=state_path,
-                state_obj=state_obj,
-                raise_on_failure=raise_on_failure,
-            )
-        except keystore.PassphraseReadError as exc:
-            return _fail(
-                app_slug=slug,
-                checkpoint=STEP_KEYSTORE,
-                exit_code=2,
-                error_code="PASSPHRASE_READ_FAILED",
-                error_message=str(exc),
-                completed_steps=completed_steps,
-                state_path=state_path,
-                state_obj=state_obj,
-                raise_on_failure=raise_on_failure,
-            )
-
-        # Step 3: provision Logto with the four R10 booleans (already unpacked
-        # above into with_spa / with_m2m / with_api_resource / with_user).
-        try:
-            resolved_endpoint = _resolve_logto_endpoint(logto_endpoint, platform_domain)
-            # Default to env var if no explicit admin_app_id was passed. An
-            # empty string is still forwarded — `provision_app` accepts it
-            # because the LogtoManagementClient only consults it when minting
-            # a management token, and tests mock provision_app so the empty
-            # admin_app_id never reaches the live HTTP path.
-            resolved_admin_id = (
-                admin_app_id
-                if admin_app_id is not None
-                else os.environ.get("LOGTO_M2M_APP_ID", "")
-            )
-            # Incremental persistence (§R2 / KTD3): write each Logto resource
-            # ID into the state file the moment provision_app creates (or, on
-            # resume, adopts via its finder) that resource — not in one batch
-            # after the whole call returns. A mid-sequence failure therefore
-            # leaves the already-created SPA/M2M recorded, so --resume can
-            # adopt them instead of orphaning them. Mirrors _mark's
-            # write-after-step but at sub-step granularity. The callback only
-            # ever receives non-secret IDs/URLs (the M2M secret is never
-            # passed) so the R8 entropy gate holds.
-            def _persist_logto_id(key: str, value: str) -> None:
-                state_obj.resource_ids[key] = value
-                try:
-                    state.write_state(state_path, state_obj)
-                except state.StateFileEntropyError:
-                    # Fix #9: entropy gate must surface, not be swallowed.
-                    raise
-                except Exception:  # noqa: BLE001 — best-effort persistence
-                    pass
-
-            logto_result = logto.provision_app(
-                slug=slug,
-                endpoint=resolved_endpoint,
-                admin_app_id=resolved_admin_id,
-                admin_credential=admin_credential,
-                platform_domain=platform_domain,
-                with_spa=with_spa,
-                with_m2m=with_m2m,
-                with_api_resource=with_api_resource,
-                with_user=with_user,
-                persist=_persist_logto_id,
-            )
-            _mark(STEP_LOGTO)
-        except logto.RateLimitError as exc:
-            return _fail(
-                app_slug=slug,
-                checkpoint=STEP_LOGTO,
-                exit_code=6,
-                error_code="LOGTO_429_RATE_LIMITED",
-                error_message=str(exc),
-                completed_steps=completed_steps,
-                state_path=state_path,
-                state_obj=state_obj,
-                raise_on_failure=raise_on_failure,
-            )
-        except logto.LogtoAuthError as exc:
-            return _fail(
-                app_slug=slug,
-                checkpoint=STEP_LOGTO,
-                exit_code=2,
-                error_code="LOGTO_AUTH_FAILED",
-                error_message=str(exc),
-                completed_steps=completed_steps,
-                state_path=state_path,
-                state_obj=state_obj,
-                raise_on_failure=raise_on_failure,
-            )
-        except logto.LogtoSecretUnrecoverable as exc:
-            # Wave-1 type: the M2M secret couldn't be recovered from Logto. Like
-            # the other unrecoverable-secret paths this is NON-retryable — a
-            # re-run can never recover it, so --resume must refuse rather than
-            # loop. Caught BEFORE the generic LogtoError (retryable) handler.
-            return _fail(
-                app_slug=slug,
-                checkpoint=STEP_LOGTO,
-                exit_code=3,
-                error_code="LOGTO_SECRET_UNRECOVERABLE",
-                error_message=str(exc),
-                completed_steps=completed_steps,
-                state_path=state_path,
-                state_obj=state_obj,
-                raise_on_failure=raise_on_failure,
-                retryable=False,
-            )
-        except logto.LogtoError as exc:
-            return _fail(
-                app_slug=slug,
-                checkpoint=STEP_LOGTO,
-                exit_code=3,
-                error_code="LOGTO_API_FAILED",
-                error_message=str(exc),
-                completed_steps=completed_steps,
-                state_path=state_path,
-                state_obj=state_obj,
-                raise_on_failure=raise_on_failure,
-            )
-        except state.StateFileEntropyError:
-            # Fix #9: an entropy-gate abort raised by the persist callback (or the
-            # STEP_LOGTO mark) must propagate — NOT be masked as LOGTO_UNEXPECTED
-            # by the catch-all below. A secret about to hit disk aborts loudly.
-            raise
-        except Exception as exc:  # noqa: BLE001
-            return _fail(
-                app_slug=slug,
-                checkpoint=STEP_LOGTO,
-                exit_code=3,
-                error_code="LOGTO_UNEXPECTED",
-                error_message=str(exc),
-                completed_steps=completed_steps,
-                state_path=state_path,
-                state_obj=state_obj,
-                raise_on_failure=raise_on_failure,
-            )
-        finally:
-            # Zero the credential as soon as Logto is done with it.
-            if admin_credential is not None:
-                admin_credential[:] = b"\x00" * len(admin_credential)
-                admin_credential = None
 
     # ------------------------------------------------------------------
     # Step 4: Create GitHub repo
@@ -1400,78 +1011,6 @@ def orchestrate_create_app(
         github_failure = _create_github_repo_step()
         if github_failure is not None:
             return github_failure
-
-    # ------------------------------------------------------------------
-    # Step 5: Set GitHub secrets (only if Logto provisioned + github created)
-    # ------------------------------------------------------------------
-    if with_github and with_logto and not _done(STEP_GITHUB_SECRETS):
-        # Fix 1 (P0): the M2M app secret only exists in memory during the
-        # ORIGINAL STEP_LOGTO run (`logto_result`); it is deliberately never
-        # persisted to state (R8 entropy gate). On a --resume that jumped past
-        # a checkpointed STEP_LOGTO, `logto_result is None` — the secret is
-        # gone. Silently skipping this step (the old behaviour) shipped an app
-        # whose GitHub Actions secret was never pushed, then reported success.
-        # Fail loud, non-retryable: resume can NEVER recover the secret, so the
-        # operator must delete the state file and re-run from scratch.
-        #
-        # Finding 5: gate this on `with_m2m`. A variant WITHOUT an M2M app
-        # (`static-dashboard --with-auth` → with_m2m=False) has NO secret to
-        # push — a None `logto_result` on resume is expected, not unrecoverable.
-        # Only a variant that genuinely HAS a secret is wedged when it's gone.
-        if with_m2m and logto_result is None:
-            return _fail(
-                app_slug=slug,
-                checkpoint=STEP_GITHUB_SECRETS,
-                exit_code=3,
-                error_code="LOGTO_SECRET_UNRECOVERABLE",
-                error_message=(
-                    "cannot push the M2M app secret to GitHub Actions on "
-                    "--resume: it is only available in memory during the "
-                    "original STEP_LOGTO run and is never persisted (R8 entropy "
-                    "gate), so resume cannot recover it. Delete the state file "
-                    f"({state_path}) and re-run from scratch."
-                ),
-                completed_steps=completed_steps,
-                state_path=state_path,
-                state_obj=state_obj,
-                raise_on_failure=raise_on_failure,
-                retryable=False,
-            )
-        if not with_m2m:
-            # No M2M app for this variant ⇒ no secret to push ⇒ step is a no-op.
-            # (Do NOT touch logto_result — it may legitimately be None here.)
-            _mark(STEP_GITHUB_SECRETS)
-        else:
-            repo_name = _repo_full_name()
-            # Push the M2M secret as a GitHub Actions secret for the per-app CI,
-            # under the slug-prefixed namespace the generated app's CLI consumes
-            # (e.g. ``NOTES_M2M_APP_SECRET``). Only secret values go into GH
-            # Actions secrets; non-secret IDs (resource URL, app id, user sub)
-            # are written to Railway env vars in STEP_RAILWAY_ENV below.
-            # (logto_result is guaranteed non-None here: the guard above fired
-            # for with_m2m + None.)
-            m2m_secret = logto_result.get("m2m_app_secret")
-            if m2m_secret:
-                secret_res = github.set_repo_secret(
-                    repo=repo_name,
-                    name=f"{app_upper}_M2M_APP_SECRET",
-                    value=str(m2m_secret),
-                )
-                if secret_res.get("status") == "failed":
-                    return _fail(
-                        app_slug=slug,
-                        checkpoint=STEP_GITHUB_SECRETS,
-                        exit_code=3,
-                        error_code=secret_res.get("error_code", "GH_CLI_ERROR"),
-                        error_message=secret_res.get(
-                            "error_message", "gh secret set failed"
-                        ),
-                        completed_steps=completed_steps,
-                        state_path=state_path,
-                        state_obj=state_obj,
-                        raise_on_failure=raise_on_failure,
-                    )
-            _mark(STEP_GITHUB_SECRETS)
 
     # ------------------------------------------------------------------
     # Step 6: Create Railway project
@@ -1583,127 +1122,6 @@ def orchestrate_create_app(
         _mark(STEP_RAILWAY)
 
     # ------------------------------------------------------------------
-    # Step 7: Set Railway env vars
-    # ------------------------------------------------------------------
-    if with_railway and with_logto and not _done(STEP_RAILWAY_ENV):
-        # Fix 1 (P0): same unrecoverable-secret hazard as STEP_GITHUB_SECRETS.
-        # The M2M secret lives only in `logto_result` from the original
-        # STEP_LOGTO run and is never persisted. On a --resume past a
-        # checkpointed STEP_LOGTO it is None, so we cannot push the Railway env
-        # vars (incl. `<APP>_M2M_APP_SECRET`). Silently skipping shipped an app
-        # missing its auth env; fail loud, non-retryable instead.
-        #
-        # Finding 5: gate the unrecoverable-secret failure on `with_m2m`. Only a
-        # variant that HAS an M2M secret is wedged when `logto_result` is None on
-        # resume. The NON-secret vars (endpoint, IDs) are widened to source from
-        # persisted state below, so a secret-less variant (static-dashboard) can
-        # resume and complete.
-        if with_m2m and logto_result is None:
-            return _fail(
-                app_slug=slug,
-                checkpoint=STEP_RAILWAY_ENV,
-                exit_code=3,
-                error_code="LOGTO_SECRET_UNRECOVERABLE",
-                error_message=(
-                    "cannot push the M2M app secret to Railway env vars on "
-                    "--resume: it is only available in memory during the "
-                    "original STEP_LOGTO run and is never persisted (R8 entropy "
-                    "gate), so resume cannot recover it. Delete the state file "
-                    f"({state_path}) and re-run from scratch."
-                ),
-                completed_steps=completed_steps,
-                state_path=state_path,
-                state_obj=state_obj,
-                raise_on_failure=raise_on_failure,
-                retryable=False,
-            )
-        # Push per-app Logto vars to Railway so the deployed app can auth.
-        # All names are slug-prefixed (Invariant 1) so the generated app's
-        # client.py + middleware can locate them without colliding with the
-        # admin-side ``LOGTO_*`` namespace used by ``agentic-app-bootstrap`` itself.
-        #
-        # Finding 5: source each NON-secret value from `logto_result` on a fresh
-        # run, else from the incrementally-persisted `state_obj.resource_ids` on
-        # resume (the four IDs were persisted by provision_app's finder; the
-        # endpoint is re-derivable). This is what lets a secret-less variant
-        # resume through this step. The M2M SECRET is only ever in memory
-        # (never persisted), so it is included ONLY when with_m2m AND it's
-        # actually present (fresh run) — skipped otherwise.
-        lr = logto_result or {}
-        rids = state_obj.resource_ids
-        resolved_endpoint = _resolve_logto_endpoint(logto_endpoint, platform_domain)
-        endpoint_val = lr.get("endpoint") or resolved_endpoint
-        m2m_id_val = lr.get("m2m_app_id") or rids.get("logto_m2m_app_id", "")
-        api_resource_val = lr.get("api_resource") or rids.get("logto_api_resource", "")
-        spa_id_val = lr.get("spa_client_id") or rids.get("logto_spa_client_id", "")
-        # The actor identity must be the Logto user *id*, because that is what
-        # a browser login puts in the token's `sub`. `user_sub`/`logto_user_sub`
-        # hold the USERNAME (teardown resolves the user by username), so using
-        # them here would make the same human land on two different
-        # UserProfile rows — one from the SPA, one from the CLI. Fall back to
-        # the username only when no id is recorded (pre-existing state files).
-        user_id_val = (
-            lr.get("user_id")
-            or rids.get("logto_user_id", "")
-            or lr.get("user_sub")
-            or rids.get("logto_user_sub", "")
-        )
-        env_pairs = [
-            # Slug-prefixed CLI namespace (the generated app's cli/client.py reads
-            # these — see `_build_client`). DO NOT remove them.
-            (f"{app_upper}_LOGTO_ENDPOINT", endpoint_val),
-            (f"{app_upper}_M2M_APP_ID", m2m_id_val),
-            (f"{app_upper}_API_RESOURCE", api_resource_val),
-            (f"{app_upper}_SPA_CLIENT_ID", spa_id_val),
-            (f"{app_upper}_USER_SUB", user_id_val),
-            # Seed the actor-sub allowlist with this app's own user. The
-            # middleware fails closed on an empty allowlist (correctly), so
-            # without this every M2M call 403s on a freshly bootstrapped app.
-            (f"{app_upper}_M2M_ACTOR_SUBS", user_id_val),
-            # Fix #2: UNPREFIXED backend namespace. The template's
-            # Settings(BaseSettings) (config.py.jinja) has NO env_prefix, so it
-            # reads by field name; the JWT middleware fails closed with HTTP 503
-            # if LOGTO_M2M_AGENT_APP_ID is empty. Without these the deployed
-            # backend has no Logto config and 503s on every request.
-            ("LOGTO_ENDPOINT", endpoint_val),
-            ("LOGTO_API_RESOURCE", api_resource_val),
-            ("LOGTO_M2M_AGENT_APP_ID", m2m_id_val),
-            ("LOGTO_APP_ID", spa_id_val),
-        ]
-        if with_m2m:
-            m2m_secret_val = lr.get("m2m_app_secret", "")
-            if m2m_secret_val:
-                # Prefixed (CLI) + unprefixed (backend middleware) secret. Only on
-                # a fresh run — on resume the secret is gone (never persisted, R8
-                # entropy gate), so the backend M2M-agent auth can't be
-                # reconfigured mid-resume (known secret-unrecoverable limitation).
-                env_pairs.append((f"{app_upper}_M2M_APP_SECRET", m2m_secret_val))
-                env_pairs.append(("LOGTO_M2M_AGENT_APP_SECRET", m2m_secret_val))
-        for name, value in env_pairs:
-            if not value:
-                continue
-            # Target the app's service (=slug); `railway variables` requires -s
-            # once the project has multiple services (app + Postgres).
-            env_res = railway.set_env_var(
-                name=name, value=str(value), service=slug, cwd=str(app_dir)
-            )
-            if env_res.get("status") == "failed":
-                return _fail(
-                    app_slug=slug,
-                    checkpoint=STEP_RAILWAY_ENV,
-                    exit_code=3,
-                    error_code=env_res.get("error_code", "RAILWAY_CLI_ERROR"),
-                    error_message=env_res.get(
-                        "error_message", "railway variables --set failed"
-                    ),
-                    completed_steps=completed_steps,
-                    state_path=state_path,
-                    state_obj=state_obj,
-                    raise_on_failure=raise_on_failure,
-                )
-        _mark(STEP_RAILWAY_ENV)
-
-    # ------------------------------------------------------------------
     # Step 7.5: Provision Postgres (R4 / SC3)
     # ------------------------------------------------------------------
     # The orchestrator owns runtime wiring: it provisions Postgres so the
@@ -1770,7 +1188,7 @@ def orchestrate_create_app(
         _mark(STEP_POSTGRES)
 
     # ------------------------------------------------------------------
-    # Step 7.75: Prod CORS + SPA prod redirect-URI wiring (R4 / SC3)
+    # Step 7.75: Prod CORS wiring (R4 / SC3)
     # ------------------------------------------------------------------
     # Ordering decision: STEP_WIRING sits AFTER STEP_POSTGRES and BEFORE
     # STEP_TEMPLATE / git-commit / STEP_RAILWAY_DEPLOY. Two constraints pin it
@@ -1779,12 +1197,13 @@ def orchestrate_create_app(
     #      — `railway domain` returns (generating on first call) the service
     #      domain once `railway init` (STEP_RAILWAY) has run. So wiring must be
     #      AFTER STEP_RAILWAY.
-    #   2. CORS + the prod redirect URI must be correct BEFORE the app is
+    #   2. CORS must be correct BEFORE the app is
     #      deployed and takes its first request — so wiring must be BEFORE
     #      STEP_RAILWAY_DEPLOY (the last step). Placing it before STEP_TEMPLATE
     #      keeps it comfortably ahead of commit + deploy.
-    # The Python rewrite dropped the old shell steps that did this, so prod
-    # sign-in failed (SPA redirect URIs were localhost-only) and CORS was unset.
+    # The Python rewrite dropped the old shell steps that did this, so CORS
+    # was unset. The Google redirect URI is set by the operator in Google Cloud
+    # Console (see the app README), not here.
     # Gated on `with_railway`: no Railway ⇒ no prod domain ⇒ nothing to wire.
     if with_railway and not _done(STEP_WIRING):
         # act() — capture the assigned prod domain via `railway domain --json`
@@ -1808,7 +1227,6 @@ def orchestrate_create_app(
             )
         domain = str(domain_res.get("domain"))
         prod_origin = f"https://{domain}"
-        prod_redirect = f"{prod_origin}/callback"
 
         # New Google apps derive CORS from Railway's public domain. A
         # resumed legacy app still needs the old service variable.
@@ -1838,99 +1256,6 @@ def orchestrate_create_app(
                     raise_on_failure=raise_on_failure,
                 )
 
-        # act() — register the prod redirect URI on the SPA app (MERGE, keeping
-        # localhost dev URIs). Only when there is an SPA to update: on resume
-        # STEP_LOGTO is skipped so logto_result is None — adopt the SPA id from
-        # the incrementally-persisted state (KTD3) instead.
-        spa_app_id = (logto_result or {}).get("spa_client_id") or state_obj.resource_ids.get(
-            "logto_spa_client_id"
-        )
-        if with_logto and spa_app_id:
-            resolved_endpoint = _resolve_logto_endpoint(logto_endpoint, platform_domain)
-            resolved_admin_id = (
-                admin_app_id
-                if admin_app_id is not None
-                else os.environ.get("LOGTO_M2M_APP_ID", "")
-            )
-            try:
-                uri_res = logto.update_app_redirect_uris(
-                    endpoint=resolved_endpoint,
-                    admin_app_id=resolved_admin_id,
-                    spa_app_id=str(spa_app_id),
-                    prod_redirect_uri=prod_redirect,
-                )
-            except logto.RateLimitError as exc:
-                return _fail(
-                    app_slug=slug,
-                    checkpoint=STEP_WIRING,
-                    exit_code=6,
-                    error_code="LOGTO_429_RATE_LIMITED",
-                    error_message=str(exc),
-                    completed_steps=completed_steps,
-                    state_path=state_path,
-                    state_obj=state_obj,
-                    raise_on_failure=raise_on_failure,
-                )
-            except logto.LogtoAuthError as exc:
-                # Fix 2 (P1): a resume >~1h after STEP_LOGTO hits a stale
-                # mgmt-token cache and re-auth fails — but the admin credential
-                # was zeroed after the original STEP_LOGTO run and is gone from
-                # memory mid-resume, so re-running can NEVER refresh the token.
-                # This must be non-retryable (the general LogtoError catch below
-                # would wrongly mark it retryable and let --resume loop forever).
-                return _fail(
-                    app_slug=slug,
-                    checkpoint=STEP_WIRING,
-                    exit_code=2,
-                    error_code="LOGTO_AUTH_UNRECOVERABLE",
-                    error_message=(
-                        f"Logto admin auth failed during redirect-URI wiring "
-                        f"({exc}); the admin credential is only in memory during "
-                        f"the original STEP_LOGTO run and cannot be recovered "
-                        f"mid-resume. Delete the state file ({state_path}) and "
-                        f"re-run from scratch."
-                    ),
-                    completed_steps=completed_steps,
-                    state_path=state_path,
-                    state_obj=state_obj,
-                    raise_on_failure=raise_on_failure,
-                    retryable=False,
-                )
-            except logto.LogtoError as exc:
-                # Transient auth/API blip (e.g. cold mgmt-token cache) → retry.
-                return _fail(
-                    app_slug=slug,
-                    checkpoint=STEP_WIRING,
-                    exit_code=3,
-                    error_code="LOGTO_API_FAILED",
-                    error_message=str(exc),
-                    completed_steps=completed_steps,
-                    state_path=state_path,
-                    state_obj=state_obj,
-                    raise_on_failure=raise_on_failure,
-                )
-            # assert() — the prod redirect URI MUST be present in the post-state
-            # the client read back from the PATCH response. A silent no-op
-            # (PATCH that didn't persist) leaves prod sign-in broken; that's a
-            # STRUCTURAL failure re-running can't fix, so exit non-retryable
-            # (R8) rather than let --resume loop or declare a broken app done.
-            if prod_redirect not in (uri_res.get("redirect_uris") or []):
-                return _fail(
-                    app_slug=slug,
-                    checkpoint=STEP_WIRING,
-                    exit_code=3,
-                    error_code="WIRING_REDIRECT_URI_MISSING",
-                    error_message=(
-                        f"prod redirect URI {prod_redirect!r} absent from SPA "
-                        f"{spa_app_id!r} after PATCH — prod sign-in would fail"
-                    ),
-                    completed_steps=completed_steps,
-                    state_path=state_path,
-                    state_obj=state_obj,
-                    raise_on_failure=raise_on_failure,
-                    retryable=False,
-                )
-
         # Record the (non-secret) hostname — entropy-gate safe (dots/hyphens
         # split it below the 32-char high-entropy threshold).
         state_obj.resource_ids["railway_domain"] = domain
@@ -1945,16 +1270,15 @@ def orchestrate_create_app(
             "app_description": description,
             "python_package_name": slug.replace("-", "_"),
             "github_user": github_owner or "",
-            "platform_domain": platform_domain,
-            "logto_endpoint": _resolve_logto_endpoint(logto_endpoint, platform_domain),
             "include_frontend": variant == "full" and with_frontend,
             # Copier asks this only when include_frontend is true, and its
             # validator refuses "vite".
             "frontend_framework": "expo",
-            "with_auth": with_auth and provider == "logto" and (with_logto or is_render),
             "with_db": with_db,
             "deploy_target": target,
-            "auth_provider": provider,
+            # Recorded explicitly: the Copier default stays "logto" (and is
+            # refused) so `copier update` never changes an old Logto app.
+            "auth_provider": "google",
             "file_config": file_config,
         }
         try:
@@ -2028,7 +1352,7 @@ def orchestrate_create_app(
     if with_github and not _done(STEP_GIT_COMMIT):
         # Initialize and push from the rendered app directory. The GitHub URL
         # is HTTPS; using it avoids an SSH-agent prompt/hang in this
-        # non-interactive pipeline. Env hygiene per R1.
+        # non-interactive pipeline.
         if app_dir.exists():
             _progress("[cyan]→[/cyan] Creating and pushing the initial Git commit...")
             repo_url = _repo_url()
@@ -2036,7 +1360,7 @@ def orchestrate_create_app(
                 cwd=app_dir,
                 repo_url=repo_url,
                 commit_message=f"Initial scaffold of {slug}",
-                env=_sanitized_env(),
+                env=dict(os.environ),
             )
             if git_res.get("status") == "failed":
                 return _fail(
@@ -2137,10 +1461,11 @@ def orchestrate_create_app(
         _mark(STEP_RAILWAY_DEPLOY)
 
     # ------------------------------------------------------------------
-    # Step 10.5: Final verify() gate — health + auth (R5 / R8 / KTD6)
+    # Step 10.5: Final verify() gate — health only (R5 / R8 / KTD6)
     # ------------------------------------------------------------------
-    # "Success" must mean the deployed app actually responds and its auth works
-    # — not that the pipeline printed a summary. This runs AFTER the deploy is
+    # "Success" must mean the deployed app actually responds — not that the
+    # pipeline printed a summary. Sign-in is not checked: the operator sets
+    # the Google settings after the deploy. This runs AFTER the deploy is
     # marked done and BEFORE the success/state-delete below, so the state file
     # only vanishes once verify passes. Gated on `with_railway` (nothing was
     # deployed otherwise, so there is nothing to probe).
@@ -2152,9 +1477,7 @@ def orchestrate_create_app(
     # `--resume` once it settles (STEP_RAILWAY_DEPLOY is already marked, so
     # resume jumps straight back to verify — cheap). `--resume` is
     # operator-invoked, not automatic, so a genuinely-dead app cannot
-    # infinite-loop on its own. By contrast an auth 401 is STRUCTURAL → the
-    # deployed app's JWT config is wrong and re-running can't fix it, so it exits
-    # non-retryable (R8) and `--resume` refuses.
+    # infinite-loop on its own.
     verify_summary: dict[str, Any] | None = None
     if with_railway and not _done(STEP_VERIFY):
         _progress("[cyan]→[/cyan] Verifying the production deployment...")
@@ -2163,7 +1486,7 @@ def orchestrate_create_app(
             # Fix 4 (P2): `with_railway` means an app was deployed, so STEP_WIRING
             # MUST have persisted a prod domain to probe. If it is missing we
             # would otherwise fall through and mark verify "done" WITHOUT any
-            # health/auth check — the silent-success class R5 exists to kill.
+            # health check — the silent-success class R5 exists to kill.
             # Fail loud, non-retryable (re-running can't conjure a domain that
             # wiring never recorded — the run is structurally broken).
             return _fail(
@@ -2174,7 +1497,7 @@ def orchestrate_create_app(
                 error_message=(
                     "no prod domain recorded in state to verify against, but "
                     "--railway implies a deployed app — refusing to mark verify "
-                    "done without a health/auth check (that would be silent "
+                    "done without a health check (that would be silent "
                     "success). Delete the state file and re-run from scratch."
                 ),
                 completed_steps=completed_steps,
@@ -2184,37 +1507,10 @@ def orchestrate_create_app(
                 retryable=False,
             )
         base_url = f"https://{base_domain}"
-        # Build the app-token minter only when the app's OWN M2M creds are
-        # available in THIS process. On a fresh run `logto_result` carries
-        # the just-minted `m2m_app_secret` (the orchestrator zeros the
-        # *admin* credential after STEP_LOGTO, not this app secret, which
-        # lives as a plain str in the result dict). On a --resume STEP_LOGTO
-        # is skipped so `logto_result` is None and the app secret is NOT in
-        # state (the R8 entropy gate forbids persisting it) — so we fall back
-        # to a health-only verify. The auth wiring itself was already
-        # asserted structurally in STEP_WIRING (U6), so health-only on resume
-        # is an acceptable degrade.
-        mint_token = None
-        if (
-            with_logto
-            and logto_result
-            and logto_result.get("m2m_app_id")
-            and logto_result.get("m2m_app_secret")
-            and logto_result.get("api_resource")
-        ):
-            mint_token = verify.make_m2m_token_minter(
-                endpoint=(
-                    logto_result.get("endpoint")
-                    or _resolve_logto_endpoint(logto_endpoint, platform_domain)
-                ),
-                client_id=str(logto_result["m2m_app_id"]),
-                client_secret=str(logto_result["m2m_app_secret"]),
-                resource=str(logto_result["api_resource"]),
-            )
-        verify_result = verify.verify_deployment(base_url, mint_token=mint_token)
+        verify_result = verify.verify_deployment(base_url)
         v_status = verify_result.get("status")
         if v_status == verify.STRUCTURAL:
-            # Broken app (e.g. auth rejected) — re-running won't fix it.
+            # Broken app — re-running won't fix it.
             return _fail(
                 app_slug=slug,
                 checkpoint=STEP_VERIFY,
@@ -2231,7 +1527,7 @@ def orchestrate_create_app(
                 retryable=False,
             )
         if v_status == verify.TRANSIENT:
-            # Health not up in bound / mint blip — retry once it settles.
+            # Health not up in bound — retry once it settles.
             return _fail(
                 app_slug=slug,
                 checkpoint=STEP_VERIFY,
@@ -2248,10 +1544,7 @@ def orchestrate_create_app(
                 retryable=True,
             )
         # Only reached on verify success (the no-domain case fails loud above).
-        # Fix #3: record whether auth was actually re-checked. On a --resume the
-        # app's M2M secret is gone (never persisted), so mint_token was None and
-        # verify ran health-only → auth_checked False. Surfacing this in the
-        # envelope keeps a resumed run honest: it is NOT fully auth-verified.
+        # auth_checked is always False: verify checks health only.
         verify_summary = {"auth_checked": bool(verify_result.get("auth_checked", False))}
         _mark(STEP_VERIFY)
 
@@ -2301,7 +1594,6 @@ def orchestrate_create_app(
         app_slug=slug,
         variant=variant,
         scaffolded_by=scaffolded_by,
-        logto_result=logto_result,
         github_result=github_result,
         railway_result=railway_result,
         railway_workspace=railway_workspace,
@@ -2310,7 +1602,6 @@ def orchestrate_create_app(
         verify_summary=verify_summary,
         deploy_target=target,
         render_block=render_block,
-        auth_provider=provider,
         frontend=selected_frontend,
         file_config=file_config,
     )

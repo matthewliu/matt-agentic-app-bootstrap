@@ -107,7 +107,7 @@ def build_server(
             async with lock:
 {% if auth_provider == 'google' %}                caller_token = transport_caller_kind.set("mcp")
                 try:
-{% endif %}{% filter indent(4 if auth_provider == 'google' else 0, first=True) %}                client = client_factory()
+{% endif %}{% filter indent(4, first=True) %}                client = client_factory()
                 return await anyio.to_thread.run_sync(operations.run, op_id, client, payload)
 {% endfilter %}{% if auth_provider == 'google' %}                finally:
                     transport_caller_kind.reset(caller_token)

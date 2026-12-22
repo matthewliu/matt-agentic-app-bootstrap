@@ -1,12 +1,11 @@
 """Unit tests for ``agentic-core agent-context`` envelope (task #10).
 
-Verifies the agent-context v1 envelope:
+Verifies the agent-context v2 envelope (v2 removed the keystore fields):
 
   - Real Typer introspection populates ``commands`` with create-app, list-apps,
-    admin init-keystore, and agent-context entries.
+    and agent-context entries. Hidden (removed) options are not listed.
   - ``error_codes`` includes the full R4 contract 0-6 (Success → Rate limited).
-  - ``auth`` includes ``passphrase_transport`` per R1 (one of "stdin", "fd").
-  - ``auth`` includes ``keystore_path_resolution`` precedence list per R7.
+  - ``auth`` names the CLI logins and no Logto, keystore, or passphrase field.
   - ``slug_glossary`` documents slug → APP_UPPER → App-Name-Title transforms
     per CQ-002.
 
@@ -31,9 +30,10 @@ def runner() -> CliRunner:
 class TestAgentContextEnvelope:
     """Direct calls to ``agent_context.generate`` — schema shape."""
 
-    def test_generate_returns_schema_version_1(self):
+    def test_generate_returns_schema_version_2(self):
+        # Version 2 removed the keystore fields from ``auth``.
         env = agent_context.generate(cli.app, version=__version__)
-        assert env["schema_version"] == 1
+        assert env["schema_version"] == 2
 
     def test_generate_returns_tool_name(self):
         env = agent_context.generate(cli.app, version=__version__)
@@ -59,11 +59,21 @@ class TestAgentContextEnvelope:
         names = [c["name"] for c in env["commands"]]
         assert "agent-context" in names
 
-    def test_commands_includes_admin_init_keystore(self):
+    def test_commands_are_exactly_the_three_public_commands(self):
+        """admin and teardown were removed with Logto sign-in."""
         env = agent_context.generate(cli.app, version=__version__)
-        names = [c["name"] for c in env["commands"]]
-        # Group-prefixed name (matches per-app template pattern)
-        assert any(n.startswith("admin") and "init-keystore" in n for n in names)
+        names = sorted(c["name"] for c in env["commands"])
+        assert names == ["agent-context", "create-app", "list-apps"]
+
+    def test_hidden_removed_flags_are_not_listed(self):
+        env = agent_context.generate(cli.app, version=__version__)
+        create_app = next(c for c in env["commands"] if c["name"] == "create-app")
+        for flag in (
+            "--auth-provider", "--admin-keystore", "--passphrase-fd",
+            "--platform-domain", "--no-logto", "--no-auth", "--with-auth", "--with-db",
+        ):
+            assert flag not in create_app["options"]
+        assert "--railway-workspace" in create_app["options"]
 
     def test_commands_count_at_least_three(self):
         """AC: jq '.commands | length' returns >= 3."""
@@ -83,24 +93,13 @@ class TestAgentContextEnvelope:
         meanings = {e["code"]: e["meaning"] for e in env["error_codes"]}
         assert "rate" in meanings[6].lower()
 
-    def test_auth_passphrase_transport_present(self):
-        """AC: R1 auth.passphrase_transport ∈ {"stdin", "fd"}."""
+    def test_auth_names_cli_logins_and_no_logto_fields(self):
         env = agent_context.generate(cli.app, version=__version__)
-        assert "passphrase_transport" in env["auth"]
-        transport = env["auth"]["passphrase_transport"]
-        # R1: stdin OR fd (both supported by keystore.read_passphrase)
-        for token in ("stdin", "fd"):
-            assert token in transport.lower(), (
-                f"passphrase_transport={transport!r} must mention stdin or fd"
-            )
-
-    def test_auth_keystore_path_resolution_present(self):
-        """R7 precedence list documented for agents."""
-        env = agent_context.generate(cli.app, version=__version__)
-        assert "keystore_path_resolution" in env["auth"]
-        resolution = env["auth"]["keystore_path_resolution"]
-        assert isinstance(resolution, list)
-        assert len(resolution) >= 2  # at least flag + env var
+        auth = env["auth"]
+        assert auth["required_env_vars"] == []
+        assert [line.split()[0] for line in auth["cli_logins"]] == ["gh", "render", "railway"]
+        assert not {"passphrase_transport", "keystore_path_resolution"} & set(auth)
+        assert "logto" not in json.dumps(auth).lower()
 
     def test_slug_glossary_present_with_three_forms(self):
         """CQ-002: slug → APP_UPPER → App-Name-Title transformations."""
@@ -120,7 +119,7 @@ class TestAgentContextCli:
         assert result.exit_code == 0
         payload = json.loads(result.stdout.strip())
         assert payload["tool"] == "agentic-core"
-        assert payload["schema_version"] == 1
+        assert payload["schema_version"] == 2
 
     def test_emits_commands_list(self, runner):
         result = runner.invoke(cli.app, ["agent-context"])
