@@ -46,7 +46,7 @@ The API checks each protected request in a fixed order:
 3. **Agent key checks.** The key format, the stored hash, the expiry, the actor header (`X-<APP>-Actor-Sub`), and the scope (read or write).
 4. **Session checks.** The cookie signature, the session age, and the email allowlist. A write (POST, PUT, PATCH, DELETE) also needs a matching `X-CSRF-Token` header.
 
-An Expo app adds one branch before the agent key check. A header that starts with `Bearer mbl1.` is the phone app's credential. It passes only when its stored hash matches, the session is not revoked or expired, the email is still allowed, and the route is listed in `NATIVE_APP_OPERATIONS`. A phone session ends after 30 days without use, and 90 days after sign-in at most.
+An Expo app adds one branch before the agent key check. A header that starts with `Bearer mbl1.` is the phone app's credential. It passes only when its stored hash matches, the session is not revoked or expired, the person is still allowed, and the route is listed in `NATIVE_APP_OPERATIONS`. For a Google session, "allowed" means the email is on the allowlist. For a customer session, it means the app's `mobile_customer_active` check returns True. A phone session ends after 30 days without use, and 90 days after sign-in at most.
 
 ![How an Expo app's API decides who you are: a phone app credential passes only when it is valid and the route is listed for the app; any other Authorization header needs a valid agent key; otherwise a valid session cookie is needed, and a write also needs a matching CSRF token.](diagrams/auth-decision-expo.svg)
 

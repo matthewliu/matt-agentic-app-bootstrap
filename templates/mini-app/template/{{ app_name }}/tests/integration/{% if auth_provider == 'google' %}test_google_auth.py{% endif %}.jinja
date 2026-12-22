@@ -62,6 +62,8 @@ async def test_sign_in_sets_session_and_reports_identity(google, google_client):
     assert body["user_id"] == google_fake.OWNER_ID
     assert body["email"] == google_fake.OWNER_EMAIL
     assert body["auth_method"] == "session"
+    # A browser session is always a Google one. Agent keys get no subject_kind.
+    assert body["subject_kind"] == "google"
     assert len(body["csrf_token"]) >= 32
     # The browser never receives a Google token.
     assert "ya29" not in me.text and "eyJ" not in me.text

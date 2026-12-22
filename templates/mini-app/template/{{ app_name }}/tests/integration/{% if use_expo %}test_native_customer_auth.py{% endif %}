@@ -1,0 +1,685 @@
+"""Customer sign-in on the phone through the optional app.state functions.
+
+app/auth/mobile.py describes the two functions. These tests register fakes
+that read a test-only customer browser session. The fakes stand in for an app
+with its own customer accounts.
+"""
+
+import asyncio
+import hashlib
+import re
+import secrets
+import time
+from types import SimpleNamespace
+from urllib.parse import parse_qs, urlencode, urlsplit
+
+import pytest
+from fastapi import Depends, HTTPException, Request
+from httpx import ASGITransport, AsyncClient
+from sqlalchemy import select, text
+
+from app import telemetry
+from app.auth import middleware as auth_middleware
+from app.auth import mobile
+from app.auth.middleware import validate_token
+from app.db.models import Item, MobileAuthCode, MobileSession, UserProfile
+from app.main import app
+from app.routes import mobile_auth as mobile_routes
+from tests import google_fake
+
+AUTHORIZE = "/auth/mobile/authorize"
+TOKEN_URL = "/auth/mobile/token"
+SESSION_URL = "/auth/mobile/session"
+SIGN_IN = "/test-only/customer-sign-in"
+CLAIMS = "/api/test-only-claims"
+STATE = "statecanary" * 4
+VERIFIER = "verifiercanary" * 4
+CHALLENGE = mobile._challenge(VERIFIER)
+CUSTOMER_ID = "customer:3f2a"
+CUSTOMER_EMAIL = "shopper@example.net"
+OTHER_CUSTOMER_ID = "customer:9b1c"
+OTHER_CUSTOMER_EMAIL = "buyer@example.net"
+
+
+class Customers:
+    """The fake app functions. Tests change `disabled` and `active_calls`."""
+
+    def __init__(self):
+        self.disabled: set[str] = set()
+        self.active_calls: list[str] = []
+
+    async def session(self, request: Request) -> mobile.MobileSubject | None:
+        actor = request.session.get("test_customer_actor")
+        if actor is None:
+            return None
+        return mobile.MobileSubject(actor=actor, email=request.session["test_customer_email"])
+
+    async def active(self, db, actor: str) -> bool:
+        self.active_calls.append(actor)
+        return actor not in self.disabled
+
+
+async def _test_sign_in(request: Request) -> dict:
+    """Stands in for the app's customer sign-in. Sets a signed browser session.
+
+    It keeps other session keys, so a test can hold a Google and a customer
+    session in one browser. Like the rules in app/auth/mobile.py, each
+    sign-in replaces the CSRF token.
+    """
+    params = request.query_params
+    request.session["test_customer_actor"] = params["actor"]
+    request.session["test_customer_email"] = params["email"]
+    if params.get("csrf") == "none":
+        request.session.pop("csrf", None)
+    elif params.get("csrf") == "keep":
+        # Breaks that rule on purpose, to test the consent subject check.
+        request.session.setdefault("csrf", secrets.token_urlsafe(32))
+    else:
+        request.session["csrf"] = secrets.token_urlsafe(32)
+    return {"csrf": request.session.get("csrf")}
+
+
+async def report_claims(claims: dict = Depends(validate_token)) -> dict:
+    return {key: claims[key] for key in ("sub", "email", "auth_method", "scopes")}
+
+
+async def report_unlisted(claims: dict = Depends(validate_token)) -> dict:
+    """An /api route that is not in NATIVE_APP_OPERATIONS."""
+    return {"sub": claims["sub"]}
+
+
+@pytest.fixture(autouse=True)
+def test_routes(monkeypatch):
+    for limiter in (mobile_routes.token_limiter, mobile_routes.approve_limiter):
+        limiter.reset()
+    app.add_api_route(SIGN_IN, _test_sign_in)
+    app.add_api_route(CLAIMS, report_claims)
+    handler = f"{report_claims.__module__}:{report_claims.__qualname__}"
+    monkeypatch.setattr(mobile, "NATIVE_APP_OPERATIONS", mobile.NATIVE_APP_OPERATIONS | {handler})
+    yield
+    app.router.routes[:] = [
+        route for route in app.router.routes if getattr(route, "path", "") not in {SIGN_IN, CLAIMS}
+    ]
+    for limiter in (mobile_routes.token_limiter, mobile_routes.approve_limiter):
+        limiter.reset()
+
+
+FUNCTIONS = ("mobile_customer_session", "mobile_customer_active")
+
+
+@pytest.fixture
+def customers():
+    """Registers the fake functions. Tests may replace or delete them on app.state."""
+    fake = Customers()
+    app.state.mobile_customer_session = fake.session
+    app.state.mobile_customer_active = fake.active
+    yield fake
+    for name in FUNCTIONS:
+        if hasattr(app.state, name):
+            delattr(app.state, name)
+
+
+@pytest.fixture
+async def native() -> AsyncClient:
+    """A client with no browser session, like the app on a phone."""
+    async with AsyncClient(transport=ASGITransport(app=app), base_url=google_fake.BASE_URL) as c:
+        yield c
+
+
+def _params() -> dict:
+    return {"code_challenge": CHALLENGE, "state": STATE}
+
+
+def _bearer(token: str) -> dict:
+    return {"Authorization": f"Bearer {token}"}
+
+
+def _hash(token: str) -> str:
+    return hashlib.sha256(token.encode("ascii")).hexdigest()
+
+
+async def _sign_in(client, *, actor=CUSTOMER_ID, email=CUSTOMER_EMAIL) -> str:
+    reply = await client.get(SIGN_IN, params={"actor": actor, "email": email})
+    assert reply.status_code == 200
+    return reply.json()["csrf"]
+
+
+def _subject(consent_html: str) -> str:
+    """The consent form's `subject` field: who the page showed."""
+    found = re.search(r'name="subject" value="([0-9a-f]{32})"', consent_html)
+    assert found is not None
+    return found.group(1)
+
+
+async def _approve(client, csrf: str, subject: str = "0" * 32):
+    return await client.post(
+        AUTHORIZE,
+        data={**_params(), "csrf": csrf, "subject": subject},
+        headers={"Origin": "null", "Sec-Fetch-Site": "same-origin"},
+    )
+
+
+async def _customer_code(client, *, actor=CUSTOMER_ID, email=CUSTOMER_EMAIL) -> str:
+    csrf = await _sign_in(client, actor=actor, email=email)
+    consent = await client.get(AUTHORIZE, params=_params())
+    assert consent.status_code == 200, consent.text
+    assert email in consent.text
+    assert "in your browser and sign out" in consent.text
+    subject = _subject(consent.text)
+    assert (await _approve(client, "bad", subject)).status_code == 403
+    approved = await _approve(client, csrf, subject)
+    assert approved.status_code == 303, approved.text
+    return parse_qs(urlsplit(approved.headers["location"]).query)["code"][0]
+
+
+async def _exchange(client, code):
+    return await client.post(TOKEN_URL, json={"code": code, "code_verifier": VERIFIER})
+
+
+async def _customer_token(client, **kwargs) -> str:
+    reply = await _exchange(client, await _customer_code(client, **kwargs))
+    assert reply.status_code == 200, reply.text
+    return reply.json()["access_token"]
+
+
+async def _session_row(db_session, token: str) -> MobileSession:
+    db_session.expire_all()
+    query = select(MobileSession).where(MobileSession.token_hash == _hash(token))
+    return (await db_session.execute(query)).scalar_one()
+
+
+# ---------------------------------------------------------------------------
+# No functions: no change
+# ---------------------------------------------------------------------------
+
+
+async def test_without_the_functions_a_customer_browser_goes_to_google_sign_in(
+    configured, google_client
+):
+    csrf = await _sign_in(google_client)
+    page = await google_client.get(AUTHORIZE, params=_params())
+    assert page.status_code == 302
+    assert urlsplit(page.headers["location"]).path == "/auth/login"
+    assert (await _approve(google_client, csrf)).status_code == 401
+
+
+async def test_without_the_active_function_a_customer_session_is_refused_and_kept(
+    configured, google_client, native, db_session, customers, monkeypatch
+):
+    # A missing function is refused like an outage: 503, no revoke. A deploy
+    # that drops the function by mistake must not sign every customer out.
+    token = await _customer_token(google_client)
+    active = app.state.mobile_customer_active
+    del app.state.mobile_customer_active
+    reply = await native.get("/api/items", headers=_bearer(token))
+    assert reply.status_code == 503
+    assert reply.json() == {"detail": "customer_check_unavailable"}
+    assert (await _session_row(db_session, token)).revoked_at is None
+    app.state.mobile_customer_active = active
+    assert (await native.get("/api/items", headers=_bearer(token))).status_code == 200
+
+
+async def test_without_the_active_function_a_customer_code_is_refused(
+    configured, google_client, native, db_session, customers, monkeypatch
+):
+    code = await _customer_code(google_client)
+    del app.state.mobile_customer_active
+    reply = await _exchange(native, code)
+    assert reply.status_code == 503
+    assert reply.json() == {"detail": "customer_check_unavailable"}
+    # The code is used up, as in an outage. The app must start sign-in again.
+    assert (await db_session.execute(select(MobileAuthCode))).first() is None
+    assert (await db_session.execute(select(MobileSession))).first() is None
+
+
+# ---------------------------------------------------------------------------
+# Customer sign-in
+# ---------------------------------------------------------------------------
+
+
+async def test_customer_signs_in_on_the_phone_and_uses_own_items(
+    configured, google_client, native, db_session, customers
+):
+    db_session.add_all([
+        UserProfile(user_id=CUSTOMER_ID, timezone="UTC"),
+        UserProfile(user_id=OTHER_CUSTOMER_ID, timezone="UTC"),
+        Item(id="mine", user_id=CUSTOMER_ID, name="Mine"),
+        Item(id="theirs", user_id=OTHER_CUSTOMER_ID, name="Theirs"),
+    ])
+    await db_session.commit()
+    token = await _customer_token(google_client)
+    headers = _bearer(token)
+
+    session = await native.get(SESSION_URL, headers=headers)
+    assert session.status_code == 200
+    body = session.json()
+    assert set(body) == {"user_id", "email", "expires_at", "subject_kind"}
+    assert body["user_id"] == CUSTOMER_ID
+    assert body["email"] == CUSTOMER_EMAIL
+    assert body["subject_kind"] == "customer"
+    assert (await _session_row(db_session, token)).subject_kind == "customer"
+
+    claims = await native.get(CLAIMS, headers=headers)
+    assert claims.json() == {
+        "sub": CUSTOMER_ID,
+        "email": CUSTOMER_EMAIL,
+        "auth_method": "customer",
+        "scopes": ["read", "write"],
+    }
+    listed = await native.get("/api/items", headers=headers)
+    assert [item["id"] for item in listed.json()] == ["mine"]
+    assert (await native.get("/api/items/theirs", headers=headers)).status_code == 404
+    created = await native.post("/api/items", json={"name": "From the phone"}, headers=headers)
+    assert created.status_code == 201
+    # The allowlist does not apply to a customer: the email is not on it.
+    assert CUSTOMER_EMAIL not in configured.auth_allowed_emails
+    assert CUSTOMER_ID in customers.active_calls
+
+
+async def test_signed_out_browser_opens_the_app_sign_in_screen(
+    configured, google_client, customers
+):
+    """With customer sign-in, the person chooses Google or a customer account."""
+    page = await google_client.get(AUTHORIZE, params=_params())
+    assert page.status_code == 302
+    target = urlsplit(page.headers["location"])
+    assert target.path == "/login"
+    assert parse_qs(target.query)["next"] == [f"{AUTHORIZE}?{urlencode(_params())}"]
+
+
+async def test_customer_consent_has_no_switch_link(configured, google_client, customers):
+    # The login screen sends a signed-in customer straight back to this page,
+    # so a link there would loop. Only the app's sign-out ends the session.
+    await _sign_in(google_client)
+    consent = await google_client.get(AUTHORIZE, params=_params())
+    origin = str(google_client.base_url).rstrip("/")
+    assert f"Not you? Open {origin} in your browser and sign out" in consent.text
+    assert "<a " not in consent.text
+
+
+async def test_consent_refuses_a_customer_who_changed_after_the_page_opened(
+    configured, google_client, db_session, customers
+):
+    await _sign_in(google_client)
+    consent = await google_client.get(AUTHORIZE, params=_params())
+    shown = _subject(consent.text)
+    # An app that keeps the CSRF token across a customer change.
+    reply = await google_client.get(
+        SIGN_IN, params={"actor": OTHER_CUSTOMER_ID, "email": OTHER_CUSTOMER_EMAIL, "csrf": "keep"}
+    )
+    refused = await _approve(google_client, reply.json()["csrf"], shown)
+    assert refused.status_code == 409 and refused.json() == {"detail": "mobile_subject_changed"}
+    assert (await db_session.execute(select(MobileAuthCode))).first() is None
+
+
+async def test_customer_change_with_a_new_csrf_token_refuses_the_old_form(
+    configured, google_client, db_session, customers
+):
+    old_csrf = await _sign_in(google_client)
+    shown = _subject((await google_client.get(AUTHORIZE, params=_params())).text)
+    await _sign_in(google_client, actor=OTHER_CUSTOMER_ID, email=OTHER_CUSTOMER_EMAIL)
+    assert (await _approve(google_client, old_csrf, shown)).status_code == 403
+    assert (await db_session.execute(select(MobileAuthCode))).first() is None
+
+
+async def test_expired_google_session_keeps_its_own_refusal_on_consent(
+    google, google_client, configured, monkeypatch
+):
+    """With no functions set, POST /auth/mobile/authorize answers as before."""
+    await google_fake.sign_in(google_client, google)
+    csrf = await google_fake.csrf_token(google_client)
+    later = time.time() + 8 * 60 * 60 + 5
+    monkeypatch.setattr(auth_middleware, "time", SimpleNamespace(time=lambda: later))
+    reply = await _approve(google_client, csrf)
+    assert reply.status_code == 401 and reply.json() == {"detail": "session_expired"}
+
+
+async def test_customer_consent_needs_the_session_csrf_token(
+    configured, google_client, customers
+):
+    reply = await google_client.get(
+        SIGN_IN, params={"actor": CUSTOMER_ID, "email": CUSTOMER_EMAIL, "csrf": "none"}
+    )
+    assert reply.json() == {"csrf": None}
+    page = await google_client.get(AUTHORIZE, params=_params())
+    assert page.status_code == 503
+    assert (await _approve(google_client, "")).status_code == 503
+
+
+async def test_google_session_comes_first_and_keeps_the_allowlist(
+    google, google_client, native, db_session, configured, customers
+):
+    # Google sign-in clears the session, so the customer signs in after it and
+    # the browser holds both.
+    await google_fake.sign_in(google_client, google)
+    await _sign_in(google_client)
+    consent = await google_client.get(AUTHORIZE, params=_params())
+    assert google_fake.OWNER_EMAIL in consent.text
+    assert CUSTOMER_EMAIL not in consent.text
+    assert "Use a different Google account" in consent.text
+    approved = await _approve(
+        google_client, await google_fake.csrf_token(google_client), _subject(consent.text)
+    )
+    code = parse_qs(urlsplit(approved.headers["location"]).query)["code"][0]
+    token = (await _exchange(native, code)).json()["access_token"]
+    assert (await _session_row(db_session, token)).subject_kind == "google"
+
+    assert (await native.get(CLAIMS, headers=_bearer(token))).json()["auth_method"] == "native"
+    assert customers.active_calls == []
+    configured.auth_allowed_emails = "friend@example.com"
+    refused = await native.get("/api/items", headers=_bearer(token))
+    assert refused.status_code == 403 and refused.json() == {"detail": "not_allowed"}
+    assert customers.active_calls == []
+
+
+# ---------------------------------------------------------------------------
+# A customer is never the operator
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("method", "path", "statuses"),
+    [
+        ("GET", "/auth/session", {403}),
+        ("GET", "/auth/cli/keys", {403}),
+        ("DELETE", "/auth/cli/keys/cli-abc", {403}),
+        ("POST", "/auth/cli/logout", {401}),
+        ("POST", "/auth/logout", {400}),
+        ("GET", "/api/test-only-unlisted", {403}),
+    ],
+)
+async def test_customer_with_the_operator_email_gets_no_operator_route(
+    configured, google_client, native, customers, method, path, statuses
+):
+    app.add_api_route("/api/test-only-unlisted", report_unlisted)
+    try:
+        # The email is the operator's, and it is on the allowlist.
+        token = await _customer_token(google_client, email=google_fake.OWNER_EMAIL)
+        reply = await native.request(method, path, headers=_bearer(token))
+        assert reply.status_code in statuses, reply.text
+    finally:
+        app.router.routes[:] = [
+            route
+            for route in app.router.routes
+            if getattr(route, "path", "") != "/api/test-only-unlisted"
+        ]
+
+
+async def test_customer_with_the_operator_email_gets_no_allowlist_bypass(
+    configured, google_client, native, db_session, customers
+):
+    token = await _customer_token(google_client, email=google_fake.OWNER_EMAIL)
+    claims = (await native.get(CLAIMS, headers=_bearer(token))).json()
+    assert claims["sub"] == CUSTOMER_ID
+    assert claims["auth_method"] == "customer"
+    # The allowlist does not keep a disabled customer signed in.
+    customers.disabled.add(CUSTOMER_ID)
+    reply = await native.get("/api/items", headers=_bearer(token))
+    assert reply.status_code == 403 and reply.json() == {"detail": "not_allowed"}
+    assert (await _session_row(db_session, token)).revoked_at is not None
+
+
+@pytest.mark.parametrize(
+    "actor",
+    [google_fake.OWNER_ID, "3f2a", "customer:", "customer: ", "Customer:3f2a", "admin:1"],
+)
+async def test_customer_actor_must_have_the_customer_prefix(
+    configured, google_client, native, db_session, customers, actor
+):
+    db_session.add_all([
+        UserProfile(user_id=google_fake.OWNER_ID, timezone="UTC"),
+        Item(id="owner-item", user_id=google_fake.OWNER_ID, name="Owner item"),
+    ])
+    await db_session.commit()
+    csrf = await _sign_in(google_client, actor=actor, email=google_fake.OWNER_EMAIL)
+    page = await google_client.get(AUTHORIZE, params=_params())
+    assert page.status_code == 503 and page.json() == {"detail": "customer_check_unavailable"}
+    assert (await _approve(google_client, csrf)).status_code == 503
+    assert (await db_session.execute(select(MobileAuthCode))).first() is None
+
+
+async def test_customer_row_with_a_host_user_id_cannot_read_that_users_items(
+    configured, google_client, native, db_session, customers
+):
+    """A customer row whose actor is a host user ID is refused, even if one was written."""
+    db_session.add_all([
+        UserProfile(user_id=google_fake.OWNER_ID, timezone="UTC"),
+        Item(id="owner-item", user_id=google_fake.OWNER_ID, name="Owner item"),
+    ])
+    await db_session.commit()
+    token = await _customer_token(google_client)
+    row = await _session_row(db_session, token)
+    row.actor = google_fake.OWNER_ID
+    await db_session.commit()
+
+    reply = await native.get("/api/items", headers=_bearer(token))
+    assert reply.status_code == 403 and reply.json() == {"detail": "not_allowed"}
+    assert google_fake.OWNER_ID not in customers.active_calls
+    assert (await _session_row(db_session, token)).revoked_at is not None
+
+
+# ---------------------------------------------------------------------------
+# Ending access
+# ---------------------------------------------------------------------------
+
+
+async def test_phone_sign_out_ends_access_on_the_next_request(
+    configured, google_client, native, customers
+):
+    token = await _customer_token(google_client)
+    assert (await native.get("/api/items", headers=_bearer(token))).status_code == 200
+    assert (await native.post("/auth/mobile/logout", headers=_bearer(token))).status_code == 204
+    reply = await native.get("/api/items", headers=_bearer(token))
+    assert reply.status_code == 401 and reply.json() == {"detail": "invalid_native_session"}
+
+
+async def test_disabling_the_customer_ends_access_on_the_next_request(
+    configured, google_client, native, db_session, customers
+):
+    token = await _customer_token(google_client)
+    assert (await native.get("/api/items", headers=_bearer(token))).status_code == 200
+    customers.disabled.add(CUSTOMER_ID)
+    reply = await native.get("/api/items", headers=_bearer(token))
+    assert reply.status_code == 403 and reply.json() == {"detail": "not_allowed"}
+    assert (await _session_row(db_session, token)).revoked_at is not None
+    # Enabling the customer again does not bring the session back.
+    customers.disabled.clear()
+    assert (await native.get("/api/items", headers=_bearer(token))).status_code == 401
+
+
+async def test_disabled_customer_cannot_exchange_a_code(
+    configured, google_client, native, db_session, customers
+):
+    code = await _customer_code(google_client)
+    customers.disabled.add(CUSTOMER_ID)
+    reply = await _exchange(native, code)
+    assert reply.status_code == 403 and reply.json() == {"detail": "not_allowed"}
+    assert (await db_session.execute(select(MobileSession))).first() is None
+
+
+# ---------------------------------------------------------------------------
+# A failing function refuses the request (fail closed)
+# ---------------------------------------------------------------------------
+
+
+def _failing(kind: str):
+    async def raises(*_):
+        raise RuntimeError("customer store down")
+
+    async def http_error(*_):
+        raise HTTPException(500, "boom")
+
+    async def slow(*_):
+        await asyncio.sleep(5)
+        return True
+
+    def not_async(*_):
+        return True
+
+    return {"raises": raises, "http_error": http_error, "slow": slow, "not_async": not_async}[kind]
+
+
+FAILURES = ["raises", "http_error", "slow", "not_async"]
+
+
+@pytest.mark.parametrize("failure", FAILURES)
+async def test_failing_session_function_refuses_sign_in(
+    configured, google_client, db_session, customers, monkeypatch, failure
+):
+    csrf = await _sign_in(google_client)
+    monkeypatch.setattr(mobile, "HOOK_TIMEOUT_SECONDS", 0.05)
+    app.state.mobile_customer_session = _failing(failure)
+    page = await google_client.get(AUTHORIZE, params=_params())
+    assert page.status_code == 503 and page.json() == {"detail": "customer_check_unavailable"}
+    assert (await _approve(google_client, csrf)).status_code == 503
+    assert (await db_session.execute(select(MobileAuthCode))).first() is None
+
+
+@pytest.mark.parametrize(
+    "bad",
+    [
+        {"actor": CUSTOMER_ID},
+        ("x", "y"),
+        "customer",
+        mobile.MobileSubject(actor=CUSTOMER_ID, email=" "),
+    ],
+)
+async def test_session_function_with_a_wrong_result_refuses_sign_in(
+    configured, google_client, customers, monkeypatch, bad
+):
+    await _sign_in(google_client)
+
+    async def wrong(_request):
+        return bad
+
+    app.state.mobile_customer_session = wrong
+    assert (await google_client.get(AUTHORIZE, params=_params())).status_code == 503
+
+
+@pytest.mark.parametrize("failure", FAILURES)
+async def test_failing_active_function_refuses_and_keeps_the_session(
+    configured, google_client, native, db_session, customers, monkeypatch, failure
+):
+    token = await _customer_token(google_client)
+    code = await _customer_code(google_client)
+    monkeypatch.setattr(mobile, "HOOK_TIMEOUT_SECONDS", 0.05)
+    app.state.mobile_customer_active = _failing(failure)
+
+    for request in (
+        native.get("/api/items", headers=_bearer(token)),
+        native.get(SESSION_URL, headers=_bearer(token)),
+        _exchange(native, code),
+    ):
+        reply = await request
+        assert reply.status_code == 503
+        assert reply.json() == {"detail": "customer_check_unavailable"}
+    # An outage is not a sign-out: the session works again once the check works.
+    assert (await _session_row(db_session, token)).revoked_at is None
+    app.state.mobile_customer_active = customers.active
+    assert (await native.get("/api/items", headers=_bearer(token))).status_code == 200
+    # The code was used up by the failed exchange.
+    assert (await _exchange(native, code)).status_code == 400
+
+
+@pytest.mark.parametrize("answer", [None, 1, "yes", False])
+async def test_active_function_allows_only_true(
+    configured, google_client, native, customers, monkeypatch, answer
+):
+    token = await _customer_token(google_client)
+
+    async def other(_db, _actor):
+        return answer
+
+    app.state.mobile_customer_active = other
+    reply = await native.get("/api/items", headers=_bearer(token))
+    assert reply.status_code == 403 and reply.json() == {"detail": "not_allowed"}
+
+
+async def _late_true(*_):
+    """Ignores the time limit: answers True after it was cancelled."""
+    try:
+        await asyncio.sleep(5)
+    except asyncio.CancelledError:
+        return True
+    return True
+
+
+async def test_a_late_answer_from_the_active_function_is_refused(
+    configured, google_client, native, db_session, customers, monkeypatch
+):
+    token = await _customer_token(google_client)
+    code = await _customer_code(google_client)
+    monkeypatch.setattr(mobile, "HOOK_TIMEOUT_SECONDS", 0.05)
+    app.state.mobile_customer_active = _late_true
+    for request in (native.get("/api/items", headers=_bearer(token)), _exchange(native, code)):
+        reply = await request
+        assert reply.status_code == 503
+        assert reply.json() == {"detail": "customer_check_unavailable"}
+
+
+async def test_a_late_answer_from_the_session_function_is_refused(
+    configured, google_client, db_session, customers, monkeypatch
+):
+    await _sign_in(google_client)
+    monkeypatch.setattr(mobile, "HOOK_TIMEOUT_SECONDS", 0.05)
+
+    async def late_subject(_request):
+        subject = mobile.MobileSubject(actor=CUSTOMER_ID, email=CUSTOMER_EMAIL)
+        try:
+            await asyncio.sleep(5)
+        except asyncio.CancelledError:
+            return subject
+        return subject
+
+    app.state.mobile_customer_session = late_subject
+    page = await google_client.get(AUTHORIZE, params=_params())
+    assert page.status_code == 503 and page.json() == {"detail": "customer_check_unavailable"}
+    assert (await db_session.execute(select(MobileAuthCode))).first() is None
+
+
+async def test_a_database_error_in_the_active_function_uses_up_the_code(
+    configured, google_client, native, db_session, customers
+):
+    code = await _customer_code(google_client)
+
+    async def broken(db, _actor):
+        await db.execute(text("SELECT * FROM no_such_table"))
+        return True
+
+    app.state.mobile_customer_active = broken
+    reply = await _exchange(native, code)
+    assert reply.status_code == 503 and reply.json() == {"detail": "customer_check_unavailable"}
+    assert reply.headers["cache-control"] == "no-store"
+    app.state.mobile_customer_active = customers.active
+    assert (await _exchange(native, code)).status_code == 400
+    assert (await db_session.execute(select(MobileSession))).first() is None
+
+
+async def test_an_active_function_that_rolls_back_cannot_reuse_the_code(
+    configured, google_client, native, customers
+):
+    code = await _customer_code(google_client)
+
+    async def rolls_back(db, _actor):
+        await db.rollback()
+        return True
+
+    app.state.mobile_customer_active = rolls_back
+    assert (await _exchange(native, code)).status_code == 200
+    assert (await _exchange(native, code)).status_code == 400
+
+
+async def test_customer_sign_out_publishes_no_actor(
+    configured, google_client, native, customers, monkeypatch
+):
+    """Sign-out does not ask the app's check, so it cannot vouch for the customer."""
+    token = await _customer_token(google_client)
+    customers.disabled.add(CUSTOMER_ID)
+    checks_before = len(customers.active_calls)
+    published = []
+    monkeypatch.setattr(
+        telemetry, "publish_authenticated_actor", lambda *args, **kwargs: published.append(args)
+    )
+    assert (await native.post("/auth/mobile/logout", headers=_bearer(token))).status_code == 204
+    assert published == []
+    assert len(customers.active_calls) == checks_before
