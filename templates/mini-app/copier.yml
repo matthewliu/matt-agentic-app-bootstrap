@@ -30,6 +30,41 @@ _tasks:
   - command: "git init"
     working_directory: "{{ app_name }}"
 
+# December 2026: the template removed the sample Items resource (PR #49).
+# `copier update` deletes an old app's Items code, even files the owner
+# edited. The `items`
+# table and its rows stay. Copier shows these messages on every update and
+# cannot see the old version, so the text says which apps it applies to.
+# Remove both messages in a later release.
+_message_before_update: |
+  Older apps have a sample Items resource (app/routes/items.py). This update
+  REMOVES the Items code, including files that you edited. Your `items`
+  table and its rows stay in the database.
+  Commit your work first. Copier leaves the update uncommitted for review.
+  If your app has no app/routes/items.py, ignore this message.
+_message_after_update: |
+  If your app had the sample Items resource and you still use it, restore it
+  before you commit. Run these commands in the app folder.
+
+  1. See every file that the update changed:
+       git status --short
+  2. Restore the Items files and the old first migration, which creates the
+     `items` table on a new database:
+       git checkout HEAD -- app/routes/items.py app/models/item.py app/services/item_service.py app/cli/commands/items.py tests/integration/test_items_api.py tests/unit/test_item_service.py app/db/migrations/versions/001_initial.py
+     If your app has a client/ folder (the Expo app), also restore the Items
+     home screen:
+       git checkout HEAD -- "client/src/app/(app)/home.tsx"
+  3. See the Items lines that the update removed from shared files:
+       git diff HEAD -- app/db/models.py app/main.py app/cli/main.py app/cli/operations.py app/mcp_server/server.py app/auth/mobile.py tests/unit/test_mcp_server.py tests/unit/test_migrate.py shared/src/types/api.ts client/e2e/a11y.e2e.ts
+
+  Add back the lines that you need: the Item model, the router include, the
+  CLI and MCP operations and their test lists, the phone-app route list, and
+  the `Item` type. Add the event names items_listed, item_created,
+  item_updated, and item_deleted to APP_EVENTS in app/telemetry.py. In
+  tests/unit/test_migrate.py, remove the check that a new database has no
+  `items` table. Then run pytest.
+  docs/add-a-resource.md lists every part of a resource.
+
 app_name:
   type: str
   help: "App name (lowercase, hyphens, e.g. 'habit-tracker')"

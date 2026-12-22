@@ -33,11 +33,13 @@ class TestSharedTypes:
     """Test shared type definitions."""
 
     def test_api_types_match_pydantic(self, copier_copy):
-        """api.ts has Item and UserProfile interfaces."""
+        """api.ts has UserProfile with the UserProfileResponse fields, and no Item."""
         result_dir = copier_copy(include_frontend=True)
         content = (result_dir / "shared" / "src" / "types" / "api.ts").read_text()
-        assert "interface Item" in content
+        assert "interface Item" not in content
         assert "interface UserProfile" in content
+        for field in ("user_id: string", "timezone: string", "created_at", "updated_at"):
+            assert field in content
 
     def test_api_client_no_auth(self, copier_copy):
         """api-client.ts does NOT import auth libraries."""

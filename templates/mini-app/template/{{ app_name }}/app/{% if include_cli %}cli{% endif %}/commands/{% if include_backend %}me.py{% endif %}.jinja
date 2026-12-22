@@ -1,0 +1,96 @@
+{%- set AppCls = python_package_name.replace('_', ' ').title().replace(' ', '') -%}
+"""`{{ app_name }} me ...` — your own profile through the {{ app_name }} API.
+
+Each command builds a payload, calls ``app.cli.operations.run`` (the same
+typed operations the MCP server uses), and renders the result. With the
+global ``--json`` flag, stdout is one JSON object: the operation output on
+success, or the failure envelope (``error_code`` + ``exit_code``) on error.
+Copy this file for your own resource; docs/add-a-resource.md lists the steps.
+"""
+
+from __future__ import annotations
+
+from typing import Any, NoReturn
+
+import typer
+from rich.markup import escape
+
+from app.cli import operations
+from app.cli.client import {{ AppCls }}ClientError, get_client
+from app.cli.output import console, emit_failure, render_json
+
+app = typer.Typer(
+    name="me",
+    help="Show or change your own profile. `me` alone is the same as `me show`.",
+    invoke_without_command=True,
+)
+
+
+# `--json` works before the group (`--json me show`) or after the command
+# (`me show --json`). A wrong flag position must not look like an auth error.
+JSON_OPTION = typer.Option(False, "--json", help="Emit one JSON object on stdout.")
+
+
+def _use_json(ctx: typer.Context, json_output: bool) -> bool:
+    return json_output or (ctx.obj or {}).get("json", False)
+
+
+def _run(ctx: typer.Context, op_id: str, payload: dict[str, Any], json_output: bool) -> None:
+    use_json = _use_json(ctx, json_output)
+    # None means "not given": drop it so the API keeps the stored value.
+    payload = {k: v for k, v in payload.items() if v is not None}
+    try:
+        # Validate first so bad input never reads credentials or the network.
+        operations.parse_input(op_id, payload)
+        result = operations.run(op_id, get_client(), payload)
+    except {{ AppCls }}ClientError as exc:
+        _fail(use_json, op_id, exc.exit_code, exc.error_code, exc.message)
+    if use_json:
+        render_json(result)
+    else:
+        console.print(result)
+
+
+def _fail(
+    use_json: bool, op_id: str, exit_code: int, error_code: str, message: str
+) -> NoReturn:
+    if use_json:
+        emit_failure(
+            app_slug="{{ app_name }}",
+            checkpoint=op_id,
+            exit_code=exit_code,
+            error_code=error_code,
+            error_message=message,
+        )
+    else:
+        console.print(f"[red]error ({error_code}):[/red] {escape(message)}")
+    raise typer.Exit(code=exit_code)
+
+
+@app.callback()
+def _default(ctx: typer.Context, json_output: bool = JSON_OPTION) -> None:
+    """Show or change your own profile."""
+    if ctx.invoked_subcommand is None:
+        _run(ctx, "me_get", {}, json_output)
+    elif json_output:
+        # `me --json update ...`: keep the flag for the subcommand.
+        ctx.ensure_object(dict)
+        ctx.obj["json"] = True
+
+
+@app.command("show")
+def show_me(ctx: typer.Context, json_output: bool = JSON_OPTION) -> None:
+    """Show your own profile: user ID and timezone."""
+    _run(ctx, "me_get", {}, json_output)
+
+
+@app.command("update")
+def update_me(
+    ctx: typer.Context,
+    timezone: str | None = typer.Option(
+        None, help="IANA timezone name, for example Europe/Paris."
+    ),
+    json_output: bool = JSON_OPTION,
+) -> None:
+    """Change your own profile (timezone)."""
+    _run(ctx, "me_update", {"timezone": timezone}, json_output)

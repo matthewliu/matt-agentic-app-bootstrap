@@ -388,14 +388,14 @@ async def test_issued_key_acts_as_the_person_who_approved(google, google_client)
     assert body["actor"] == me["user_id"] == OWNER
 
     key = body["key"]
-    made = await google_client.post("/api/items", json={"name": "by-cli"},
-                                    headers=_headers(key))
-    assert made.status_code == 201, made.text
-    as_friend = await google_client.get("/api/items", headers=_headers(key, FRIEND))
+    made = await google_client.patch("/api/me", json={"timezone": "Asia/Tokyo"},
+                                     headers=_headers(key))
+    assert made.status_code == 200, made.text
+    as_friend = await google_client.get("/api/me", headers=_headers(key, FRIEND))
     assert as_friend.status_code == 403
     assert as_friend.json() == {"detail": "actor_mismatch"}
-    listed = await google_client.get("/api/items")
-    assert [item["name"] for item in listed.json()] == ["by-cli"]
+    mine = await google_client.get("/api/me")
+    assert (mine.json()["user_id"], mine.json()["timezone"]) == (OWNER, "Asia/Tokyo")
 
 
 # ---------------------------------------------------------------------------
@@ -607,7 +607,7 @@ async def test_write_key_revokes_another_of_its_own_keys(configured, google_clie
     response = await google_client.delete(f"/auth/cli/keys/{other['key_id']}",
                                           headers=_headers(admin["key"]))
     assert response.status_code == 204, response.text
-    used = await google_client.get("/api/items", headers=_headers(other["key"]))
+    used = await google_client.get("/api/me", headers=_headers(other["key"]))
     assert used.status_code == 401
     assert used.json() == {"detail": "agent_credential_revoked"}
     again = await google_client.delete(f"/auth/cli/keys/{other['key_id']}",
@@ -622,7 +622,7 @@ async def test_signed_in_person_revokes_a_key_with_the_csrf_token(google, google
     response = await google_client.delete(f"/auth/cli/keys/{key['key_id']}",
                                           headers={"X-CSRF-Token": csrf})
     assert response.status_code == 204
-    assert (await google_client.get("/api/items", headers=_headers(key["key"]))).status_code == 401
+    assert (await google_client.get("/api/me", headers=_headers(key["key"]))).status_code == 401
 
 
 async def test_revoking_another_persons_key_is_not_found(configured, google_client,
@@ -637,7 +637,7 @@ async def test_revoking_another_persons_key_is_not_found(configured, google_clie
                                               headers=_headers(admin["key"]))
         assert response.status_code == 404, key_id
         assert response.json() == {"detail": "key_not_found"}
-    used = await google_client.get("/api/items", headers=_headers(friend["key"], FRIEND))
+    used = await google_client.get("/api/me", headers=_headers(friend["key"], FRIEND))
     assert used.status_code == 200
 
 
@@ -665,7 +665,7 @@ async def test_logout_revokes_a_read_key_itself(configured, google_client):
     read = await _login(google_client)
     response = await google_client.post("/auth/cli/logout", headers=_headers(read["key"]))
     assert response.status_code == 204, response.text
-    used = await google_client.get("/api/items", headers=_headers(read["key"]))
+    used = await google_client.get("/api/me", headers=_headers(read["key"]))
     assert used.status_code == 401
     assert used.json() == {"detail": "agent_credential_revoked"}
     again = await google_client.post("/auth/cli/logout", headers=_headers(read["key"]))
@@ -689,7 +689,7 @@ async def test_logout_checks_the_key_and_its_actor(configured, google_client):
     response = await google_client.post("/auth/cli/logout", headers=_headers(read["key"], FRIEND))
     assert response.status_code == 403
     assert response.json() == {"detail": "actor_mismatch"}
-    assert (await google_client.get("/api/items", headers=_headers(read["key"]))).status_code == 200
+    assert (await google_client.get("/api/me", headers=_headers(read["key"]))).status_code == 200
 
 
 async def test_logout_with_an_env_key_is_refused(configured, google_client, monkeypatch):
@@ -757,7 +757,7 @@ async def test_no_code_key_or_email_reaches_the_logs_or_the_database(
     body = (await _poll(google_client, started["device_code"])).json()
     await _poll(google_client, started["device_code"])
     key = body["key"]
-    await google_client.get("/api/items", headers=_headers(key))
+    await google_client.get("/api/me", headers=_headers(key))
     await google_client.get("/auth/cli/keys", headers=_headers(key))
     await google_client.post("/auth/cli/logout", headers=_headers(key))
 

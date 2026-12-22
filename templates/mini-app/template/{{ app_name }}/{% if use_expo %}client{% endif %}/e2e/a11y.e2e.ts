@@ -6,7 +6,7 @@
  * client navigation, the skip link, and keyboard focus.
  *
  * The backend is not running. Each test answers `/auth/session` and
- * `/api/items` in the browser, so the signed-in page renders with fixed data.
+ * `/api/me` in the browser, so the signed-in page renders with fixed data.
  */
 import AxeBuilder from "@axe-core/playwright";
 import { expect, test, type Page } from "@playwright/test";
@@ -20,8 +20,10 @@ async function signedIn(page: Page) {
   await page.route("**/auth/session", (route) =>
     route.fulfill({ json: { user_id: "google:1", email: "person@example.com", csrf_token: "t" } }),
   );
-  await page.route("**/api/items", (route) =>
-    route.fulfill({ json: [{ id: "a", name: "First item", description: null }] }),
+  await page.route("**/api/me", (route) =>
+    route.fulfill({
+      json: { user_id: "google:1", timezone: "UTC", created_at: "2026-01-01T00:00:00Z", updated_at: "2026-01-01T00:00:00Z" },
+    }),
   );
 }
 
@@ -59,7 +61,7 @@ for (const scheme of ["light", "dark"] as const) {
     test("signed-in home", async ({ page }) => {
       await signedIn(page);
       await page.goto("/home");
-      await expect(page.getByText("First item")).toBeVisible();
+      await expect(page.getByText("Signed in as person@example.com")).toBeVisible();
       await expectNoViolations(page);
     });
 
@@ -99,7 +101,7 @@ test.describe("page titles", () => {
     const landing = await page.title();
     await page.getByRole("link", { name: "Open the app" }).click();
     await expect(page).toHaveURL(/\/home$/);
-    await expect(page.getByText("First item")).toBeVisible();
+    await expect(page.getByText("Signed in as person@example.com")).toBeVisible();
     await expect(page).toHaveTitle(/^Home · /);
     expect(await page.title()).not.toBe(landing);
   });
@@ -107,8 +109,29 @@ test.describe("page titles", () => {
   test("the exported signed-in page is noindex and shows no user data", async ({ request }) => {
     const html = await (await request.get("/home")).text();
     expect(html).toMatch(/<meta name="robots" content="noindex/);
-    expect(html).not.toContain("First item");
     expect(html).not.toContain("@example.com");
+  });
+});
+
+test.describe("timezone sync", () => {
+  test.use({ timezoneId: "Europe/Paris" });
+
+  test("the signed-in home sends the browser timezone to GET /api/me", async ({ page }) => {
+    await page.route("**/auth/session", (route) =>
+      route.fulfill({ json: { user_id: "google:1", email: "person@example.com", csrf_token: "t" } }),
+    );
+    const sent: { method: string; timezone: string | null }[] = [];
+    // Register the route before the page loads, so the first request cannot miss it.
+    await page.route("**/api/me", (route) => {
+      sent.push({ method: route.request().method(), timezone: route.request().headers()["x-timezone"] ?? null });
+      return route.fulfill({
+        json: { user_id: "google:1", timezone: "UTC", created_at: "2026-01-01T00:00:00Z", updated_at: "2026-01-01T00:00:00Z" },
+      });
+    });
+    await page.goto("/home");
+    await page.waitForLoadState("networkidle");
+    // One GET on load, with the browser timezone.
+    expect(sent).toEqual([{ method: "GET", timezone: "Europe/Paris" }]);
   });
 });
 
@@ -167,18 +190,8 @@ test.describe("keyboard", () => {
   test("signed-in controls are reachable and show a focus ring", async ({ page }) => {
     await signedIn(page);
     await page.goto("/home");
-    await expect(page.getByText("First item")).toBeVisible();
-    const field = page.getByRole("textbox");
-    await field.focus();
-    await expect(field).toBeFocused();
-    // Add is disabled until the field has text.
-    await page.keyboard.type("Milk");
-    const add = page.getByRole("button", { name: "Add" });
-    // Add has a shadow before focus, so compare the two states.
-    const before = await focusStyle(add);
-    await page.keyboard.press("Tab");
-    await expect(add).toBeFocused();
-    expect(await focusStyle(add)).not.toBe(before);
+    await expect(page.getByText("Signed in as person@example.com")).toBeVisible();
+    await expectFocusChange(page, page.getByRole("button", { name: "Sign out" }));
   });
 
   test("the exported 404 page has a title without JavaScript", async ({ request }) => {

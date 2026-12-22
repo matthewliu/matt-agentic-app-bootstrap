@@ -55,7 +55,7 @@ FastAPI auto-generates interactive API docs:
 
 {% endif %}{% if include_backend %}## Backend logs
 
-The app writes one JSON log line for each HTTP response. It records the method, route template, status, duration, and a server-generated request ID. A route template looks like `/items/{id}`. This log does not include the actual item ID, query string, request body, or credentials.
+The app writes one JSON log line for each HTTP response. It records the method, route template, status, duration, and a server-generated request ID. A route template looks like `/api/notes/{note_id}`. This log does not include the actual ID, query string, request body, or credentials.
 
 Copy `X-Request-ID` from a response. Search for that ID in the {% if deploy_target == 'render' %}Render service's **Logs** page{% else %}Railway service logs{% endif %} or the local terminal. The error log includes the exception type and up to four file names and line numbers. The app returns a generic error message to the caller. Use `--no-access-log` when you start Uvicorn so its separate access log does not print raw URLs.
 {% if auth_provider == 'google' %}
@@ -69,7 +69,7 @@ An authenticated agent can report either the CLI or MCP label. The label is for 
 {% if use_expo %}
 A request from the website gets the `web` label. A request with the phone app's `mbl1.` credential gets the `mobile` label. The server sets a label only after the request's credential passes its check. Outside `/auth/mobile/`, the phone app's credential passes only on `/api/` routes whose handler is listed in `NATIVE_APP_OPERATIONS` (`app/auth/mobile.py`). A route that a recipe adds must be in that list to accept the phone app and get the `mobile` label.
 {% endif %}
-FastAPI records successful sign-ins, agent-key approvals, and sample Item actions with `app.telemetry.track()`. The server sends a fixed event name and request context. It leaves out Item contents, raw account IDs, and credentials. Server events need a telemetry secret and a configured receiver. A request with a Do Not Track or Global Privacy Control header sends no event.
+FastAPI records successful sign-ins, agent-key approvals, and profile changes with `app.telemetry.track()`. The server sends a fixed event name and request context. It leaves out the changed values, raw account IDs, and credentials. Server events need a telemetry secret and a configured receiver. A request with a Do Not Track or Global Privacy Control header sends no event.
 
 Umami is the default receiver. Set {% if use_file_config %}`provider = "off"` in `[analytics]`{% else %}`ANALYTICS_PROVIDER=off`{% endif %} to stop browser and server analytics. To add an event, register its fixed name in `APP_EVENTS`. Call `track(name, request=request)` after the action succeeds and any database write commits.
 {% endif %}
@@ -385,9 +385,9 @@ The diagrams are in `docs/diagrams/`. Each `.svg` file has an `.html` source tha
 
 ![How the API decides who you are: if sign-in settings are missing the API returns 503; if an Authorization header is present only a valid agent key passes; otherwise a valid session cookie is needed, and a write also needs a matching CSRF token.](docs/diagrams/auth-decision.svg){% endif %}
 
-{% endif %}{% if include_db %}The app starts with two tables. `user_profiles` has one row for each person. `items` is a sample table: replace it or add your own. The API takes `user_id` from sign-in, never from the request body, and each query filters by it.{% if use_expo %} Phone app sign-in adds `mobile_auth_codes` and `mobile_sessions` (migrations `003` and `004`). They hold only hashes of codes and credentials.{% endif %}
+{% endif %}{% if include_db %}The app starts with one data table. `user_profiles` has one row for each person, and `/api/me` reads and changes it. Add your own tables with the checklist in [docs/add-a-resource.md](docs/add-a-resource.md). The API takes `user_id` from sign-in, never from the request body, and each query filters by it.{% if use_expo %} Phone app sign-in adds `mobile_auth_codes` and `mobile_sessions` (migrations `003` and `004`). They hold only hashes of codes and credentials.{% endif %}
 
-![Starting data model: user_profiles has one row per person, keyed by user_id such as google:1234567890; items has many rows per person, linked by user_id.](docs/diagrams/data-model.svg)
+![Starting data model: user_profiles has one row per person, keyed by user_id such as google:1234567890; each table that you add, such as notes, has many rows per person, linked by user_id.](docs/diagrams/data-model.svg)
 
 {% endif %}{% if use_expo and include_db %}On your computer, run the backend, Postgres in Docker, and the Expo dev server. Set the backend's app base URL and `EXPO_PUBLIC_API_URL` both to `http://localhost:8081`. Open the website at http://localhost:8081. The iOS simulator or the Android emulator uses the same address.
 
@@ -411,22 +411,19 @@ This app has a CLI (`{{ app_name }}`) and an MCP server (`{{ app_name }}-mcp`). 
 
 | Operation ID | CLI | MCP tool | Access |
 |---|---|---|---|
-| `items_list` | `{{ app_name }} items list` | yes | read |
-| `items_get` | `{{ app_name }} items get <id>` | yes | read |
-| `items_create` | `{{ app_name }} items create --name <name>` | only with writes turned on | write |
-| `items_update` | `{{ app_name }} items update <id> --name <name>` | only with writes turned on | write |
-| `items_delete` | `{{ app_name }} items delete <id> --yes` | never | destructive |
+| `me_get` | `{{ app_name }} me` or `{{ app_name }} me show` | yes | read |
+| `me_update` | `{{ app_name }} me update --timezone <zone>` | only with writes turned on | write |
 
-The operation ID is also the FastAPI `operationId` on the route. `{{ app_name }} agent-context --json` lists every operation with its input and output JSON Schema.
+The operation ID is also the FastAPI `operationId` on the route. To add operations for your own data, follow [docs/add-a-resource.md](docs/add-a-resource.md). `{{ app_name }} agent-context --json` lists every operation with its input and output JSON Schema.
 
 ### Rules
 
 - The CLI and the MCP server act for one user, {% if GOOGLE_MODE %}the person who approved `{{ app_name }} login` (or `{{ APP_UPPER }}_USER_SUB` when set){% endif %}. No command or tool takes a user argument.
-- The MCP server offers read tools only. Set `{{ APP_UPPER }}_MCP_ALLOW_WRITES=true` where the server runs to add `items_create` and `items_update`.
-- Turn on writes only when the user controls all item text. Text inside returned items can influence the write calls that a model makes.
+- The MCP server offers read tools only. Set `{{ APP_UPPER }}_MCP_ALLOW_WRITES=true` where the server runs to add `me_update`.
+- Turn on writes only when the user controls all text that the tools return. Text inside returned data can influence the write calls that a model makes.
 - The read-only default limits what the MCP host is offered. It is not server-side authorization. Anyone who holds the credential can call the API directly.
 {% if GOOGLE_MODE %}- The server enforces the agent key's scope. A read-only key cannot write.
-{% endif %}- `items delete` needs `--yes`. Options that you leave out are not sent, so `items update <id> --name X` keeps the description.
+{% endif %}- Options that you leave out are not sent, so the server keeps those values. A delete command that you add needs `--yes`.
 - With `--json`, the CLI prints one JSON object. On failure it prints `{"status": "failed", "error_code": ..., "exit_code": ...}`.
 - An MCP tool error reads `Error executing tool <tool>: <error_code>: <message>`.
 - Error messages never contain a token, a secret, or an agent key.

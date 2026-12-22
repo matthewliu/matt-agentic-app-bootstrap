@@ -1,4 +1,4 @@
-"""Rendering tests for the generated CLI operations, items commands, and MCP server.
+"""Rendering tests for the generated CLI operations, `me` commands, and MCP server.
 
 These check what each template variant renders. Behavior is tested inside
 the generated app (``tests/unit/test_cli_operations.py`` and
@@ -41,7 +41,7 @@ def render(tmp_path: Path, variant: str = "full", **extra) -> Path:
 MCP_FILES = [
     "app/mcp_server/__init__.py",
     "app/mcp_server/server.py",
-    "app/cli/commands/items.py",
+    "app/cli/commands/me.py",
     "tests/unit/test_cli_operations.py",
     "tests/unit/test_mcp_server.py",
 ]
@@ -55,8 +55,8 @@ def test_backend_variants_render_cli_and_mcp(tmp_path, variant):
     pyproject = (app_dir / "pyproject.toml").read_text()
     assert f'{APP}-mcp = "app.mcp_server:main"' in pyproject
     assert 'mcp = ["mcp>=2.3,<3"]' in pyproject
-    routes = (app_dir / "app/routes/items.py").read_text()
-    for op_id in ("items_list", "items_get", "items_create", "items_update", "items_delete"):
+    routes = (app_dir / "app/routes/me.py").read_text()
+    for op_id in ("me_get", "me_update"):
         assert f'operation_id="{op_id}"' in routes
 
 
@@ -123,4 +123,4 @@ async def test_rendered_mcp_server_is_read_only_by_default(imported_mcp):
 
     async with Client(imported_mcp.build_server()) as c:
         names = {t.name for t in (await c.list_tools()).tools}
-    assert names == {"items_list", "items_get"}
+    assert names == {"me_get"}

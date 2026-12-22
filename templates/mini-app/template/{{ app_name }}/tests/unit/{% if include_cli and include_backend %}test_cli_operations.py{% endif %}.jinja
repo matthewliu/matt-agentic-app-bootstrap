@@ -1,6 +1,6 @@
 {%- set AppCls = python_package_name.replace('_', ' ').title().replace(' ', '') -%}
 {%- set APP_UPPER = app_name.replace('-', '_').upper() -%}
-"""Tests for the CLI client, the shared operations, and the `items` commands.
+"""Tests for the CLI client, the shared operations, and the `me` commands.
 
 Every request goes to an ``httpx.MockTransport``. No network, no real
 credentials: the token and agent key below are dummies.
@@ -9,10 +9,10 @@ credentials: the token and agent key below are dummies.
 import ast
 import inspect
 import json
-import uuid
 
 import httpx
 import pytest
+from pydantic import BaseModel, ConfigDict
 from typer.testing import CliRunner
 
 from app.cli import client as client_mod
@@ -22,18 +22,16 @@ from app.cli.client import (
     {{ AppCls }}Client,
     {{ AppCls }}ClientError,
 )
-from app.cli.commands import items as items_cmd
+from app.cli.commands import me as me_cmd
 from app.cli.main import app as cli_app
 from app.main import app as api_app
 
 DUMMY_TOKEN = "dummy-access-token-0123456789"
 DUMMY_AGENT_KEY = "agk.cli-test." + "A" * 43
 ACTOR = "user-1"
-ITEM_ID = "3f8c2d1e-5b6a-4c7d-8e9f-0a1b2c3d4e5f"
-ITEM = {
-    "id": ITEM_ID,
-    "name": "First",
-    "description": "kept",
+PROFILE = {
+    "user_id": "google:1234",
+    "timezone": "Europe/Paris",
     "created_at": "2026-11-10T00:00:00Z",
     "updated_at": "2026-11-10T00:00:00Z",
 }
@@ -239,8 +237,8 @@ class TestClientRequests:
         assert {{ AppCls }}Client.ACTOR_SUB_HEADER.lower() == middleware.ACTOR_SUB_HEADER.lower()
 
     def test_sends_bearer_and_actor_headers(self):
-        rec = Recorder(httpx.Response(200, json=[]))
-        make_client(rec).get("/api/items")
+        rec = Recorder(httpx.Response(200, json=PROFILE))
+        make_client(rec).get("/api/me")
         sent = rec.requests[0]
         assert sent.headers["Authorization"] == f"Bearer {DUMMY_TOKEN}"
         assert sent.headers[{{ AppCls }}Client.ACTOR_SUB_HEADER] == ACTOR
@@ -262,7 +260,7 @@ class TestClientRequests:
     def test_server_detail_becomes_error_code(self, status, detail):
         rec = Recorder(httpx.Response(status, json={"detail": detail}))
         with pytest.raises({{ AppCls }}ClientError) as exc:
-            make_client(rec, FakeTokens(refreshable=False)).get("/api/items")
+            make_client(rec, FakeTokens(refreshable=False)).get("/api/me")
         assert exc.value.error_code == detail
         assert exc.value.status_code == status
         assert exc.value.exit_code == (2 if status == 401 else 3)
@@ -270,26 +268,26 @@ class TestClientRequests:
     def test_detail_with_newline_is_not_an_error_code(self):
         rec = Recorder(httpx.Response(403, json={"detail": "actor_mismatch\n"}))
         with pytest.raises({{ AppCls }}ClientError) as exc:
-            make_client(rec, FakeTokens(refreshable=False)).get("/api/items")
+            make_client(rec, FakeTokens(refreshable=False)).get("/api/me")
         assert exc.value.error_code == "forbidden"
 
     def test_free_text_detail_falls_back_to_status_code(self):
         rec = Recorder(httpx.Response(404, json={"detail": "Not found"}))
         with pytest.raises({{ AppCls }}ClientError) as exc:
-            make_client(rec).get("/api/items/x")
+            make_client(rec).get("/api/no-such-route")
         assert exc.value.error_code == "not_found"
 
     def test_static_key_is_not_retried_on_401(self):
         rec = Recorder(httpx.Response(401, json={"detail": "invalid_agent_credential"}))
         with pytest.raises({{ AppCls }}ClientError):
-            make_client(rec, FakeTokens(refreshable=False)).get("/api/items")
+            make_client(rec, FakeTokens(refreshable=False)).get("/api/me")
         assert len(rec.requests) == 1
 
     def test_refreshable_token_is_retried_once_on_401(self):
         tokens = FakeTokens(refreshable=True)
         rec = Recorder(httpx.Response(401, json={"detail": "expired"}))
         with pytest.raises({{ AppCls }}ClientError) as exc:
-            make_client(rec, tokens).get("/api/items")
+            make_client(rec, tokens).get("/api/me")
         assert len(rec.requests) == 2
         assert tokens.invalidated == 1
         assert exc.value.error_code == "expired"
@@ -301,7 +299,7 @@ class TestClientRequests:
         body = "x" * padding + f"{secret} rejected"
         rec = Recorder(httpx.Response(400, text=body))
         with pytest.raises({{ AppCls }}ClientError) as exc:
-            make_client(rec, FakeTokens(token=secret)).get("/api/items")
+            make_client(rec, FakeTokens(token=secret)).get("/api/me")
         assert secret[:10] not in exc.value.message
         assert secret[:10] not in str(exc.value)
 
@@ -310,7 +308,7 @@ class TestClientRequests:
             raise httpx.ConnectError("refused", request=request)
 
         with pytest.raises({{ AppCls }}ClientError) as exc:
-            make_client(boom).get("/api/items")
+            make_client(boom).get("/api/me")
         assert exc.value.exit_code == 4
         assert exc.value.error_code == "network_error"
 
@@ -332,15 +330,16 @@ class TestOperationsContract:
         for op in operations.OPERATIONS.values():
             assert by_id.get(op.id) == (op.method, op.path), op.id
 
-    def test_list_limits_match_the_route(self):
+    def test_update_limits_match_the_route(self):
         spec = api_app.openapi()
-        params = {
-            p["name"]: p["schema"] for p in spec["paths"]["/api/items"]["get"]["parameters"]
-        }
-        model = operations.ItemsListInput.model_json_schema()["properties"]
-        assert params["skip"]["minimum"] == model["skip"]["minimum"]
-        assert params["limit"]["minimum"] == model["limit"]["minimum"]
-        assert params["limit"]["maximum"] == model["limit"]["maximum"]
+        body = spec["paths"]["/api/me"]["patch"]["requestBody"]["content"]["application/json"]
+        ref = body["schema"]["$ref"].rsplit("/", 1)[-1]
+        route = spec["components"]["schemas"][ref]["properties"]["timezone"]
+        model = operations.MeUpdateInput.model_json_schema()["properties"]["timezone"]
+        max_length = lambda s: next(  # noqa: E731
+            b["maxLength"] for b in s.get("anyOf", [s]) if "maxLength" in b
+        )
+        assert max_length(route) == max_length(model) == 50
 
     def test_operations_never_touch_the_database(self):
         tree = ast.parse(inspect.getsource(operations))
@@ -353,64 +352,155 @@ class TestOperationsContract:
         forbidden = {m for m in imported if m.startswith(("app.db", "app.services", "sqlalchemy"))}
         assert forbidden == set()
 
-    def test_delete_is_never_an_mcp_tool(self):
-        assert operations.OPERATIONS["items_delete"].mcp_tool is False
-        assert operations.OPERATIONS["items_delete"].access == "destructive"
+    def test_a_destructive_operation_is_never_an_mcp_tool(self):
+        # Holds for every operation an app adds later.
+        for op in operations.OPERATIONS.values():
+            if op.access == "destructive":
+                assert op.mcp_tool is False, op.id
 
     def test_describe_lists_schemas(self):
         described = {d["id"]: d for d in operations.describe()}
+        # Your own operations appear here too (docs/add-a-resource.md).
         assert set(described) == set(operations.OPERATIONS)
-        assert described["items_list"]["input_schema"]["properties"]["limit"]["maximum"] == 100
-        assert described["items_list"]["mcp_exposure"] == "default"
-        assert described["items_create"]["mcp_exposure"] == "opt_in"
-        assert described["items_delete"]["mcp_exposure"] == "never"
-        assert "items" in described["items_list"]["output_schema"]["properties"]
+        assert {"me_get", "me_update"} <= set(described)
+        assert described["me_get"]["mcp_exposure"] == "default"
+        assert described["me_update"]["mcp_exposure"] == "opt_in"
+        assert described["me_update"]["method"] == "PATCH"
+        assert described["me_get"]["input_schema"]["properties"] == {}
+        assert "timezone" in described["me_update"]["input_schema"]["properties"]
+        assert "user_id" in described["me_get"]["output_schema"]["properties"]
 
 
 class TestOperationsRun:
     @pytest.mark.parametrize(
         ("op_id", "payload"),
         [
-            ("items_list", {"limit": 0}),
-            ("items_list", {"limit": 5, "user_id": "someone-else"}),
-            ("items_get", {"item_id": "../../admin"}),
-            ("items_update", {"item_id": ITEM_ID}),
-            ("items_update", {"item_id": ITEM_ID, "name": None}),
-            ("items_create", {"name": ""}),
+            ("me_get", {"user_id": "someone-else"}),
+            ("me_update", {}),
+            ("me_update", {"timezone": None}),
+            ("me_update", {"timezone": "Not/AZone"}),
+            ("me_update", {"timezone": "../../etc/passwd"}),
+            ("me_update", {"timezone": "UTC", "user_id": "someone-else"}),
         ],
     )
     def test_invalid_input_sends_nothing(self, op_id, payload):
-        rec = Recorder(httpx.Response(200, json=ITEM))
+        rec = Recorder(httpx.Response(200, json=PROFILE))
         with pytest.raises({{ AppCls }}ClientError) as exc:
             operations.run(op_id, make_client(rec), payload)
         assert exc.value.exit_code == 1
         assert exc.value.error_code == "invalid_input"
         assert rec.requests == []
 
-    def test_list_wraps_items_and_sends_query(self):
-        rec = Recorder(httpx.Response(200, json=[ITEM]))
-        out = operations.run("items_list", make_client(rec), {"limit": 5})
-        assert out["items"][0]["id"] == ITEM_ID
-        assert rec.requests[0].url.params["limit"] == "5"
-        assert rec.requests[0].url.params["skip"] == "0"
+    def test_get_sends_no_query(self):
+        rec = Recorder(httpx.Response(200, json=PROFILE))
+        out = operations.run("me_get", make_client(rec), {})
+        assert out["user_id"] == "google:1234"
+        assert rec.requests[0].method == "GET"
+        assert rec.requests[0].url.path == "/api/me"
+        assert rec.requests[0].url.query == b""
 
-    def test_update_sends_only_given_fields(self):
-        rec = Recorder(httpx.Response(200, json=ITEM))
-        operations.run("items_update", make_client(rec), {"item_id": ITEM_ID, "name": "New"})
-        assert json.loads(rec.requests[0].content) == {"name": "New"}
-        assert rec.requests[0].url.path == f"/api/items/{ITEM_ID}"
-
-    def test_delete_returns_a_typed_result(self):
-        rec = Recorder(httpx.Response(204))
-        out = operations.run("items_delete", make_client(rec), {"item_id": ITEM_ID})
-        assert out == {"deleted": True, "item_id": ITEM_ID}
-        assert rec.requests[0].method == "DELETE"
+    def test_update_sends_a_patch_with_only_given_fields(self):
+        rec = Recorder(httpx.Response(200, json=PROFILE))
+        out = operations.run("me_update", make_client(rec), {"timezone": "Europe/Paris"})
+        assert rec.requests[0].method == "PATCH"
+        assert rec.requests[0].url.path == "/api/me"
+        assert json.loads(rec.requests[0].content) == {"timezone": "Europe/Paris"}
+        assert out["timezone"] == "Europe/Paris"
 
     def test_unexpected_response_is_invalid_response(self):
         rec = Recorder(httpx.Response(200, json={"surprise": True}))
         with pytest.raises({{ AppCls }}ClientError) as exc:
-            operations.run("items_get", make_client(rec), {"item_id": ITEM_ID})
+            operations.run("me_get", make_client(rec), {})
         assert exc.value.error_code == "invalid_response"
+
+
+class _Page(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    skip: int = 0
+    limit: int = 50
+
+
+class _ThingId(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    thing_id: str
+
+
+class _ThingRename(_ThingId):
+    name: str
+
+
+class _Thing(BaseModel):
+    id: str
+    name: str
+
+
+class _Things(BaseModel):
+    things: list[dict]
+
+
+class _Deleted(BaseModel):
+    deleted: bool
+    thing_id: str
+
+
+class TestRunForAddedResources:
+    """`run()` paths that no Bootstrap operation uses yet, through test-only operations."""
+
+    @pytest.fixture(autouse=True)
+    def things(self, monkeypatch):
+        for op in (
+            operations.Operation(
+                id="things_list", summary="t", method="GET", path="/api/things",
+                input_model=_Page, output_model=_Things, access="read",
+                mcp_tool=True, list_key="things",
+            ),
+            operations.Operation(
+                id="things_rename", summary="t", method="PUT", path="/api/things/{thing_id}",
+                input_model=_ThingRename, output_model=_Thing, access="write",
+                mcp_tool=False, path_params=("thing_id",),
+            ),
+            operations.Operation(
+                id="things_delete", summary="t", method="DELETE", path="/api/things/{thing_id}",
+                input_model=_ThingId, output_model=_Deleted, access="destructive",
+                mcp_tool=False, path_params=("thing_id",),
+            ),
+        ):
+            monkeypatch.setitem(operations.OPERATIONS, op.id, op)
+
+    def test_a_bare_list_is_wrapped_under_its_key(self):
+        rec = Recorder(httpx.Response(200, json=[{"id": "a"}]))
+        assert operations.run("things_list", make_client(rec), {}) == {"things": [{"id": "a"}]}
+
+    def test_a_list_sends_given_and_default_query_values(self):
+        rec = Recorder(httpx.Response(200, json=[]))
+        operations.run("things_list", make_client(rec), {"limit": 5})
+        assert rec.requests[0].url.params["limit"] == "5"
+        assert rec.requests[0].url.params["skip"] == "0"
+
+    def test_a_path_value_stays_out_of_the_body(self):
+        rec = Recorder(httpx.Response(200, json={"id": "a1", "name": "New"}))
+        operations.run("things_rename", make_client(rec), {"thing_id": "a1", "name": "New"})
+        assert rec.requests[0].method == "PUT"
+        assert rec.requests[0].url.path == "/api/things/a1"
+        assert json.loads(rec.requests[0].content) == {"name": "New"}
+
+    def test_describe_never_offers_a_destructive_operation_to_mcp(self):
+        described = {d["id"]: d for d in operations.describe()}
+        assert described["things_delete"]["mcp_exposure"] == "never"
+        assert described["things_list"]["mcp_exposure"] == "default"
+        assert described["things_rename"]["mcp_exposure"] == "never"
+
+    def test_delete_returns_a_typed_result(self):
+        rec = Recorder(httpx.Response(204))
+        out = operations.run("things_delete", make_client(rec), {"thing_id": "a1"})
+        assert out == {"deleted": True, "thing_id": "a1"}
+        assert rec.requests[0].method == "DELETE"
+        assert rec.requests[0].url.path == "/api/things/a1"
+
+    def test_a_path_value_cannot_leave_its_segment(self):
+        rec = Recorder(httpx.Response(204))
+        operations.run("things_delete", make_client(rec), {"thing_id": "../../admin"})
+        assert rec.requests[0].url.raw_path == b"/api/things/..%2F..%2Fadmin"
 
 
 # ---------------------------------------------------------------------------
@@ -424,69 +514,70 @@ runner = CliRunner()
 def fake_api(monkeypatch):
     def _install(*responses):
         rec = Recorder(*responses)
-        monkeypatch.setattr(items_cmd, "get_client", lambda: make_client(rec))
+        monkeypatch.setattr(me_cmd, "get_client", lambda: make_client(rec))
         return rec
 
     return _install
 
 
-class TestItemsCommands:
-    def test_list_json(self, fake_api):
-        rec = fake_api(httpx.Response(200, json=[ITEM]))
-        result = runner.invoke(cli_app, ["--json", "items", "list", "--limit", "5"])
+class TestMeCommands:
+    @pytest.mark.parametrize(
+        "argv",
+        [
+            ["--json", "me"],
+            ["--json", "me", "show"],
+            ["me", "--json"],
+            ["me", "show", "--json"],
+        ],
+    )
+    def test_show_json(self, fake_api, argv):
+        rec = fake_api(httpx.Response(200, json=PROFILE))
+        result = runner.invoke(cli_app, argv)
         assert result.exit_code == 0, result.output
-        assert json.loads(result.stdout)["items"][0]["id"] == ITEM_ID
-        assert rec.requests[0].url.params["limit"] == "5"
+        assert json.loads(result.stdout)["user_id"] == "google:1234"
+        assert rec.requests[0].method == "GET"
 
-    def test_json_flag_after_the_command(self, fake_api):
-        fake_api(httpx.Response(200, json=[ITEM]))
-        result = runner.invoke(cli_app, ["items", "list", "--json"])
+    @pytest.mark.parametrize(
+        "argv",
+        [
+            ["--json", "me", "update", "--timezone", "Europe/Paris"],
+            ["me", "update", "--timezone", "Europe/Paris", "--json"],
+            ["me", "--json", "update", "--timezone", "Europe/Paris"],
+        ],
+    )
+    def test_update_json(self, fake_api, argv):
+        rec = fake_api(httpx.Response(200, json=PROFILE))
+        result = runner.invoke(cli_app, argv)
         assert result.exit_code == 0, result.output
-        assert json.loads(result.stdout)["items"][0]["id"] == ITEM_ID
+        assert json.loads(result.stdout)["timezone"] == "Europe/Paris"
+        assert rec.requests[0].method == "PATCH"
+        assert json.loads(rec.requests[0].content) == {"timezone": "Europe/Paris"}
 
-    def test_delete_refusal_honors_trailing_json_flag(self, fake_api):
-        fake_api(httpx.Response(204))
-        result = runner.invoke(cli_app, ["items", "delete", ITEM_ID, "--json"])
-        assert result.exit_code == 1
-        assert json.loads(result.stdout)["error_code"] == "confirmation_required"
-
-    def test_update_with_name_only_keeps_description(self, fake_api):
-        rec = fake_api(httpx.Response(200, json=ITEM))
-        result = runner.invoke(cli_app, ["--json", "items", "update", ITEM_ID, "--name", "New"])
-        assert result.exit_code == 0, result.output
-        assert json.loads(rec.requests[0].content) == {"name": "New"}
-
-    def test_delete_needs_yes(self, fake_api):
-        rec = fake_api(httpx.Response(204))
-        result = runner.invoke(cli_app, ["--json", "items", "delete", ITEM_ID])
-        assert result.exit_code == 1
-        assert json.loads(result.stdout)["error_code"] == "confirmation_required"
-        assert rec.requests == []
-
-    def test_delete_with_yes(self, fake_api):
-        fake_api(httpx.Response(204))
-        result = runner.invoke(cli_app, ["--json", "items", "delete", ITEM_ID, "--yes"])
-        assert result.exit_code == 0, result.output
-        assert json.loads(result.stdout) == {"deleted": True, "item_id": ITEM_ID}
-
-    def test_bad_id_exits_1(self, fake_api):
-        rec = fake_api(httpx.Response(200, json=ITEM))
-        result = runner.invoke(cli_app, ["--json", "items", "get", "not-a-uuid"])
+    def test_update_with_nothing_to_change_exits_1(self, fake_api):
+        rec = fake_api(httpx.Response(200, json=PROFILE))
+        result = runner.invoke(cli_app, ["--json", "me", "update"])
         assert result.exit_code == 1
         assert json.loads(result.stdout)["error_code"] == "invalid_input"
         assert rec.requests == []
 
-    def test_not_found_json_envelope(self, fake_api):
-        fake_api(httpx.Response(404, json={"detail": "Not found"}))
-        result = runner.invoke(cli_app, ["--json", "items", "get", str(uuid.uuid4())])
+    def test_bad_timezone_exits_1(self, fake_api):
+        rec = fake_api(httpx.Response(200, json=PROFILE))
+        result = runner.invoke(cli_app, ["--json", "me", "update", "--timezone", "Mars/Base"])
+        assert result.exit_code == 1
+        assert json.loads(result.stdout)["error_code"] == "invalid_input"
+        assert rec.requests == []
+
+    def test_read_only_key_json_envelope(self, fake_api):
+        fake_api(httpx.Response(403, json={"detail": "missing_scope"}))
+        result = runner.invoke(cli_app, ["--json", "me", "update", "--timezone", "UTC"])
         assert result.exit_code == 3
         envelope = json.loads(result.stdout)
         assert envelope["status"] == "failed"
-        assert envelope["error_code"] == "not_found"
-        assert envelope["checkpoint"] == "items_get"
+        assert envelope["error_code"] == "missing_scope"
+        assert envelope["checkpoint"] == "me_update"
 
     def test_missing_config_exits_5(self):
-        result = runner.invoke(cli_app, ["--json", "items", "list"])
+        result = runner.invoke(cli_app, ["--json", "me"])
         assert result.exit_code == 5
         assert json.loads(result.stdout)["error_code"] == "misconfigured"
 
@@ -498,5 +589,7 @@ class TestAgentContext:
         assert result.exit_code == 0, result.output
         envelope = json.loads(result.stdout)
         ids = {op["id"] for op in envelope["operations"]}
-        assert {"items_list", "items_get", "items_create", "items_update", "items_delete"} <= ids
+        assert {"me_get", "me_update"} <= ids
+        commands = {c["name"] for c in envelope["commands"]}
+        assert {"me show", "me update"} <= commands
         assert envelope["auth"]["required_env_vars"]

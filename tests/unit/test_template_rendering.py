@@ -1,6 +1,8 @@
 """Tests for template rendering with different variable combinations."""
 
+import ast
 import subprocess
+from pathlib import Path
 
 
 class TestRenderDefault:
@@ -64,7 +66,7 @@ class TestRenderDefault:
         assert "async def get_db" in content
 
     def test_db_models_exists(self, copier_copy):
-        """Generated app includes db models with Item."""
+        """Generated app includes db models."""
         result_dir = copier_copy(include_frontend=False)
         assert (result_dir / "app" / "db" / "models.py").exists()
 
@@ -79,11 +81,12 @@ class TestRenderDefault:
         )
         assert result.returncode == 0, f"models.py compile error: {result.stderr}"
 
-    def test_db_models_has_item(self, copier_copy):
-        """Generated models include Item class."""
+    def test_db_models_have_no_sample_table(self, copier_copy):
+        """Generated models have the profile table and no sample Item table."""
         result_dir = copier_copy(include_frontend=False)
         content = (result_dir / "app" / "db" / "models.py").read_text()
-        assert "class Item" in content
+        assert "class UserProfile" in content
+        assert "class Item" not in content
 
     def test_alembic_ini_exists(self, copier_copy):
         """Generated app includes alembic.ini."""
@@ -123,12 +126,13 @@ class TestRenderDefault:
         )
         assert result.returncode == 0, f"001_initial.py compile error: {result.stderr}"
 
-    def test_initial_migration_creates_items_table(self, copier_copy):
-        """Initial migration creates the items table."""
+    def test_initial_migration_creates_only_the_profile_table(self, copier_copy):
+        """Initial migration creates user_profiles and never creates or drops items."""
         result_dir = copier_copy(include_frontend=False)
         migration = result_dir / "app" / "db" / "migrations" / "versions" / "001_initial.py"
         content = migration.read_text()
-        assert '"items"' in content
+        assert '"user_profiles"' in content
+        assert '"items"' not in content
         assert "def upgrade" in content
         assert "def downgrade" in content
 
@@ -150,106 +154,94 @@ class TestRenderDefault:
         assert "logto" not in content.lower()
 
 
-class TestCrudResource:
-    """Test sample CRUD resource template files."""
+class TestNoSampleResource:
+    """A new app has `/api/me` and the "Add a resource" guide, not a sample resource."""
 
-    def test_items_router_compiles(self, copier_copy):
-        """Generated items.py is valid Python."""
+    def test_no_items_files(self, copier_copy):
         result_dir = copier_copy(include_frontend=False)
-        items_py = result_dir / "app" / "routes" / "items.py"
+        for path in (
+            "app/routes/items.py",
+            "app/models/item.py",
+            "app/services/item_service.py",
+            "app/cli/commands/items.py",
+            "tests/integration/test_items_api.py",
+            "tests/unit/test_item_service.py",
+        ):
+            assert not (result_dir / path).exists(), path
+
+    def test_me_router_compiles(self, copier_copy):
+        result_dir = copier_copy(include_frontend=False)
+        me_py = result_dir / "app" / "routes" / "me.py"
         result = subprocess.run(
-            ["python3", "-m", "py_compile", str(items_py)],
+            ["python3", "-m", "py_compile", str(me_py)],
             capture_output=True,
             text=True,
         )
-        assert result.returncode == 0, f"items.py compile error: {result.stderr}"
+        assert result.returncode == 0, f"me.py compile error: {result.stderr}"
 
-    def test_items_router_has_crud_endpoints(self, copier_copy):
-        """Generated items router has all CRUD operations."""
+    def test_me_routes_take_the_user_from_sign_in(self, copier_copy):
         result_dir = copier_copy(include_frontend=False)
-        content = (result_dir / "app" / "routes" / "items.py").read_text()
-        assert "async def list_items" in content
-        assert "async def create_item" in content
-        assert "async def get_item" in content
-        assert "async def update_item" in content
-        assert "async def delete_item" in content
+        content = (result_dir / "app" / "routes" / "me.py").read_text()
+        assert '@router.get("/me"' in content
+        assert '@router.patch("/me"' in content
+        assert 'operation_id="me_get"' in content
+        assert 'operation_id="me_update"' in content
+        assert content.count("Depends(get_or_create_user_profile)") == 2
+        main = (result_dir / "app" / "main.py").read_text()
+        assert 'app.include_router(me.router, prefix="/api")' in main
 
-    def test_items_router_has_auth(self, copier_copy):
-        """All CRUD routes require auth via get_or_create_user_profile."""
-        result_dir = copier_copy(include_frontend=False)
-        content = (result_dir / "app" / "routes" / "items.py").read_text()
-        assert "get_or_create_user_profile" in content
-        assert "Depends(get_or_create_user_profile)" in content
+    def test_new_expo_app_lists_only_the_profile_routes_for_the_phone_app(self, copier_copy):
+        """A new app opens exactly /api/me to the phone app's credential.
 
-    def test_items_router_has_correct_status_codes(self, copier_copy):
-        """CRUD routes use correct HTTP status codes."""
-        result_dir = copier_copy(include_frontend=False)
-        content = (result_dir / "app" / "routes" / "items.py").read_text()
-        assert "status_code=201" in content  # create
-        assert "status_code=204" in content  # delete
-
-    def test_pydantic_models_exist(self, copier_copy):
-        """Generated app includes Pydantic item models."""
-        result_dir = copier_copy(include_frontend=False)
-        assert (result_dir / "app" / "models" / "item.py").exists()
-
-    def test_pydantic_models_compile(self, copier_copy):
-        """Generated Pydantic models are valid Python."""
-        result_dir = copier_copy(include_frontend=False)
-        item_py = result_dir / "app" / "models" / "item.py"
-        result = subprocess.run(
-            ["python3", "-m", "py_compile", str(item_py)],
-            capture_output=True,
-            text=True,
+        The generated app's own test checks only that these two stay listed,
+        because a recipe may add handlers. Widening the default is a security change.
+        """
+        result_dir = copier_copy(include_frontend=True)
+        tree = ast.parse((result_dir / "app" / "auth" / "mobile.py").read_text())
+        listed = next(
+            node.value for node in tree.body
+            if isinstance(node, ast.Assign)
+            and any(getattr(t, "id", None) == "NATIVE_APP_OPERATIONS" for t in node.targets)
         )
-        assert result.returncode == 0, f"item.py compile error: {result.stderr}"
+        assert ast.literal_eval(listed.args[0]) == {
+            "app.routes.me:get_me",
+            "app.routes.me:update_me",
+        }
 
-    def test_pydantic_models_has_classes(self, copier_copy):
-        """Pydantic models include Create, Update, and Response classes."""
-        result_dir = copier_copy(include_frontend=False)
-        content = (result_dir / "app" / "models" / "item.py").read_text()
-        assert "class ItemCreate" in content
-        assert "class ItemUpdate" in content
-        assert "class ItemResponse" in content
+    def test_copier_update_warns_before_it_removes_items_code(self):
+        """`copier update` deletes an old app's Items code, even edited files."""
+        import yaml
 
-    def test_service_exists(self, copier_copy):
-        """Generated app includes item service."""
-        result_dir = copier_copy(include_frontend=False)
-        assert (result_dir / "app" / "services" / "item_service.py").exists()
-
-    def test_service_compiles(self, copier_copy):
-        """Generated item service is valid Python."""
-        result_dir = copier_copy(include_frontend=False)
-        service = result_dir / "app" / "services" / "item_service.py"
-        result = subprocess.run(
-            ["python3", "-m", "py_compile", str(service)],
-            capture_output=True,
-            text=True,
+        cfg = yaml.safe_load(
+            (Path(__file__).parents[2] / "templates" / "mini-app" / "copier.yml").read_text()
         )
-        assert result.returncode == 0, f"item_service.py compile error: {result.stderr}"
+        before = cfg["_message_before_update"]
+        after = cfg["_message_after_update"]
+        assert "REMOVES the Items code" in before
+        assert "rows stay in the database" in before
+        for path in ("app/routes/items.py", "app/models/item.py",
+                     "app/services/item_service.py", "app/cli/commands/items.py",
+                     "tests/integration/test_items_api.py", "tests/unit/test_item_service.py",
+                     # The old 001 creates `items` on a new database.
+                     "app/db/migrations/versions/001_initial.py",
+                     # Expo apps: the Items screen and its type.
+                     '"client/src/app/(app)/home.tsx"', "shared/src/types/api.ts"):
+            assert path in after, path
+        assert "git checkout HEAD --" in after
+        for event in ("items_listed", "item_created", "item_updated", "item_deleted"):
+            assert event in after, event
 
-    def test_service_has_crud_functions(self, copier_copy):
-        """Service layer has all CRUD functions."""
+    def test_add_a_resource_guide_ships_and_matches_the_repo_copy(self, copier_copy):
         result_dir = copier_copy(include_frontend=False)
-        content = (result_dir / "app" / "services" / "item_service.py").read_text()
-        assert "async def create_item" in content
-        assert "async def get_item" in content
-        assert "async def get_items" in content
-        assert "async def update_item" in content
-        assert "async def delete_item" in content
-
-    def test_service_uses_async_session(self, copier_copy):
-        """Service functions use AsyncSession."""
-        result_dir = copier_copy(include_frontend=False)
-        content = (result_dir / "app" / "services" / "item_service.py").read_text()
-        assert "AsyncSession" in content
-
-    def test_item_service_accepts_user_id(self, copier_copy):
-        """Item service methods accept user_id for per-user scoping."""
-        result_dir = copier_copy(include_frontend=False)
-        content = (result_dir / "app" / "services" / "item_service.py").read_text()
-        assert "user_id: str" in content
-        assert "Item.user_id == user_id" in content
+        shipped = (result_dir / "docs" / "add-a-resource.md").read_text()
+        repo_copy = (Path(__file__).parents[2] / "docs" / "add-a-resource.md").read_text()
+        assert shipped == repo_copy
+        assert len(shipped.splitlines()) < 60
+        for term in ("operation_id", "selectinload", "user_id", "NATIVE_APP_OPERATIONS",
+                     "missing_scope", "if writes:",
+                     "alembic -c app/db/migrations/alembic.ini heads",
+                     "confirmation_required"):
+            assert term in shipped, term
 
 
 class TestUserProfileTemplate:

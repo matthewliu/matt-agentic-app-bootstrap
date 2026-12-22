@@ -22,7 +22,7 @@ from app import telemetry
 from app.auth import middleware as auth_middleware
 from app.auth import mobile
 from app.auth.middleware import validate_token
-from app.db.models import Item, MobileAuthCode, MobileSession, UserProfile
+from app.db.models import MobileAuthCode, MobileSession, UserProfile
 from app.main import app
 from app.routes import mobile_auth as mobile_routes
 from tests import google_fake
@@ -211,12 +211,12 @@ async def test_without_the_active_function_a_customer_session_is_refused_and_kep
     token = await _customer_token(google_client)
     active = app.state.mobile_customer_active
     del app.state.mobile_customer_active
-    reply = await native.get("/api/items", headers=_bearer(token))
+    reply = await native.get("/api/me", headers=_bearer(token))
     assert reply.status_code == 503
     assert reply.json() == {"detail": "customer_check_unavailable"}
     assert (await _session_row(db_session, token)).revoked_at is None
     app.state.mobile_customer_active = active
-    assert (await native.get("/api/items", headers=_bearer(token))).status_code == 200
+    assert (await native.get("/api/me", headers=_bearer(token))).status_code == 200
 
 
 async def test_without_the_active_function_a_customer_code_is_refused(
@@ -237,14 +237,12 @@ async def test_without_the_active_function_a_customer_code_is_refused(
 # ---------------------------------------------------------------------------
 
 
-async def test_customer_signs_in_on_the_phone_and_uses_own_items(
+async def test_customer_signs_in_on_the_phone_and_uses_own_profile(
     configured, google_client, native, db_session, customers
 ):
     db_session.add_all([
-        UserProfile(user_id=CUSTOMER_ID, timezone="UTC"),
-        UserProfile(user_id=OTHER_CUSTOMER_ID, timezone="UTC"),
-        Item(id="mine", user_id=CUSTOMER_ID, name="Mine"),
-        Item(id="theirs", user_id=OTHER_CUSTOMER_ID, name="Theirs"),
+        UserProfile(user_id=CUSTOMER_ID, timezone="Europe/Paris"),
+        UserProfile(user_id=OTHER_CUSTOMER_ID, timezone="Asia/Tokyo"),
     ])
     await db_session.commit()
     token = await _customer_token(google_client)
@@ -266,11 +264,15 @@ async def test_customer_signs_in_on_the_phone_and_uses_own_items(
         "auth_method": "customer",
         "scopes": ["read", "write"],
     }
-    listed = await native.get("/api/items", headers=headers)
-    assert [item["id"] for item in listed.json()] == ["mine"]
-    assert (await native.get("/api/items/theirs", headers=headers)).status_code == 404
-    created = await native.post("/api/items", json={"name": "From the phone"}, headers=headers)
-    assert created.status_code == 201
+    mine = await native.get("/api/me", headers=headers)
+    assert mine.json()["user_id"] == CUSTOMER_ID
+    assert mine.json()["timezone"] == "Europe/Paris"
+    changed = await native.patch("/api/me", json={"timezone": "UTC"}, headers=headers)
+    assert changed.status_code == 200, changed.text
+    assert changed.json()["user_id"] == CUSTOMER_ID
+    db_session.expire_all()
+    assert (await db_session.get(UserProfile, CUSTOMER_ID)).timezone == "UTC"
+    assert (await db_session.get(UserProfile, OTHER_CUSTOMER_ID)).timezone == "Asia/Tokyo"
     # The allowlist does not apply to a customer: the email is not on it.
     assert CUSTOMER_EMAIL not in configured.auth_allowed_emails
     assert CUSTOMER_ID in customers.active_calls
@@ -367,7 +369,7 @@ async def test_google_session_comes_first_and_keeps_the_allowlist(
     assert (await native.get(CLAIMS, headers=_bearer(token))).json()["auth_method"] == "native"
     assert customers.active_calls == []
     configured.auth_allowed_emails = "friend@example.com"
-    refused = await native.get("/api/items", headers=_bearer(token))
+    refused = await native.get("/api/me", headers=_bearer(token))
     assert refused.status_code == 403 and refused.json() == {"detail": "not_allowed"}
     assert customers.active_calls == []
 
@@ -414,7 +416,7 @@ async def test_customer_with_the_operator_email_gets_no_allowlist_bypass(
     assert claims["auth_method"] == "customer"
     # The allowlist does not keep a disabled customer signed in.
     customers.disabled.add(CUSTOMER_ID)
-    reply = await native.get("/api/items", headers=_bearer(token))
+    reply = await native.get("/api/me", headers=_bearer(token))
     assert reply.status_code == 403 and reply.json() == {"detail": "not_allowed"}
     assert (await _session_row(db_session, token)).revoked_at is not None
 
@@ -426,10 +428,7 @@ async def test_customer_with_the_operator_email_gets_no_allowlist_bypass(
 async def test_customer_actor_must_have_the_customer_prefix(
     configured, google_client, native, db_session, customers, actor
 ):
-    db_session.add_all([
-        UserProfile(user_id=google_fake.OWNER_ID, timezone="UTC"),
-        Item(id="owner-item", user_id=google_fake.OWNER_ID, name="Owner item"),
-    ])
+    db_session.add(UserProfile(user_id=google_fake.OWNER_ID, timezone="UTC"))
     await db_session.commit()
     csrf = await _sign_in(google_client, actor=actor, email=google_fake.OWNER_EMAIL)
     page = await google_client.get(AUTHORIZE, params=_params())
@@ -438,21 +437,18 @@ async def test_customer_actor_must_have_the_customer_prefix(
     assert (await db_session.execute(select(MobileAuthCode))).first() is None
 
 
-async def test_customer_row_with_a_host_user_id_cannot_read_that_users_items(
+async def test_customer_row_with_a_host_user_id_cannot_read_that_users_profile(
     configured, google_client, native, db_session, customers
 ):
     """A customer row whose actor is a host user ID is refused, even if one was written."""
-    db_session.add_all([
-        UserProfile(user_id=google_fake.OWNER_ID, timezone="UTC"),
-        Item(id="owner-item", user_id=google_fake.OWNER_ID, name="Owner item"),
-    ])
+    db_session.add(UserProfile(user_id=google_fake.OWNER_ID, timezone="UTC"))
     await db_session.commit()
     token = await _customer_token(google_client)
     row = await _session_row(db_session, token)
     row.actor = google_fake.OWNER_ID
     await db_session.commit()
 
-    reply = await native.get("/api/items", headers=_bearer(token))
+    reply = await native.get("/api/me", headers=_bearer(token))
     assert reply.status_code == 403 and reply.json() == {"detail": "not_allowed"}
     assert google_fake.OWNER_ID not in customers.active_calls
     assert (await _session_row(db_session, token)).revoked_at is not None
@@ -467,9 +463,9 @@ async def test_phone_sign_out_ends_access_on_the_next_request(
     configured, google_client, native, customers
 ):
     token = await _customer_token(google_client)
-    assert (await native.get("/api/items", headers=_bearer(token))).status_code == 200
+    assert (await native.get("/api/me", headers=_bearer(token))).status_code == 200
     assert (await native.post("/auth/mobile/logout", headers=_bearer(token))).status_code == 204
-    reply = await native.get("/api/items", headers=_bearer(token))
+    reply = await native.get("/api/me", headers=_bearer(token))
     assert reply.status_code == 401 and reply.json() == {"detail": "invalid_native_session"}
 
 
@@ -477,14 +473,14 @@ async def test_disabling_the_customer_ends_access_on_the_next_request(
     configured, google_client, native, db_session, customers
 ):
     token = await _customer_token(google_client)
-    assert (await native.get("/api/items", headers=_bearer(token))).status_code == 200
+    assert (await native.get("/api/me", headers=_bearer(token))).status_code == 200
     customers.disabled.add(CUSTOMER_ID)
-    reply = await native.get("/api/items", headers=_bearer(token))
+    reply = await native.get("/api/me", headers=_bearer(token))
     assert reply.status_code == 403 and reply.json() == {"detail": "not_allowed"}
     assert (await _session_row(db_session, token)).revoked_at is not None
     # Enabling the customer again does not bring the session back.
     customers.disabled.clear()
-    assert (await native.get("/api/items", headers=_bearer(token))).status_code == 401
+    assert (await native.get("/api/me", headers=_bearer(token))).status_code == 401
 
 
 async def test_disabled_customer_cannot_exchange_a_code(
@@ -566,7 +562,7 @@ async def test_failing_active_function_refuses_and_keeps_the_session(
     app.state.mobile_customer_active = _failing(failure)
 
     for request in (
-        native.get("/api/items", headers=_bearer(token)),
+        native.get("/api/me", headers=_bearer(token)),
         native.get(SESSION_URL, headers=_bearer(token)),
         _exchange(native, code),
     ):
@@ -576,7 +572,7 @@ async def test_failing_active_function_refuses_and_keeps_the_session(
     # An outage is not a sign-out: the session works again once the check works.
     assert (await _session_row(db_session, token)).revoked_at is None
     app.state.mobile_customer_active = customers.active
-    assert (await native.get("/api/items", headers=_bearer(token))).status_code == 200
+    assert (await native.get("/api/me", headers=_bearer(token))).status_code == 200
     # The code was used up by the failed exchange.
     assert (await _exchange(native, code)).status_code == 400
 
@@ -591,7 +587,7 @@ async def test_active_function_allows_only_true(
         return answer
 
     app.state.mobile_customer_active = other
-    reply = await native.get("/api/items", headers=_bearer(token))
+    reply = await native.get("/api/me", headers=_bearer(token))
     assert reply.status_code == 403 and reply.json() == {"detail": "not_allowed"}
 
 
@@ -611,7 +607,7 @@ async def test_a_late_answer_from_the_active_function_is_refused(
     code = await _customer_code(google_client)
     monkeypatch.setattr(mobile, "HOOK_TIMEOUT_SECONDS", 0.05)
     app.state.mobile_customer_active = _late_true
-    for request in (native.get("/api/items", headers=_bearer(token)), _exchange(native, code)):
+    for request in (native.get("/api/me", headers=_bearer(token)), _exchange(native, code)):
         reply = await request
         assert reply.status_code == 503
         assert reply.json() == {"detail": "customer_check_unavailable"}

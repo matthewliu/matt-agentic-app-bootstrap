@@ -73,13 +73,14 @@ async def test_signed_in_user_reads_and_writes_with_csrf(google, google_client):
     await sign_in(google_client, google)
     token = await csrf_token(google_client)
 
-    created = await google_client.post(
-        "/api/items", json={"name": "first"}, headers={"X-CSRF-Token": token}
+    changed = await google_client.patch(
+        "/api/me", json={"timezone": "Europe/Paris"}, headers={"X-CSRF-Token": token}
     )
-    assert created.status_code == 201, created.text
-    listed = await google_client.get("/api/items")
-    assert listed.status_code == 200
-    assert [item["name"] for item in listed.json()] == ["first"]
+    assert changed.status_code == 200, changed.text
+    mine = await google_client.get("/api/me")
+    assert mine.status_code == 200
+    assert mine.json()["user_id"] == google_fake.OWNER_ID
+    assert mine.json()["timezone"] == "Europe/Paris"
 
 
 # ---------------------------------------------------------------------------
@@ -112,9 +113,9 @@ async def test_missing_or_invalid_setting_returns_503_everywhere(
 ):
     monkeypatch.setattr(configured, setting, value)
     requests = [
-        ("GET", "/api/items", {}),
-        ("GET", "/api/items", {"Authorization": "Bearer agk.cli.x"}),
-        ("POST", "/api/items", {}),
+        ("GET", "/api/me", {}),
+        ("GET", "/api/me", {"Authorization": "Bearer agk.cli.x"}),
+        ("PATCH", "/api/me", {}),
         ("GET", "/auth/login", {}),
         ("GET", "/auth/callback", {}),
         ("GET", "/auth/session", {}),
@@ -380,7 +381,7 @@ async def test_session_expires_after_max_age(google, google_client, monkeypatch)
     await sign_in(google_client, google)
     later = time.time() + 8 * 60 * 60 + 5
     monkeypatch.setattr(middleware, "time", SimpleNamespace(time=lambda: later))
-    response = await google_client.get("/api/items")
+    response = await google_client.get("/api/me")
     assert response.status_code == 401
     assert response.json() == {"detail": "session_expired"}
 
@@ -389,9 +390,9 @@ async def test_removing_an_email_ends_access_at_once(
     google, google_client, configured, monkeypatch
 ):
     await sign_in(google_client, google)
-    assert (await google_client.get("/api/items")).status_code == 200
+    assert (await google_client.get("/api/me")).status_code == 200
     monkeypatch.setattr(configured, "auth_allowed_emails", "friend@example.com")
-    response = await google_client.get("/api/items")
+    response = await google_client.get("/api/me")
     assert response.status_code == 403
     assert response.json() == {"detail": "not_allowed"}
 
@@ -400,20 +401,23 @@ async def test_removing_an_email_ends_access_at_once(
 async def test_write_without_matching_csrf_token_is_refused(google, google_client, header):
     await sign_in(google_client, google)
     headers = {} if header is None else {"X-CSRF-Token": header}
-    response = await google_client.post("/api/items", json={"name": "x"}, headers=headers)
+    response = await google_client.patch(
+        "/api/me", json={"timezone": "Asia/Tokyo"}, headers=headers
+    )
     assert response.status_code == 403
     assert response.json() == {"detail": "csrf_failed"}
+    assert (await google_client.get("/api/me")).json()["timezone"] == "UTC"
 
 
 async def test_no_session_gets_401(configured, google_client):
-    response = await google_client.get("/api/items")
+    response = await google_client.get("/api/me")
     assert response.status_code == 401
     assert response.json() == {"detail": "not_authenticated"}
 
 
 async def test_forged_cookie_is_ignored(configured, google_client):
     google_client.cookies.set("session", "eyJ1aWQiOiAiZ29vZ2xlOjEifQ==.forged.sig")
-    response = await google_client.get("/api/items")
+    response = await google_client.get("/api/me")
     assert response.status_code == 401
 
 
@@ -424,7 +428,7 @@ async def test_logout_needs_csrf_and_ends_the_session(google, google_client):
     token = await csrf_token(google_client)
     done = await google_client.post("/auth/logout", headers={"X-CSRF-Token": token})
     assert done.status_code == 204
-    after = await google_client.get("/api/items")
+    after = await google_client.get("/api/me")
     assert after.status_code == 401
     assert after.json() == {"detail": "not_authenticated"}
 

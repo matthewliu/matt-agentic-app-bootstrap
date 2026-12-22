@@ -41,14 +41,14 @@ async def test_delivery_keeps_only_registered_events_and_context(monkeypatch):
     async with analytics.delivery(app):
         bound = telemetry.bind_request("server-request-id")
         try:
-            telemetry.track("items_listed", request=request)
+            telemetry.track("profile_updated", request=request)
             telemetry.publish_authenticated_actor("private-owner-id", "mcp")
             telemetry.track("private-owner-id", request=request)
-            telemetry.track("items_listed", request=request)
+            telemetry.track("profile_updated", request=request)
         finally:
             telemetry.unbind_request(bound)
         await asyncio.wait_for(delivered.wait(), 1)
-    assert [event.name for event in received] == ["items_listed"]
+    assert [event.name for event in received] == ["profile_updated"]
     assert received[0].context.request_id == "server-request-id"
     assert received[0].context.caller_kind == "mcp"
     assert received[0].context.user_id == telemetry.telemetry_user_id("private-owner-id")
@@ -72,7 +72,7 @@ async def test_slow_collector_cannot_block_enqueue(monkeypatch, caplog):
 
     app.state.posthog_sender = lambda _client: send
     event = telemetry.ProductEvent(
-        "items_listed", datetime.now(UTC), telemetry.RequestContext("private-request"),
+        "profile_updated", datetime.now(UTC), telemetry.RequestContext("private-request"),
     )
     async with analytics.delivery(app):
         app.state.submit_analytics_event(event)
@@ -104,7 +104,7 @@ async def test_isolated_drop_is_reported_while_app_is_running(monkeypatch):
     app.state.posthog_sender = lambda _client: send
     async with analytics.delivery(app):
         app.state.submit_analytics_event(telemetry.ProductEvent(
-            "items_listed", datetime.now(UTC), telemetry.RequestContext("request"),
+            "profile_updated", datetime.now(UTC), telemetry.RequestContext("request"),
         ))
         await asyncio.wait_for(reported.wait(), 1)
     assert warnings == ["Analytics events dropped: 1"]
@@ -124,7 +124,7 @@ async def test_shutdown_counts_the_interrupted_send(monkeypatch, caplog):
     app.state.posthog_sender = lambda _client: send
     async with analytics.delivery(app):
         app.state.submit_analytics_event(telemetry.ProductEvent(
-            "items_listed", datetime.now(UTC), telemetry.RequestContext("private-request"),
+            "profile_updated", datetime.now(UTC), telemetry.RequestContext("private-request"),
         ))
         await asyncio.wait_for(started.wait(), 1)
     assert "Analytics events dropped: 1" in caplog.text
@@ -170,7 +170,7 @@ async def test_umami_sender_uses_configured_destination_and_fixed_fields(monkeyp
                 "website": str(config.website_id),
                 "hostname": "sample-app.example",
                 "url": "/",
-                "name": "item_created",
+                "name": "profile_updated",
                 "id": "opaque",
                 "data": {"request_id": "request", "caller_kind": "cli"},
             },
@@ -181,5 +181,6 @@ async def test_umami_sender_uses_configured_destination_and_fixed_fields(monkeyp
         send = analytics._umami_sender(client)
         assert send is not None
         await send(telemetry.ProductEvent(
-            "item_created", datetime.now(UTC), telemetry.RequestContext("request", "opaque", "cli"),
+            "profile_updated", datetime.now(UTC),
+            telemetry.RequestContext("request", "opaque", "cli"),
         ))

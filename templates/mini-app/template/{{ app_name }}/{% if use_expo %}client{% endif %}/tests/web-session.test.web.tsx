@@ -93,11 +93,11 @@ describe("SessionProvider (web)", () => {
     expect(session.subjectKind).toBe("google");
 
     await act(async () => {
-      await session.apiFetch("/api/items");
-      await session.apiFetch("/api/items", { method: "POST", body: { name: "x" } });
+      await session.apiFetch("/api/me");
+      await session.apiFetch("/api/me", { method: "PATCH", body: { timezone: "Europe/Paris" } });
     });
 
-    const [read, write] = calls.filter((call) => call.url === "/api/items");
+    const [read, write] = calls.filter((call) => call.url === "/api/me");
     expect(headersOf(read)["X-CSRF-Token"]).toBeUndefined();
     expect(headersOf(write)["X-CSRF-Token"]).toBe("csrf-123");
     for (const call of calls) {
@@ -167,7 +167,7 @@ describe("SessionProvider (web)", () => {
     await renderSession();
 
     await act(async () => {
-      await expect(session.apiFetch("/api/items")).rejects.toMatchObject({ status: 401 });
+      await expect(session.apiFetch("/api/me")).rejects.toMatchObject({ status: 401 });
     });
     expect(session.status).toBe("signed_out");
   });
@@ -179,7 +179,7 @@ describe("SessionProvider (web)", () => {
     await renderSession();
 
     await act(async () => {
-      await expect(session.apiFetch("/api/items")).rejects.toMatchObject({ status: 403, detail: "not_allowed" });
+      await expect(session.apiFetch("/api/me")).rejects.toMatchObject({ status: 403, detail: "not_allowed" });
     });
     expect(session.status).toBe("not_allowed");
   });

@@ -15,7 +15,7 @@ from app.auth.middleware import session_middleware_kwargs
 from app.db.engine import engine
 from app.request_logging import RequestLoggingMiddleware
 {% if include_frontend %}from app.routes import analytics
-{% endif %}{% if auth_provider == 'google' %}from app.routes import auth, cli_login, cli_pages, health, items, llms_txt{% if use_expo %}, mobile_auth{% endif %}
+{% endif %}{% if auth_provider == 'google' %}from app.routes import auth, cli_login, cli_pages, health, llms_txt, me{% if use_expo %}, mobile_auth{% endif %}
 {% endif %}
 
 @asynccontextmanager
@@ -47,7 +47,7 @@ app.add_middleware(
     CORSMiddleware,
     allow_origins=settings.cors_origins_list,
     allow_credentials=True,
-    allow_methods=["GET", "POST", "PUT", "DELETE"],
+    allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE"],
     allow_headers=[
         "Authorization",
         "Content-Type",
@@ -77,7 +77,8 @@ app.include_router(cli_pages.router)
 app.include_router(cli_login.router)
 {% if use_expo %}# Native app sign-in (app/auth/mobile.py).
 app.include_router(mobile_auth.router)
-{% endif %}{% endif %}app.include_router(items.router, prefix="/api")
+{% endif %}{% endif %}# Add your own resource routers here (docs/add-a-resource.md).
+app.include_router(me.router, prefix="/api")
 # GET /llms.txt: off (404) until {% if use_file_config %}[llms_txt].llms_txt_public_url{% else %}LLMS_TXT_PUBLIC_URL{% endif %} is set.
 app.include_router(llms_txt.router)
 {% if include_frontend %}app.include_router(analytics.router, prefix="/api")

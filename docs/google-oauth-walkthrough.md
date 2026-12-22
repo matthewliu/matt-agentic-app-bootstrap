@@ -215,7 +215,7 @@ The generated app's `README.md` has the full table of failure responses, includi
 - [ ] The Google credentials are set on Render. The deployed app has a sign-in allowlist.
 - [ ] The local credentials and `SESSION_SECRET` are in `.env`. The local app has its own origin and allowlist.
 - [ ] Sign-in works, and `/auth/session` shows your `user_id`.
-- [ ] `my-app login` works, and `my-app items list` runs with no env vars.
+- [ ] `my-app login` works, and `my-app me` runs with no env vars.
 
 ## Keep it safe
 

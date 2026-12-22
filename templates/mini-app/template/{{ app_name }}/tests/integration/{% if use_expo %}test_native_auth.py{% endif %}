@@ -24,7 +24,7 @@ from sqlalchemy import select, update
 from app import request_logging, telemetry
 from app.auth import mobile
 from app.auth.middleware import ACTOR_SUB_HEADER, validate_token
-from app.db.models import Item, MobileAuthCode, MobileSession, UserProfile
+from app.db.models import MobileAuthCode, MobileSession, UserProfile
 from app.main import app
 from app.routes import mobile_auth as mobile_routes
 from app.services.cli_login_service import WindowLimiter
@@ -158,10 +158,8 @@ async def _token(client, google, callback, **kwargs) -> str:
 
 async def _two_owners(db_session):
     db_session.add_all([
-        UserProfile(user_id=google_fake.OWNER_ID, timezone="UTC"),
-        UserProfile(user_id=OTHER_ID, timezone="UTC"),
-        Item(id="owner-item", user_id=google_fake.OWNER_ID, name="Owner item"),
-        Item(id="friend-item", user_id=OTHER_ID, name="Friend item"),
+        UserProfile(user_id=google_fake.OWNER_ID, timezone="Europe/Paris"),
+        UserProfile(user_id=OTHER_ID, timezone="Asia/Tokyo"),
     ])
     await db_session.commit()
 
@@ -324,25 +322,29 @@ async def test_approval_is_rate_limited_per_person(
 # ---------------------------------------------------------------------------
 
 
-async def test_native_credential_reads_and_writes_own_items_without_csrf(
+def test_native_allowlist_keeps_the_profile_routes():
+    # A recipe may add handlers. Each new handler is a security change and needs
+    # a test that one person's credential cannot reach another person's data.
+    # Bootstrap's render tests pin the exact set in a new app.
+    assert {"app.routes.me:get_me", "app.routes.me:update_me"} <= mobile.NATIVE_APP_OPERATIONS
+
+
+async def test_native_credential_reads_and_writes_own_profile_without_csrf(
     google, google_client, db_session, native, callback
 ):
     await _two_owners(db_session)
     headers = _bearer(await _token(google_client, google, callback))
 
-    listed = await native.get("/api/items", headers=headers)
-    assert listed.status_code == 200
-    assert [item["id"] for item in listed.json()] == ["owner-item"]
-    assert (await native.get("/api/items/owner-item", headers=headers)).status_code == 200
-    created = await native.post("/api/items", json={"name": "From the phone"}, headers=headers)
-    assert created.status_code == 201
-    new_id = created.json()["id"]
-    updated = await native.put(f"/api/items/{new_id}", json={"name": "Renamed"}, headers=headers)
-    assert updated.status_code == 200
-    assert (await native.delete(f"/api/items/{new_id}", headers=headers)).status_code == 204
+    mine = await native.get("/api/me", headers=headers)
+    assert mine.status_code == 200
+    assert mine.json()["user_id"] == google_fake.OWNER_ID
+    assert mine.json()["timezone"] == "Europe/Paris"
+    changed = await native.patch("/api/me", json={"timezone": "Asia/Seoul"}, headers=headers)
+    assert changed.status_code == 200, changed.text
+    assert changed.json()["timezone"] == "Asia/Seoul"
 
 
-async def test_one_person_cannot_touch_another_persons_items(
+async def test_one_person_cannot_touch_another_persons_profile(
     google, google_client, db_session, native, callback
 ):
     await _two_owners(db_session)
@@ -352,14 +354,13 @@ async def test_one_person_cannot_touch_another_persons_items(
         friend = _bearer(
             await _token(browser, google, callback, email=OTHER_EMAIL, subject=OTHER_SUBJECT)
         )
-    listed = await native.get("/api/items", headers=friend)
-    assert [item["id"] for item in listed.json()] == ["friend-item"]
-    assert (await native.get("/api/items/owner-item", headers=friend)).status_code == 404
-    renamed = await native.put("/api/items/owner-item", json={"name": "x"}, headers=friend)
-    assert renamed.status_code == 404
-    assert (await native.delete("/api/items/owner-item", headers=friend)).status_code == 404
+    theirs = await native.get("/api/me", headers=friend)
+    assert (theirs.json()["user_id"], theirs.json()["timezone"]) == (OTHER_ID, "Asia/Tokyo")
+    changed = await native.patch("/api/me", json={"timezone": "UTC"}, headers=friend)
+    assert changed.json()["user_id"] == OTHER_ID
     db_session.expire_all()
-    assert (await db_session.get(Item, "owner-item")).name == "Owner item"
+    assert (await db_session.get(UserProfile, google_fake.OWNER_ID)).timezone == "Europe/Paris"
+    assert (await db_session.get(UserProfile, OTHER_ID)).timezone == "UTC"
 
 
 @pytest.fixture
@@ -370,7 +371,7 @@ def unlisted_route():
         return {"sub": claims["sub"]}
 
     # FastAPI allows a repeated operation ID; reusing an opted-in name grants nothing.
-    app.add_api_route("/api/test-only-copy", report, operation_id="items_list")
+    app.add_api_route("/api/test-only-copy", report, operation_id="me_get")
     app.add_api_route("/api/test-only-report", report, operation_id="test_only_report")
     yield
     app.router.routes[:] = [
@@ -442,11 +443,11 @@ async def test_agent_key_does_not_enter_the_native_branch(configured, google_cli
         "scopes": ["read"],
     }])
     reply = await google_client.get(
-        "/api/items",
+        "/api/me",
         headers={**_bearer(f"agk.test.{clear}"), ACTOR_SUB_HEADER: google_fake.OWNER_ID},
     )
     assert reply.status_code == 200
-    assert [item["id"] for item in reply.json()] == ["owner-item"]
+    assert reply.json()["user_id"] == google_fake.OWNER_ID
 
 
 # ---------------------------------------------------------------------------
@@ -488,7 +489,7 @@ async def test_use_on_day_29_extends_to_30_days_after_that_use(
     await _set_times(db_session, token, created_at=now - 29 * DAY,
                      last_used_at=now - 29 * DAY, expires_at=now + DAY)
 
-    assert (await native.get("/api/items", headers=_bearer(token))).status_code == 200
+    assert (await native.get("/api/me", headers=_bearer(token))).status_code == 200
     row = await _row(db_session, token)
     assert _close(row.expires_at, now + 30 * DAY)
     assert _close(row.last_used_at, now)
@@ -502,7 +503,7 @@ async def test_expiry_is_written_at_most_once_an_hour(
     stamp = now - timedelta(minutes=30)
     await _set_times(db_session, token, last_used_at=stamp, expires_at=stamp + 30 * DAY)
 
-    assert (await native.get("/api/items", headers=_bearer(token))).status_code == 200
+    assert (await native.get("/api/me", headers=_bearer(token))).status_code == 200
     row = await _row(db_session, token)
     assert _close(row.last_used_at, stamp, seconds=1)
 
@@ -512,7 +513,7 @@ async def test_idle_for_30_days_is_refused(google, google_client, db_session, na
     now = datetime.now(UTC)
     await _set_times(db_session, token, created_at=now - 31 * DAY,
                      last_used_at=now - 30 * DAY, expires_at=now - timedelta(seconds=1))
-    reply = await native.get("/api/items", headers=_bearer(token))
+    reply = await native.get("/api/me", headers=_bearer(token))
     assert reply.status_code == 401
     assert (await native.get(SESSION_URL, headers=_bearer(token))).status_code == 401
 
@@ -527,14 +528,14 @@ async def test_daily_use_stops_at_the_90_day_cap(
                      last_used_at=now - DAY, expires_at=now + 29 * DAY)
 
     # Used again: the expiry cannot pass 90 days after sign-in.
-    assert (await native.get("/api/items", headers=_bearer(token))).status_code == 200
+    assert (await native.get("/api/me", headers=_bearer(token))).status_code == 200
     row = await _row(db_session, token)
     assert _close(row.expires_at, created + 90 * DAY, seconds=1)
 
     # After the cap, the session is refused whatever its stored expiry says.
     await _set_times(db_session, token, created_at=now - 90 * DAY - timedelta(seconds=1),
                      expires_at=now + 29 * DAY)
-    assert (await native.get("/api/items", headers=_bearer(token))).status_code == 401
+    assert (await native.get("/api/me", headers=_bearer(token))).status_code == 401
 
 
 async def test_extension_cannot_restore_a_revoked_session(
@@ -553,7 +554,7 @@ async def test_extension_cannot_restore_a_revoked_session(
     row = await _row(db_session, token)
     assert row.revoked_at is not None
     assert _close(row.expires_at, expires_before, seconds=1)
-    assert (await native.get("/api/items", headers=_bearer(token))).status_code == 401
+    assert (await native.get("/api/me", headers=_bearer(token))).status_code == 401
 
 
 async def test_older_overlapping_extension_cannot_move_activity_backwards(
@@ -594,9 +595,9 @@ async def test_extended_then_revoked_session_is_refused(
     token = await _token(google_client, google, callback)
     now = datetime.now(UTC)
     await _set_times(db_session, token, last_used_at=now - 2 * DAY)
-    assert (await native.get("/api/items", headers=_bearer(token))).status_code == 200
+    assert (await native.get("/api/me", headers=_bearer(token))).status_code == 200
     assert (await native.post("/auth/mobile/logout", headers=_bearer(token))).status_code == 204
-    assert (await native.get("/api/items", headers=_bearer(token))).status_code == 401
+    assert (await native.get("/api/me", headers=_bearer(token))).status_code == 401
     assert (await native.get(SESSION_URL, headers=_bearer(token))).status_code == 401
 
 
@@ -605,12 +606,12 @@ async def test_allowlist_removal_refuses_and_revokes(
 ):
     token = await _token(google_client, google, callback)
     configured.auth_allowed_emails = OTHER_EMAIL
-    reply = await native.get("/api/items", headers=_bearer(token))
+    reply = await native.get("/api/me", headers=_bearer(token))
     assert reply.status_code == 403 and reply.json() == {"detail": "not_allowed"}
     assert (await _row(db_session, token)).revoked_at is not None
     # Adding the email back does not bring the session back.
     configured.auth_allowed_emails = f"{google_fake.OWNER_EMAIL},{OTHER_EMAIL}"
-    assert (await native.get("/api/items", headers=_bearer(token))).status_code == 401
+    assert (await native.get("/api/me", headers=_bearer(token))).status_code == 401
 
 
 async def test_native_logout_leaves_the_browser_session(
@@ -661,15 +662,18 @@ async def test_request_context_labels_the_phone_app_mobile(
     assert issued.status_code == 200
     assert _published(seen, issued, "mobile")
     headers = _bearer(issued.json()["access_token"])
-    for path in ("/api/items", SESSION_URL):
+    for path in ("/api/me", SESSION_URL):
         reply = await native.get(path, headers=headers)
         assert reply.status_code == 200
         assert _published(seen, reply, "mobile")
+    patched = await native.patch("/api/me", json={"timezone": "UTC"}, headers=headers)
+    assert patched.status_code == 200
+    assert _published(seen, patched, "mobile")
 
     # Refused requests publish no actor and no email.
     for path, value, status in [
         ("/api/test-only-report", headers["Authorization"], 403),
-        ("/api/items", f"Bearer mbl1.{'x' * 43}", 401),
+        ("/api/me", f"Bearer mbl1.{'x' * 43}", 401),
         (SESSION_URL, f"Bearer mbl1.{'x' * 43}", 401),
     ]:
         reply = await native.get(path, headers={"Authorization": value})
@@ -682,7 +686,7 @@ async def test_request_context_labels_the_phone_app_mobile(
     assert [(event.name, event.context.caller_kind) for event in events] == [
         ("sign_in_succeeded", "web"),
         ("sign_in_succeeded", "mobile"),
-        ("items_listed", "mobile"),
+        ("profile_updated", "mobile"),
     ]
     ended = await native.post("/auth/mobile/logout", headers=headers)
     assert ended.status_code == 204
@@ -725,7 +729,7 @@ async def test_logout_of_a_session_that_no_longer_works_publishes_no_actor(
 
 async def test_invalid_credentials_are_refused(configured, native):
     for value in ("mbl1.short", f"mbl1.{'x' * 43}", "mbl1."):
-        assert (await native.get("/api/items", headers=_bearer(value))).status_code == 401
+        assert (await native.get("/api/me", headers=_bearer(value))).status_code == 401
 
 
 # ---------------------------------------------------------------------------
@@ -738,7 +742,7 @@ async def test_logs_hold_no_code_credential_verifier_state_or_email(
 ):
     code = await _grant(google_client, google, callback)
     token = (await _exchange(google_client, code)).json()["access_token"]
-    await native.get("/api/items", headers=_bearer(token))
+    await native.get("/api/me", headers=_bearer(token))
     await native.get(SESSION_URL, headers=_bearer(token))
     await native.post("/auth/mobile/logout", headers=_bearer(token))
 
