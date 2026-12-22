@@ -132,7 +132,7 @@ async def test_request_context_labels_only_authorized_callers(
         )
         assert reply.status_code == 200
         assert contexts[-1] == telemetry.RequestContext(
-            reply.headers["X-Request-ID"], telemetry.telemetry_user_id(ALICE), expected,
+            reply.headers["X-Request-ID"], telemetry.telemetry_user_id(ALICE), expected, "google",
         )
 
     reply = await google_client.get("/api/me", headers={"X-Agent-Caller": "mcp"})
@@ -148,12 +148,14 @@ async def test_request_context_labels_only_authorized_callers(
 
     signed_in = await sign_in(google_client, google)
     assert contexts[-1] == telemetry.RequestContext(
-        signed_in.headers["X-Request-ID"], telemetry.telemetry_user_id(google_fake.OWNER_ID), "web",
+        signed_in.headers["X-Request-ID"],
+        telemetry.telemetry_user_id(google_fake.OWNER_ID), "web", "google",
     )
     reply = await google_client.get("/api/me", headers={"X-Agent-Caller": "mcp"})
     assert reply.status_code == 200
     assert contexts[-1] == telemetry.RequestContext(
-        reply.headers["X-Request-ID"], telemetry.telemetry_user_id(google_fake.OWNER_ID), "web",
+        reply.headers["X-Request-ID"],
+        telemetry.telemetry_user_id(google_fake.OWNER_ID), "web", "google",
     )
 
 
@@ -219,6 +221,7 @@ async def test_product_events_follow_successful_http_actions(
         ("profile_updated", "mcp"),
     ]
     assert events[1].context.request_id == updated.headers["X-Request-ID"]
+    assert [event.context.subject_kind for event in events] == ["google", "google"]
     # The event carries no request data.
     assert "Buenos_Aires" not in repr(events)
     assert ALICE not in repr(events)

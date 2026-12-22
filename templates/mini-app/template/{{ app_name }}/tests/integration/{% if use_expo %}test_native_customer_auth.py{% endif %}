@@ -16,6 +16,7 @@ from urllib.parse import parse_qs, urlencode, urlsplit
 import pytest
 from fastapi import Depends, HTTPException, Request
 from httpx import ASGITransport, AsyncClient
+from pydantic import SecretStr
 from sqlalchemy import select, text
 
 from app import telemetry
@@ -238,8 +239,13 @@ async def test_without_the_active_function_a_customer_code_is_refused(
 
 
 async def test_customer_signs_in_on_the_phone_and_uses_own_profile(
-    configured, google_client, native, db_session, customers
+    configured, google_client, native, db_session, customers, monkeypatch
 ):
+    events = []
+    monkeypatch.setattr(app.state, "submit_analytics_event", events.append, raising=False)
+    monkeypatch.setattr(
+        telemetry.settings, "telemetry_id_secret", SecretStr("customer-telemetry-fixture"),
+    )
     db_session.add_all([
         UserProfile(user_id=CUSTOMER_ID, timezone="Europe/Paris"),
         UserProfile(user_id=OTHER_CUSTOMER_ID, timezone="Asia/Tokyo"),
@@ -270,12 +276,61 @@ async def test_customer_signs_in_on_the_phone_and_uses_own_profile(
     changed = await native.patch("/api/me", json={"timezone": "UTC"}, headers=headers)
     assert changed.status_code == 200, changed.text
     assert changed.json()["user_id"] == CUSTOMER_ID
+    assert [event.name for event in events] == ["sign_in_succeeded", "profile_updated"]
+    for event in events:
+        assert event.context.caller_kind == "mobile"
+        assert event.context.subject_kind == "customer"
+        assert event.context.user_id == telemetry.telemetry_user_id(CUSTOMER_ID)
+        assert CUSTOMER_ID not in repr(event)
+        assert CUSTOMER_EMAIL not in repr(event)
     db_session.expire_all()
     assert (await db_session.get(UserProfile, CUSTOMER_ID)).timezone == "UTC"
     assert (await db_session.get(UserProfile, OTHER_CUSTOMER_ID)).timezone == "Asia/Tokyo"
     # The allowlist does not apply to a customer: the email is not on it.
     assert CUSTOMER_EMAIL not in configured.auth_allowed_emails
     assert CUSTOMER_ID in customers.active_calls
+
+
+async def test_customer_context_is_set_only_on_successful_consent_and_session(
+    configured, google_client, native, customers, monkeypatch,
+):
+    published = []
+    publish = telemetry.publish_authenticated_actor
+
+    def record(*args, **kwargs):
+        publish(*args, **kwargs)
+        published.append(telemetry.get_request_context())
+
+    monkeypatch.setattr(telemetry, "publish_authenticated_actor", record)
+    monkeypatch.setattr(
+        telemetry.settings, "telemetry_id_secret", SecretStr("customer-telemetry-fixture"),
+    )
+    csrf = await _sign_in(google_client)
+    consent = await google_client.get(AUTHORIZE, params=_params())
+    assert consent.status_code == 200
+    assert [context.caller_kind for context in published] == ["web"]
+    subject = _subject(consent.text)
+    assert (await _approve(google_client, "bad", subject)).status_code == 403
+    invalid = await google_client.post(
+        AUTHORIZE, data={**_params(), "csrf": csrf, "subject": subject, "state": "bad"},
+    )
+    assert invalid.status_code == 400
+    with monkeypatch.context() as limited:
+        limited.setattr(mobile_routes.approve_limiter, "allow", lambda _: False)
+        assert (await _approve(google_client, csrf, subject)).status_code == 429
+    assert [context.caller_kind for context in published] == ["web"]
+
+    approval = await _approve(google_client, csrf, subject)
+    assert approval.status_code == 303
+    code = parse_qs(urlsplit(approval.headers["location"]).query)["code"][0]
+    exchange = await _exchange(native, code)
+    assert exchange.status_code == 200
+    token = exchange.json()["access_token"]
+    assert (await native.get(SESSION_URL, headers=_bearer(token))).status_code == 200
+    assert [context.caller_kind for context in published] == ["web", "web", "mobile", "mobile"]
+    for context in published:
+        assert context.subject_kind == "customer"
+        assert context.user_id == telemetry.telemetry_user_id(CUSTOMER_ID)
 
 
 async def test_signed_out_browser_opens_the_app_sign_in_screen(

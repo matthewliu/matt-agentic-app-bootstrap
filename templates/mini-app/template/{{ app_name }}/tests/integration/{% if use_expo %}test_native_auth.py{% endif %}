@@ -643,7 +643,7 @@ def _anonymous(seen, reply) -> bool:
 
 def _published(seen, reply, kind: str) -> bool:
     owner = telemetry.telemetry_user_id(google_fake.OWNER_ID)
-    context = telemetry.RequestContext(reply.headers["X-Request-ID"], owner, kind)
+    context = telemetry.RequestContext(reply.headers["X-Request-ID"], owner, kind, "google")
     return owner is not None and seen[-1] == (context, google_fake.OWNER_EMAIL)
 
 
