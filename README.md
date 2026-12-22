@@ -4,6 +4,14 @@ Bootstrap an app with built-in access for people and AI agents. One command gene
 
 The default command validates `render.yaml`, the Render Blueprint, and pushes the scaffold to a private GitHub repo. Apply the Blueprint in Render to deploy the app for the first time. Set up Google sign-in to unlock protected routes.
 
+## Build an app fast
+
+1. **Create the app.** Give this README to your coding agent and follow [Let your agent set it up](#let-your-agent-set-it-up). The agent creates the app on your computer and starts it.
+2. **Add recipes.** Give the agent the Agentic App Recipes catalog and name the recipe you want, for example transactional email, Stripe Checkout, or a dashboard page. The agent checks the app, shows the edits, and runs the recipe's checks. The catalog lists the stage of each recipe and the accounts it needs. To choose the app's theme, run `pnpm themes` in a clone of the catalog and compare the themes in your browser. Use one theme for each app.
+3. **Deploy to Render.** Follow [Deploy an app you already created](#deploy-an-app-you-already-created), then [Set up Google sign-in](#set-up-google-sign-in).
+
+The catalog is private, and access is by invitation. Ask the person who invited you for the repository link. The agent needs GitHub access to read it.
+
 ## What you need
 
 | Goal | What to install or set up |
