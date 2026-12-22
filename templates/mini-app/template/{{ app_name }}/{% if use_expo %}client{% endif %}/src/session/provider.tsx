@@ -153,7 +153,7 @@ function revokeQuietly(origin: string, token: string) {
   }).catch(() => {});
 }
 
-type NativeState = { status: SessionStatus; email?: string };
+type NativeState = { status: SessionStatus; email?: string; userId?: string };
 
 export function SessionProvider({ children }: { children: ReactNode }) {
   const { config, error: configError } = useMemo(() => loadConfig(), []);
@@ -232,7 +232,11 @@ export function SessionProvider({ children }: { children: ReactNode }) {
       if (response.status === 200) {
         const body = await response.json();
         if (!isCurrent(epoch, token)) return;
-        setState({ status: "signed_in", email: typeof body?.email === "string" ? body.email : undefined });
+        setState({
+          status: "signed_in",
+          email: typeof body?.email === "string" ? body.email : undefined,
+          userId: typeof body?.user_id === "string" ? body.user_id : undefined,
+        });
       } else if (response.status === 401) {
         await endIfCurrent(epoch, token, "signed_out");
       } else if (response.status === 403 && (await detailOf(response)) === "not_allowed") {
@@ -403,8 +407,8 @@ export function SessionProvider({ children }: { children: ReactNode }) {
   );
 
   const value = useMemo<Session>(
-    () => ({ status: state.status, email: state.email, signIn, signOut, refresh, apiFetch, apiStream }),
-    [state.status, state.email, signIn, signOut, refresh, apiFetch, apiStream],
+    () => ({ status: state.status, email: state.email, userId: state.userId, signIn, signOut, refresh, apiFetch, apiStream }),
+    [state.status, state.email, state.userId, signIn, signOut, refresh, apiFetch, apiStream],
   );
 
   return <SessionContext.Provider value={value}>{children}</SessionContext.Provider>;

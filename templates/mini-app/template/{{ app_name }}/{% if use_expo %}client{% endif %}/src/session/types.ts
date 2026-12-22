@@ -21,6 +21,14 @@ export type Session = {
   status: SessionStatus;
   email?: string;
   /**
+   * The signed-in account's stable, opaque id. It is `user_id` from GET
+   * /auth/session on the web and from GET /auth/mobile/session on iOS and
+   * Android, which both return the session subject (`google:<subject>` for
+   * Google sign-in). Set while `status` is `signed_in`, otherwise undefined.
+   * Use it to keep per-account state apart. It is not a credential.
+   */
+  userId?: string;
+  /**
    * Start Google sign-in, then go to `next` (a same-app path). The web
    * navigates away. Native resolves after the sign-in. A cancel resolves and
    * leaves `status` at `signed_out`. A failure throws `SignInError`.

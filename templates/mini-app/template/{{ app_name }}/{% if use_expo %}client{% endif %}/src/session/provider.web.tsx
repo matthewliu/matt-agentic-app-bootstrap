@@ -23,7 +23,7 @@ import {
   type SessionStatus,
 } from "./types";
 
-type WebState = { status: SessionStatus; email?: string; csrfToken?: string };
+type WebState = { status: SessionStatus; email?: string; userId?: string; csrfToken?: string };
 
 const SAFE_METHODS = new Set(["GET", "HEAD", "OPTIONS"]);
 
@@ -41,7 +41,12 @@ export async function fetchWebSession(): Promise<WebState> {
     const response = await fetch("/auth/session", { credentials: "same-origin" });
     if (response.status === 200) {
       const body = await response.json();
-      return { status: "signed_in", email: body.email, csrfToken: body.csrf_token };
+      return {
+        status: "signed_in",
+        email: body.email,
+        userId: typeof body.user_id === "string" ? body.user_id : undefined,
+        csrfToken: body.csrf_token,
+      };
     }
     if (response.status === 401) return { status: "signed_out" };
     if (response.status === 403) {
@@ -167,8 +172,8 @@ export function SessionProvider({ children }: { children: ReactNode }) {
   );
 
   const value = useMemo<Session>(
-    () => ({ status: state.status, email: state.email, signIn, signOut, refresh, apiFetch, apiStream }),
-    [state.status, state.email, signIn, signOut, refresh, apiFetch, apiStream],
+    () => ({ status: state.status, email: state.email, userId: state.userId, signIn, signOut, refresh, apiFetch, apiStream }),
+    [state.status, state.email, state.userId, signIn, signOut, refresh, apiFetch, apiStream],
   );
 
   return <SessionContext.Provider value={value}>{children}</SessionContext.Provider>;
