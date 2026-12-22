@@ -7,18 +7,23 @@ from pydantic import BaseModel, Field, field_validator
 
 
 class UserProfileUpdate(BaseModel):
-    """Request body for updating user profile."""
+    """Request body for updating user profile. Unknown fields are refused (422)."""
 
-    timezone: str | None = Field(None, max_length=50)
+    model_config = {"extra": "forbid"}
+
+    # Optional, never null: leave the field out to keep the stored value. An
+    # explicit null gets 422, because the column cannot be empty. Pydantic
+    # does not check the default, so the published schema says "string".
+    timezone: str = Field(default=None, max_length=50)
 
     @field_validator("timezone")
     @classmethod
-    def validate_timezone(cls, v: str | None) -> str | None:
-        if v is not None:
-            try:
-                zoneinfo.ZoneInfo(v)
-            except (zoneinfo.ZoneInfoNotFoundError, KeyError):
-                raise ValueError(f"Invalid timezone: {v!r}") from None
+    def validate_timezone(cls, v: str) -> str:
+        # Runs only when the field is sent.
+        try:
+            zoneinfo.ZoneInfo(v)
+        except (zoneinfo.ZoneInfoNotFoundError, KeyError, ValueError):
+            raise ValueError(f"Invalid timezone: {v!r}") from None
         return v
 
 

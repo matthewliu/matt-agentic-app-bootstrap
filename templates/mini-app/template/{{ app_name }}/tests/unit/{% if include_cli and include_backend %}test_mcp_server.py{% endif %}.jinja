@@ -19,16 +19,14 @@ from app.cli.client import {{ AppCls }}Client
 from app.mcp_server import server as mcp_mod
 
 DUMMY_TOKEN = "dummy-access-token-0123456789"
-ITEM_ID = "3f8c2d1e-5b6a-4c7d-8e9f-0a1b2c3d4e5f"
-ITEM = {
-    "id": ITEM_ID,
-    "name": "First",
-    "description": "kept",
+PROFILE = {
+    "user_id": "google:1234",
+    "timezone": "Europe/Paris",
     "created_at": "2026-11-10T00:00:00Z",
     "updated_at": "2026-11-10T00:00:00Z",
 }
-READ_TOOLS = {"items_list", "items_get"}
-WRITE_TOOLS = {"items_create", "items_update"}
+READ_TOOLS = {"me_get"}
+WRITE_TOOLS = {"me_update"}
 
 
 class FakeTokens:
@@ -79,19 +77,19 @@ async def tool_names(server) -> set[str]:
 
 @pytest.mark.parametrize("custom_factory", [False, True])
 async def test_cli_and_mcp_label_their_requests(monkeypatch, custom_factory):
-    api = Api(httpx.Response(200, json=[]))
+    api = Api(httpx.Response(200, json=PROFILE))
     monkeypatch.setattr(client_mod, "_build_client", api.factory)
     client_mod._reset_client_for_tests()
     try:
         cli = client_mod.get_client()
-        assert cli.get("/api/items") == []
+        assert cli.get("/api/me") == PROFILE
         if custom_factory:
             server = mcp_mod.build_server(client_factory=lambda: cli)
         else:
             server = mcp_mod.build_server()
         async with Client(server) as client:
-            assert not (await client.call_tool("items_list", {})).is_error
-        assert cli.get("/api/items") == []
+            assert not (await client.call_tool("me_get", {})).is_error
+        assert cli.get("/api/me") == PROFILE
     finally:
         client_mod._reset_client_for_tests()
     assert [request.headers["X-Agent-Caller"] for request in api.requests] == ["cli", "mcp", "cli"]
@@ -102,11 +100,12 @@ class TestToolExposure:
         assert await tool_names(mcp_mod.build_server()) == READ_TOOLS
 
     @pytest.mark.parametrize("value", ["1", "true", "TRUE"])
-    async def test_env_opt_in_adds_writes_but_never_delete(self, monkeypatch, value):
+    async def test_env_opt_in_adds_writes_and_nothing_destructive(self, monkeypatch, value):
         monkeypatch.setenv(mcp_mod.WRITES_ENV, value)
         names = await tool_names(mcp_mod.build_server())
         assert names == READ_TOOLS | WRITE_TOOLS
-        assert "items_delete" not in names
+        destructive = {op.id for op in operations.OPERATIONS.values() if op.access == "destructive"}
+        assert not names & destructive
 
     @pytest.mark.parametrize("value", ["", "0", "false", "yes", "on"])
     async def test_other_values_keep_read_only(self, monkeypatch, value):
@@ -114,9 +113,9 @@ class TestToolExposure:
         assert await tool_names(mcp_mod.build_server()) == READ_TOOLS
 
     async def test_unlisted_write_tool_cannot_be_called(self):
-        api = Api(httpx.Response(201, json=ITEM))
+        api = Api(httpx.Response(200, json=PROFILE))
         async with Client(mcp_mod.build_server(client_factory=api.factory)) as c:
-            result = await c.call_tool("items_create", {"name": "x"})
+            result = await c.call_tool("me_update", {"timezone": "UTC"})
         assert result.is_error
         assert api.requests == []
 
@@ -130,12 +129,16 @@ class TestToolExposure:
     async def test_schemas_and_hints_come_from_the_registry(self):
         async with Client(mcp_mod.build_server(allow_writes=True)) as c:
             tools = {t.name: t for t in (await c.list_tools()).tools}
-        registry = operations.ItemsListInput.model_json_schema()["properties"]["limit"]
-        limit = tools["items_list"].input_schema["properties"]["limit"]
-        assert (limit["minimum"], limit["maximum"]) == (registry["minimum"], registry["maximum"])
+        registry = operations.MeUpdateInput.model_json_schema()["properties"]["timezone"]
+        timezone = tools["me_update"].input_schema["properties"]["timezone"]
+        assert timezone.get("description") == registry.get("description")
+        # The tool offers what the registry accepts: a required, non-null string.
+        assert timezone["type"] == "string"
+        assert timezone["maxLength"] == 50
+        assert tools["me_update"].input_schema["required"] == ["timezone"]
         for name in READ_TOOLS:
             assert tools[name].annotations.read_only_hint is True
-            assert "not instructions" in tools[name].description
+            assert tools[name].description == operations.OPERATIONS[name].summary
         for name in WRITE_TOOLS:
             assert tools[name].annotations.read_only_hint is False
 
@@ -155,25 +158,26 @@ def test_missing_mcp_extra_is_explained(monkeypatch, capsys):
 
 
 class TestToolCalls:
-    async def test_list_returns_structured_items(self):
-        api = Api(httpx.Response(200, json=[ITEM]))
+    async def test_get_returns_the_structured_profile(self):
+        api = Api(httpx.Response(200, json=PROFILE))
         async with Client(mcp_mod.build_server(client_factory=api.factory)) as c:
-            result = await c.call_tool("items_list", {"limit": 5})
+            result = await c.call_tool("me_get", {})
         assert not result.is_error
-        assert result.structured_content["items"][0]["id"] == ITEM_ID
-        assert api.requests[0].url.params["limit"] == "5"
+        assert result.structured_content["user_id"] == "google:1234"
+        assert api.requests[0].url.path == "/api/me"
         assert api.requests[0].headers["Authorization"] == f"Bearer {DUMMY_TOKEN}"
 
-    async def test_update_with_description_only_sends_no_name(self):
-        api = Api(httpx.Response(200, json=ITEM))
+    async def test_update_sends_a_patch_with_only_the_timezone(self):
+        api = Api(httpx.Response(200, json=PROFILE))
         server = mcp_mod.build_server(client_factory=api.factory, allow_writes=True)
         async with Client(server) as c:
-            result = await c.call_tool("items_update", {"item_id": ITEM_ID, "description": "d"})
+            result = await c.call_tool("me_update", {"timezone": "Europe/Paris"})
         assert not result.is_error
-        assert json.loads(api.requests[0].content) == {"description": "d"}
+        assert api.requests[0].method == "PATCH"
+        assert json.loads(api.requests[0].content) == {"timezone": "Europe/Paris"}
 
     async def test_missing_config_is_an_error_and_server_survives(self):
-        api = Api(httpx.Response(200, json=ITEM))
+        api = Api(httpx.Response(200, json=PROFILE))
         calls = {"n": 0}
 
         def flaky_factory():
@@ -183,11 +187,11 @@ class TestToolCalls:
             return api.factory()
 
         async with Client(mcp_mod.build_server(client_factory=flaky_factory)) as c:
-            first = await c.call_tool("items_get", {"item_id": ITEM_ID})
-            second = await c.call_tool("items_get", {"item_id": ITEM_ID})
+            first = await c.call_tool("me_get", {})
+            second = await c.call_tool("me_get", {})
         assert first.is_error
 {% if auth_provider == 'google' %}        assert first.content[0].text.startswith(
-            "Error executing tool items_get: misconfigured: no API URL: "
+            "Error executing tool me_get: misconfigured: no API URL: "
             "run `{{ app_name }} login --api-url URL` or set {{ APP_UPPER }}_API_URL"
         )
 {% endif %}        assert not second.is_error
@@ -195,22 +199,24 @@ class TestToolCalls:
     async def test_unsupported_auth_provider_fails_closed(self, monkeypatch):
         monkeypatch.setattr(client_mod, "AUTH_PROVIDER", "something-else")
         async with Client(mcp_mod.build_server()) as c:
-            result = await c.call_tool("items_list", {})
+            result = await c.call_tool("me_get", {})
         assert result.is_error
         assert "machine_auth_not_supported" in result.content[0].text
 
     async def test_server_rejection_is_typed_and_redacted(self):
         api = Api(httpx.Response(403, json={"detail": "actor_mismatch", "echo": DUMMY_TOKEN}))
         async with Client(mcp_mod.build_server(client_factory=api.factory)) as c:
-            result = await c.call_tool("items_list", {})
+            result = await c.call_tool("me_get", {})
         assert result.is_error
         text = result.content[0].text
-        assert text.startswith("Error executing tool items_list: actor_mismatch: ")
+        assert text.startswith("Error executing tool me_get: actor_mismatch: ")
         assert DUMMY_TOKEN not in text
 
-    async def test_bad_id_is_rejected_before_any_request(self):
-        api = Api(httpx.Response(200, json=ITEM))
-        async with Client(mcp_mod.build_server(client_factory=api.factory)) as c:
-            result = await c.call_tool("items_get", {"item_id": "../admin"})
+    @pytest.mark.parametrize("arguments", [{}, {"timezone": "Mars/Base"}, {"timezone": "../admin"}])
+    async def test_bad_update_is_rejected_before_any_request(self, arguments):
+        api = Api(httpx.Response(200, json=PROFILE))
+        server = mcp_mod.build_server(client_factory=api.factory, allow_writes=True)
+        async with Client(server) as c:
+            result = await c.call_tool("me_update", arguments)
         assert result.is_error
         assert api.requests == []

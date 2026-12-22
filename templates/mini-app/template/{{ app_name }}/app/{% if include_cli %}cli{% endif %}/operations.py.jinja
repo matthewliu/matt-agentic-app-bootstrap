@@ -2,8 +2,8 @@
 
 Each operation has one stable ID. The same string is the FastAPI
 ``operation_id`` on the route, the entry in ``agent-context --json``, and
-the MCP tool name. Inputs and outputs are Pydantic models; the item models
-are the API's own request and response models from ``app/models/item.py``.
+the MCP tool name. Inputs and outputs are Pydantic models; the profile models
+are the API's own request and response models from ``app/models/user_profile.py``.
 
 ``run()`` is the only way the CLI and the MCP server call the app: it
 validates the input, sends one HTTP request through ``app.cli.client``, and
@@ -12,7 +12,7 @@ and per-user scoping always apply.
 
 To expose a new API route to agents: give the route an ``operation_id``,
 add an ``Operation`` here, then add a CLI command and (only if agents
-should have it) an MCP tool.
+should have it) an MCP tool. docs/add-a-resource.md lists every step.
 """
 
 from __future__ import annotations
@@ -25,11 +25,9 @@ from pydantic import BaseModel, ValidationError
 
 from app.cli.client import {{ python_package_name.replace('_', ' ').title().replace(' ', '') }}Client, {{ python_package_name.replace('_', ' ').title().replace(' ', '') }}ClientError
 {% if include_backend %}
-import uuid
+from pydantic import ConfigDict, Field
 
-from pydantic import ConfigDict, Field, model_validator
-
-from app.models.item import ItemCreate, ItemResponse, ItemUpdate
+from app.models.user_profile import UserProfileResponse, UserProfileUpdate
 {% endif %}
 
 {% set ClientCls = python_package_name.replace('_', ' ').title().replace(' ', '') + 'Client' %}
@@ -43,7 +41,7 @@ Access = Literal["read", "write", "destructive"]
 class Operation:
     id: str
     summary: str
-    method: Literal["GET", "POST", "PUT", "DELETE"]
+    method: Literal["GET", "POST", "PUT", "PATCH", "DELETE"]
     path: str
     input_model: type[BaseModel]
     output_model: type[BaseModel]
@@ -58,53 +56,27 @@ class Operation:
 
 
 # ---------------------------------------------------------------------------
-# Item inputs and outputs. Limits match app/routes/items.py and
-# app/models/item.py; a test compares them with the OpenAPI document.
+# Profile inputs and outputs: the API's own models from
+# app/models/user_profile.py. A test compares them with the OpenAPI document.
 # ---------------------------------------------------------------------------
 
 
-class ItemsListInput(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-
-    skip: int = Field(0, ge=0, description="Number of items to skip (newest first).")
-    limit: int = Field(20, ge=1, le=100, description="Maximum number of items to return.")
-
-
-class ItemIdInput(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-
-    item_id: uuid.UUID = Field(..., description="Item ID (a UUID).")
-
-
-class ItemsCreateInput(ItemCreate):
-    model_config = ConfigDict(extra="forbid")
-
-
-class ItemsUpdateInput(ItemUpdate):
-    """Item ID plus the fields to change. Fields left out stay as they are."""
+class MeGetInput(BaseModel):
+    """No input: the API answers for the caller's own credential."""
 
     model_config = ConfigDict(extra="forbid")
 
-    item_id: uuid.UUID = Field(..., description="Item ID (a UUID).")
 
-    @model_validator(mode="after")
-    def _check_fields(self) -> ItemsUpdateInput:
-        changed = self.model_fields_set - {"item_id"}
-        if not changed:
-            raise ValueError("give at least one field to change (name or description)")
-        # The API stores an explicit null; a null name breaks a NOT NULL column.
-        if "name" in changed and self.name is None:
-            raise ValueError("name cannot be null")
-        return self
+class MeUpdateInput(UserProfileUpdate):
+    """The change to make. Timezone is the only field, so agents must give it.
 
+    The API body leaves it optional (an empty body changes nothing). Here it is
+    required, so the published CLI and MCP schemas match what this accepts.
+    """
 
-class ItemsListOutput(BaseModel):
-    items: list[ItemResponse]
+    model_config = ConfigDict(extra="forbid")
 
-
-class ItemsDeleteOutput(BaseModel):
-    deleted: bool
-    item_id: str
+    timezone: str = Field(max_length=50)
 {% endif %}
 
 
@@ -113,58 +85,24 @@ OPERATIONS: dict[str, Operation] = {
     op.id: op
     for op in (
         Operation(
-            id="items_list",
-            summary="List your items, newest first.",
+            id="me_get",
+            summary="Show your own profile: user ID and timezone.",
             method="GET",
-            path="/api/items",
-            input_model=ItemsListInput,
-            output_model=ItemsListOutput,
+            path="/api/me",
+            input_model=MeGetInput,
+            output_model=UserProfileResponse,
             access="read",
             mcp_tool=True,
-            list_key="items",
         ),
         Operation(
-            id="items_get",
-            summary="Get one of your items by ID.",
-            method="GET",
-            path="/api/items/{item_id}",
-            input_model=ItemIdInput,
-            output_model=ItemResponse,
-            access="read",
-            mcp_tool=True,
-            path_params=("item_id",),
-        ),
-        Operation(
-            id="items_create",
-            summary="Create an item that you own.",
-            method="POST",
-            path="/api/items",
-            input_model=ItemsCreateInput,
-            output_model=ItemResponse,
+            id="me_update",
+            summary="Change your own profile (timezone).",
+            method="PATCH",
+            path="/api/me",
+            input_model=MeUpdateInput,
+            output_model=UserProfileResponse,
             access="write",
             mcp_tool=True,
-        ),
-        Operation(
-            id="items_update",
-            summary="Change the name or description of one of your items.",
-            method="PUT",
-            path="/api/items/{item_id}",
-            input_model=ItemsUpdateInput,
-            output_model=ItemResponse,
-            access="write",
-            mcp_tool=True,
-            path_params=("item_id",),
-        ),
-        Operation(
-            id="items_delete",
-            summary="Delete one of your items. Cannot be undone.",
-            method="DELETE",
-            path="/api/items/{item_id}",
-            input_model=ItemIdInput,
-            output_model=ItemsDeleteOutput,
-            access="destructive",
-            mcp_tool=False,
-            path_params=("item_id",),
         ),
     )
 {% endif %}
@@ -207,9 +145,12 @@ def run(op_id: str, client: {{ ClientCls }}, payload: dict[str, Any]) -> dict[st
         raw = client.post(path, json=fields)
     elif op.method == "PUT":
         raw = client.put(path, json=fields)
+    elif op.method == "PATCH":
+        raw = client.patch(path, json=fields)
     else:
         client.delete(path)
-        raw = {"deleted": True, "item_id": str(getattr(data, op.path_params[0]))}
+        # A delete returns 204 with no body. Report what was deleted.
+        raw = {"deleted": True, **{name: str(getattr(data, name)) for name in op.path_params}}
 
     if op.list_key and isinstance(raw, list):
         raw = {op.list_key: raw}

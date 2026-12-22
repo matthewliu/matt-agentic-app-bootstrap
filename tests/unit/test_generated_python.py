@@ -70,13 +70,13 @@ class TestAllPythonFilesCompile:
         """Generated app has the expected number of Python files."""
         result_dir = copier_copy(include_frontend=False)
         py_files = list(result_dir.rglob("*.py"))
-        # app/__init__.py, main.py, config.py, routes/__init__.py, health.py, items.py,
-        # models/__init__.py, item.py, services/__init__.py, item_service.py,
-        # db/__init__.py, engine.py, models.py, migrations/env.py,
-        # migrations/versions/001_initial.py,
+        # app/__init__.py, main.py, config.py, routes/__init__.py, health.py, me.py,
+        # models/__init__.py, user_profile.py, services/__init__.py,
+        # user_profile_service.py, db/__init__.py, engine.py, models.py,
+        # migrations/env.py, migrations/versions/001_initial.py,
         # auth/__init__.py, middleware.py,
-        # tests/__init__.py, conftest.py, unit/__init__.py, test_auth.py, test_item_service.py,
-        # integration/__init__.py, test_items_api.py
+        # tests/__init__.py, conftest.py, unit/__init__.py, test_auth.py,
+        # integration/__init__.py, test_me_api.py
         assert len(py_files) >= 20, f"Expected >= 20 Python files, found {len(py_files)}"
 
 

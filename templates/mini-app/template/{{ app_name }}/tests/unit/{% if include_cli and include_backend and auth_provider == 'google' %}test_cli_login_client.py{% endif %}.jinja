@@ -20,7 +20,7 @@ from typer.testing import CliRunner
 from app.cli import client as client_mod
 from app.cli import config as cli_config
 from app.cli.commands import auth as auth_cmd
-from app.cli.commands import items as items_cmd
+from app.cli.commands import me as me_cmd
 from app.cli.main import app as cli_app
 
 APP = "{{ app_name }}"
@@ -111,8 +111,13 @@ class FakeApi:
             return httpx.Response(200, json={"keys": self.keys})
         if request.method == "DELETE" and request.url.path.startswith("/auth/cli/keys/"):
             return self.delete_reply
-        if route == ("GET", "/api/items"):
-            return httpx.Response(200, json=[])
+        if route == ("GET", "/api/me"):
+            return httpx.Response(200, json={
+                "user_id": request.headers.get(ACTOR_HEADER, ""),
+                "timezone": "UTC",
+                "created_at": "2026-11-10T00:00:00Z",
+                "updated_at": "2026-11-10T00:00:00Z",
+            })
         return httpx.Response(404, json={"detail": "Not Found"})
 
     def sent_with(self, key: str) -> list[httpx.Request]:
@@ -154,7 +159,7 @@ def api(monkeypatch, sleeps, opened):
         return client_mod._build_agent_key_client(transport=transport)
 
     monkeypatch.setattr(auth_cmd, "get_client", build)
-    monkeypatch.setattr(items_cmd, "get_client", build)
+    monkeypatch.setattr(me_cmd, "get_client", build)
     return fake
 
 
@@ -209,7 +214,7 @@ class TestConfigFile:
     def test_malformed_config_names_the_path(self, api, tmp_path):
         config_dir(tmp_path).mkdir(parents=True)
         (config_dir(tmp_path) / "config.toml").write_text("api_url = [not toml")
-        result = runner.invoke(cli_app, ["--json", "items", "list"])
+        result = runner.invoke(cli_app, ["--json", "me"])
         assert result.exit_code == 5
         envelope = json.loads(result.stdout)
         assert envelope["error_code"] == "misconfigured"
@@ -727,7 +732,7 @@ class TestKeys:
 
     def test_revoke_rejects_a_malformed_id_without_a_request(self, api, tmp_path):
         write_login_config(tmp_path)
-        result = runner.invoke(cli_app, ["--json", "keys", "revoke", "../../api/items"])
+        result = runner.invoke(cli_app, ["--json", "keys", "revoke", "../../api/me"])
         assert result.exit_code == 1
         assert api.requests == []
 
@@ -740,7 +745,7 @@ class TestKeys:
 class TestKeySource:
     def test_config_only_sends_the_config_key_and_actor(self, api, tmp_path):
         write_login_config(tmp_path)
-        result = runner.invoke(cli_app, ["--json", "items", "list"])
+        result = runner.invoke(cli_app, ["--json", "me"])
         assert result.exit_code == 0, result.output
         sent = api.requests[0]
         assert sent.url.host == "app.test"
@@ -758,7 +763,7 @@ class TestKeySource:
         write_login_config(tmp_path)
         monkeypatch.setenv(KEY_FILE_ENV, str(tmp_path / "missing.agent-key"))
         monkeypatch.setenv(KEY_ENV, ENV_KEY)
-        result = runner.invoke(cli_app, ["--json", "items", "list"])
+        result = runner.invoke(cli_app, ["--json", "me"])
         assert result.exit_code == 5
         assert KEY_FILE_ENV in json.loads(result.stdout)["error_message"]
         assert api.requests == []
@@ -766,23 +771,23 @@ class TestKeySource:
     def test_env_key_wins_over_the_config_key(self, api, tmp_path, monkeypatch):
         write_login_config(tmp_path)
         monkeypatch.setenv(KEY_ENV, ENV_KEY)
-        assert runner.invoke(cli_app, ["--json", "items", "list"]).exit_code == 0
+        assert runner.invoke(cli_app, ["--json", "me"]).exit_code == 0
         assert api.requests[0].headers["authorization"] == f"Bearer {ENV_KEY}"
 
     def test_env_user_sub_overrides_the_config(self, api, tmp_path, monkeypatch):
         write_login_config(tmp_path)
         monkeypatch.setenv(USER_SUB_ENV, "google:9999")
-        assert runner.invoke(cli_app, ["--json", "items", "list"]).exit_code == 0
+        assert runner.invoke(cli_app, ["--json", "me"]).exit_code == 0
         assert api.requests[0].headers[ACTOR_HEADER] == "google:9999"
 
     def test_readable_config_key_file_is_refused(self, api, tmp_path):
         write_login_config(tmp_path, key_mode=0o644)
-        result = runner.invoke(cli_app, ["--json", "items", "list"])
+        result = runner.invoke(cli_app, ["--json", "me"])
         assert result.exit_code == 5
         assert KEY_A not in result.stdout
         assert api.requests == []
 
-    @pytest.mark.parametrize("args", [["items", "list"], ["keys", "list"],
+    @pytest.mark.parametrize("args", [["me"], ["keys", "list"],
                                       ["keys", "revoke", "cli-aaaaaaaaaaaa"]])
     def test_config_key_never_goes_to_another_origin(self, api, tmp_path, monkeypatch, args):
         write_login_config(tmp_path, api_url="https://a.onrender.com")
@@ -795,7 +800,7 @@ class TestKeySource:
     def test_same_origin_with_another_path_is_accepted(self, api, tmp_path, monkeypatch):
         write_login_config(tmp_path, api_url="https://a.onrender.com")
         monkeypatch.setenv(API_URL_ENV, "https://A.onrender.com:443/")
-        assert runner.invoke(cli_app, ["--json", "items", "list"]).exit_code == 0
+        assert runner.invoke(cli_app, ["--json", "me"]).exit_code == 0
         assert api.requests[0].headers["authorization"] == f"Bearer {KEY_A}"
 
     def test_no_key_names_login_and_the_config_path(self, tmp_path, monkeypatch):

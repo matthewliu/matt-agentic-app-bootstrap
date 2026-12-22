@@ -22,11 +22,11 @@ Each app has one API. People use the API through the website or the iOS and Andr
 
 | Part | What it is | Where it lives in an app |
 | --- | --- | --- |
-| API | A program that answers requests over HTTP. Each request goes to a path such as `/api/items`. | `app/` |
+| API | A program that answers requests over HTTP. Each request goes to a path such as `/api/me`. | `app/` |
 | FastAPI | The Python library that the API uses. It checks request data and makes the API reference page at `/docs`. | `app/main.py`, `app/routes/` |
 | Database | Postgres. It keeps the data after the app stops. | Hosted by Render, or local in Docker |
 | Client | The screens that a person uses: the website and the iOS and Android app. It is one Expo app, built with React Native. | `client/` |
-| CLI | A command-line tool, for example `my-app items list`. People and agents run it in a terminal. | `app/cli/` |
+| CLI | A command-line tool, for example `my-app me show`. People and agents run it in a terminal. | `app/cli/` |
 | MCP server | A program that gives an AI agent a list of tools. Each tool calls the API. | `app/mcp_server/` |
 | Sign-in | Google sign-in for people. Agent keys for agents. | `app/auth/`, `app/routes/auth.py` |
 
@@ -151,9 +151,9 @@ A request goes through the same layers each time:
 
 The API takes the user ID from the sign-in check, never from the request body. Each query filters by that user ID, so each person sees only their own data.
 
-![Starting data model: user_profiles has one row per person, keyed by user_id such as google:1234567890; items has many rows per person, linked by user_id.](diagrams/data-model.svg)
+![Starting data model: user_profiles has one row per person, keyed by user_id such as google:1234567890; each table that you add, such as notes, has many rows per person, linked by user_id.](diagrams/data-model.svg)
 
-The app starts with two tables. `user_profiles` has one row for each person. `items` is a sample table. Replace it or add tables for your own app. After you change `app/db/models.py`, make a migration:
+The app starts with one data table. `user_profiles` has one row for each person. Add tables for your own app with the checklist in [Add a resource](add-a-resource.md). After you change `app/db/models.py`, make a migration:
 
 ```bash
 .venv/bin/alembic -c app/db/migrations/alembic.ini revision --autogenerate -m "add notes table"
@@ -171,6 +171,8 @@ Each feature must work for people and for agents. When you add a route, also add
 3. Add a CLI command in `app/cli/commands/`.
 4. Add an MCP tool in `app/mcp_server/server.py` only if agents need it. A tool that writes stays off until `<APP>_MCP_ALLOW_WRITES=1`. Never add a delete tool.
 5. Add tests for each part.
+
+For a new kind of data, use the full checklist in [Add a resource](add-a-resource.md). Each app also has a copy at `docs/add-a-resource.md`.
 
 The CLI and the MCP server call the HTTP API. They never open the database. So the API's sign-in check and per-user filter protect every caller the same way. See [architecture.md](architecture.md) for the full picture.
 

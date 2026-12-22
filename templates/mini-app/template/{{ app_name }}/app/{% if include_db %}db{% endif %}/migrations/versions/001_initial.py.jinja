@@ -1,4 +1,10 @@
-"""Initial migration — create user_profiles and items tables.
+"""Initial migration — create the user_profiles table.
+
+Apps made before the Items example was removed (December 2026) ran a version
+of this file that also created an `items` table. Alembic does not run 001
+again, so their table and data stay. In those apps, `items` refers to
+`user_profiles`, so on Postgres a downgrade past 001 fails until you drop
+`items` yourself.
 
 Revision ID: 001
 Revises:
@@ -36,36 +42,6 @@ def upgrade() -> None:
         ),
     )
 
-    op.create_table(
-        "items",
-        sa.Column("id", sa.String(36), primary_key=True),
-        sa.Column("name", sa.String(255), nullable=False),
-        sa.Column("description", sa.Text(), nullable=True),
-        sa.Column(
-            "user_id",
-            sa.String(),
-            sa.ForeignKey("user_profiles.user_id"),
-            nullable=False,
-            index=True,
-        ),
-        sa.Column(
-            "created_at",
-            sa.DateTime(timezone=True),
-            server_default=sa.func.now(),
-            nullable=False,
-        ),
-        sa.Column(
-            "updated_at",
-            sa.DateTime(timezone=True),
-            server_default=sa.func.now(),
-            nullable=False,
-        ),
-    )
-
-    op.create_index("ix_items_created_at", "items", ["created_at"])
-
 
 def downgrade() -> None:
-    op.drop_index("ix_items_created_at", table_name="items")
-    op.drop_table("items")
     op.drop_table("user_profiles")

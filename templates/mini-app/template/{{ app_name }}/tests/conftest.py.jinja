@@ -92,7 +92,7 @@ async def db_session() -> AsyncGenerator[AsyncSession, None]:
 
 @pytest_asyncio.fixture
 async def test_user(db_session: AsyncSession) -> UserProfile:
-    """Create a test user profile for use in item tests."""
+    """Create a test user profile."""
     profile = UserProfile(user_id=TEST_USER_ID, timezone="UTC")
     db_session.add(profile)
     await db_session.commit()

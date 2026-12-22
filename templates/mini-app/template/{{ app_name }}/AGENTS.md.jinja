@@ -51,7 +51,7 @@ cd client && pnpm ios               # iOS simulator dev build (needs Xcode)
 {% if use_expo %}- **Native sign-in:** iOS and Android use `/auth/mobile/*` and keep an `mbl1.` credential in SecureStore. It works only on route handlers listed in `NATIVE_APP_OPERATIONS` (`app/auth/mobile.py`). Before the app calls a new route, add its handler there and a test that one person cannot reach another person's data.
 - **Recipes:** Phone recipes (`expo-contact-picker`, `mobile-purchases`) install into `client/` and use this app's native sign-in; `expo-shell` no longer exists. `chat-ui`, `customer-auth`, `lifecycle-email`, and `stripe-checkout` have no screens for `client/` yet: install only their backend parts. A recipe migration must chain to the one head that `alembic heads` prints, not to a fixed revision number.
 {% endif %}{% endif %}- **User identity:** UserProfile auto-provisions on first authenticated request. Timezone syncs from browser once (UTC → real timezone)
-- **Item isolation:** All item queries filter by `user_id` — users only see their own data
+- **Data isolation:** Every query filters by `user_id`, so users see only their own data. To add a table, route, and agent operation, follow `docs/add-a-resource.md`
 - **Service layer:** Routes delegate to `app/services/` — keep routes thin
 {% if include_cli and include_backend %}- **Agent surface:** Every feature must work for people and agents. Each route's `operation_id` is a public name shared with `app/cli/operations.py`, the CLI, and the MCP server. To expose a route to agents, add an `Operation`, a CLI command, and (only if agents need it) an MCP tool. Write tools stay behind `{{ app_name.replace('-', '_').upper() }}_MCP_ALLOW_WRITES`; delete is never an MCP tool. The CLI and MCP server reach data only through the HTTP API, never the database. See README "CLI and MCP Server"
 {% endif %}{% if use_file_config %}- **Config:** Use `app.config`. Put policy in `config/*.toml`. Keep secrets and paired credential IDs in the server environment or this app's gitignored `.env`. Read host-supplied metadata from the process.{% else %}- **Config:** All settings via `app.config.settings` — never read env vars directly{% endif %}
@@ -87,7 +87,7 @@ If Railway blocks a deploy for a CVE:
 5. Redeploy
 {% endif %}
 ### Type sync contract
-{% if use_expo %}When you add a field to a backend Pydantic model, update `app/models/`, the client type that reads it (Items: `client/src/app/(app)/home.tsx`), and the client tests that use it. CI type-checks the client; it does not catch a missed Pydantic field.
+{% if use_expo %}When you add a field to a backend Pydantic model, update `app/models/`, the client type that reads it (in `client/src/`), and the client tests that use it. CI type-checks the client; it does not catch a missed Pydantic field.
 {% endif %}{% endif %}
 {% if use_file_config %}## Settings
 Use `config/app.toml` locally. The deployed app reads only `config/{{ deploy_target }}.toml`.

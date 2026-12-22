@@ -214,6 +214,9 @@ class {{ AppCls }}Client:
     def put(self, path: str, json: dict | None = None) -> Any:
         return self._request("PUT", path, json=json)
 
+    def patch(self, path: str, json: dict | None = None) -> Any:
+        return self._request("PATCH", path, json=json)
+
     def delete(self, path: str) -> None:
         self._request("DELETE", path)
         return None

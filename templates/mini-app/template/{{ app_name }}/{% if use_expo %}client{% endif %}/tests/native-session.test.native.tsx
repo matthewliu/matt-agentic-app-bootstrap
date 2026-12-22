@@ -256,10 +256,10 @@ it("sends app paths to the configured origin with the bearer and no cookies", as
   await waitFor(() => expect(session.status).toBe("signed_in"));
 
   await act(async () => {
-    await session.apiFetch("/api/items", { method: "POST", body: { name: "x" } });
+    await session.apiFetch("/api/me", { method: "PATCH", body: { timezone: "Europe/Paris" } });
   });
   const write = calls.at(-1)!;
-  expect(write.url).toBe(`${ORIGIN}/api/items`);
+  expect(write.url).toBe(`${ORIGIN}/api/me`);
   expect(bearerOf(write)).toBe(`Bearer ${TOKEN_A}`);
   expect(write.init.credentials).toBe("omit");
   expect(write.init.redirect).toBe("error");

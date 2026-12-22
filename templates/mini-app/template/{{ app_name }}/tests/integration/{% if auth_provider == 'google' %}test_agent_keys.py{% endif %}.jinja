@@ -14,6 +14,7 @@ import sys
 from datetime import UTC, datetime, timedelta, timezone
 
 import pytest
+from fastapi import APIRouter, Depends
 from pydantic import SecretStr
 from sqlalchemy import event, select
 from starlette.requests import Request
@@ -65,14 +66,49 @@ def _headers(key: str, actor: str | None) -> dict[str, str]:
 # ---------------------------------------------------------------------------
 
 
-async def test_read_key_reads_but_cannot_write(keys, google_client):
+@pytest.fixture
+def write_routes():
+    """POST, PUT, and DELETE routes behind the real auth, for methods /api/me lacks.
+
+    Inserted first, so the web client's catch-all route cannot shadow them.
+    """
+    router = APIRouter()
+
+    async def _write(user_id: str = Depends(middleware.get_current_user_id)) -> dict:
+        return {"user_id": user_id}
+
+    for method in ("POST", "PUT", "DELETE"):
+        router.add_api_route("/api/test-write", _write, methods=[method])
+    added = list(router.routes)
+    app.router.routes[:0] = added
+    yield
+    for route in added:
+        app.router.routes.remove(route)
+
+
+async def test_read_key_reads_but_cannot_write(keys, google_client, write_routes):
     read = _headers(keys["alice_read"], ALICE)
-    assert (await google_client.get("/api/items", headers=read)).status_code == 200
-    writes = [("POST", "/api/items"), ("PUT", "/api/items/x"), ("DELETE", "/api/items/x")]
+    assert (await google_client.get("/api/me", headers=read)).status_code == 200
+    writes = [
+        ("PATCH", "/api/me"),
+        ("POST", "/api/test-write"),
+        ("PUT", "/api/test-write"),
+        ("DELETE", "/api/test-write"),
+    ]
     for method, path in writes:
-        response = await google_client.request(method, path, headers=read, json={"name": "x"})
+        response = await google_client.request(
+            method, path, headers=read, json={"timezone": "UTC"}
+        )
         assert response.status_code == 403, (method, response.text)
         assert response.json() == {"detail": "missing_scope"}
+    # The same routes work with a write key, so the 403 above is the scope check.
+    write = _headers(keys["alice_write"], ALICE)
+    for method, path in writes:
+        response = await google_client.request(
+            method, path, headers=write, json={"timezone": "UTC"}
+        )
+        assert response.status_code == 200, (method, response.text)
+        assert response.json()["user_id"] == ALICE
 
 
 async def test_request_context_labels_only_authorized_callers(
@@ -92,19 +128,19 @@ async def test_request_context_labels_only_authorized_callers(
         (["mcp", "cli"], "unknown"),
     ]:
         reply = await google_client.get(
-            "/api/items", headers=agent_headers + [("X-Agent-Caller", label) for label in labels],
+            "/api/me", headers=agent_headers + [("X-Agent-Caller", label) for label in labels],
         )
         assert reply.status_code == 200
         assert contexts[-1] == telemetry.RequestContext(
             reply.headers["X-Request-ID"], telemetry.telemetry_user_id(ALICE), expected,
         )
 
-    reply = await google_client.get("/api/items", headers={"X-Agent-Caller": "mcp"})
+    reply = await google_client.get("/api/me", headers={"X-Agent-Caller": "mcp"})
     assert reply.status_code == 401
     assert contexts[-1] == telemetry.RequestContext(reply.headers["X-Request-ID"])
 
-    reply = await google_client.post(
-        "/api/items", json={"name": "blocked"},
+    reply = await google_client.patch(
+        "/api/me", json={"timezone": "UTC"},
         headers=agent_headers + [("X-Agent-Caller", "mcp")],
     )
     assert reply.status_code == 403
@@ -114,7 +150,7 @@ async def test_request_context_labels_only_authorized_callers(
     assert contexts[-1] == telemetry.RequestContext(
         signed_in.headers["X-Request-ID"], telemetry.telemetry_user_id(google_fake.OWNER_ID), "web",
     )
-    reply = await google_client.get("/api/items", headers={"X-Agent-Caller": "mcp"})
+    reply = await google_client.get("/api/me", headers={"X-Agent-Caller": "mcp"})
     assert reply.status_code == 200
     assert contexts[-1] == telemetry.RequestContext(
         reply.headers["X-Request-ID"], telemetry.telemetry_user_id(google_fake.OWNER_ID), "web",
@@ -129,21 +165,21 @@ async def test_actor_email_follows_each_passed_credential_check(
         request_logging.logger, "log", lambda *_: emails.append(telemetry.current_actor_email()),
     )
     # A key from AGENT_CREDENTIALS has no email.
-    reply = await google_client.get("/api/items", headers=_headers(keys["alice_read"], ALICE))
+    reply = await google_client.get("/api/me", headers=_headers(keys["alice_read"], ALICE))
     assert reply.status_code == 200
     assert emails[-1] is None
     # A key stored by `login` carries its approver's email; a refused one sets none.
     stored = await _add_db_key()
-    reply = await google_client.get("/api/items", headers=_headers(stored, OWNER))
+    reply = await google_client.get("/api/me", headers=_headers(stored, OWNER))
     assert reply.status_code == 200
     assert emails[-1] == google_fake.OWNER_EMAIL
-    reply = await google_client.get("/api/items", headers=_headers(stored, BOB))
+    reply = await google_client.get("/api/me", headers=_headers(stored, BOB))
     assert reply.status_code == 403
     assert emails[-1] is None
     # The Google callback and a browser session request.
     await sign_in(google_client, google)
     assert emails[-1] == google_fake.OWNER_EMAIL
-    reply = await google_client.get("/api/items")
+    reply = await google_client.get("/api/me")
     assert reply.status_code == 200
     assert emails[-1] == google_fake.OWNER_EMAIL
     assert telemetry.current_actor_email() is None
@@ -156,7 +192,7 @@ async def test_product_events_follow_successful_http_actions(
     events = []
     monkeypatch.setattr(app.state, "submit_analytics_event", events.append, raising=False)
 
-    assert (await google_client.get("/api/items")).status_code == 401
+    assert (await google_client.get("/api/me")).status_code == 401
     login = await sign_in(google_client, google)
     assert login.status_code == 302
     assert (await google_client.get("/auth/session")).status_code == 200
@@ -166,32 +202,34 @@ async def test_product_events_follow_successful_http_actions(
 
     read = _headers(keys["alice_read"], ALICE) | {"X-Agent-Caller": "cli"}
     write = _headers(keys["alice_write"], ALICE) | {"X-Agent-Caller": "mcp"}
-    denied = await google_client.post("/api/items", headers=read, json={"name": "no"})
+    # A refused write, an opted-out write, and a read send no event.
+    denied = await google_client.patch("/api/me", headers=read, json={"timezone": "UTC"})
     assert denied.status_code == 403
-    opted_out = await google_client.get("/api/items", headers=read | {"Sec-GPC": "1"})
+    opted_out = await google_client.patch(
+        "/api/me", headers=write | {"Sec-GPC": "1"}, json={"timezone": "UTC"}
+    )
     assert opted_out.status_code == 200
-    assert (await google_client.get("/api/items", headers=read)).status_code == 200
-    created = await google_client.post("/api/items", headers=write, json={"name": "item-canary"})
-    assert created.status_code == 201
-    path = "/api/items/" + created.json()["id"]
-    updated = await google_client.put(path, headers=write, json={"name": "edited"})
+    assert (await google_client.get("/api/me", headers=read)).status_code == 200
+    updated = await google_client.patch(
+        "/api/me", headers=write, json={"timezone": "America/Argentina/Buenos_Aires"}
+    )
     assert updated.status_code == 200
-    assert (await google_client.delete(path, headers=write)).status_code == 204
-    assert (await google_client.delete(path, headers=write)).status_code == 404
 
     assert [(event.name, event.context.caller_kind) for event in events[1:]] == [
-        ("items_listed", "cli"), ("item_created", "mcp"),
-        ("item_updated", "mcp"), ("item_deleted", "mcp"),
+        ("profile_updated", "mcp"),
     ]
-    assert events[2].context.request_id == created.headers["X-Request-ID"]
-    assert "item-canary" not in repr(events)
-    assert created.json()["id"] not in repr(events)
+    assert events[1].context.request_id == updated.headers["X-Request-ID"]
+    # The event carries no request data.
+    assert "Buenos_Aires" not in repr(events)
+    assert ALICE not in repr(events)
 
 
-async def test_write_key_creates_items_owned_by_its_actor(keys, google_client):
+async def test_write_key_changes_only_its_actors_profile(keys, google_client):
     write = _headers(keys["alice_write"], ALICE)
-    created = await google_client.post("/api/items", json={"name": "from-agent"}, headers=write)
-    assert created.status_code == 201, created.text
+    changed = await google_client.patch("/api/me", json={"timezone": "Asia/Tokyo"}, headers=write)
+    assert changed.status_code == 200, changed.text
+    assert changed.json()["user_id"] == ALICE
+    assert changed.json()["timezone"] == "Asia/Tokyo"
     me = await google_client.get("/auth/session", headers=write)
     assert me.json() == {
         "user_id": ALICE,
@@ -202,17 +240,19 @@ async def test_write_key_creates_items_owned_by_its_actor(keys, google_client):
 
 async def test_key_for_alice_cannot_reach_bobs_data(keys, google_client):
     bob = _headers(keys["bob_write"], BOB)
-    made = await google_client.post("/api/items", json={"name": "bob-secret"}, headers=bob)
-    assert made.status_code == 201
-    bob_item = made.json()["id"]
+    made = await google_client.patch("/api/me", json={"timezone": "Asia/Tokyo"}, headers=bob)
+    assert made.status_code == 200
 
     alice = _headers(keys["alice_write"], ALICE)
-    listed = await google_client.get("/api/items", headers=alice)
-    assert listed.status_code == 200
-    assert listed.json() == []
-    assert (await google_client.get(f"/api/items/{bob_item}", headers=alice)).status_code == 404
+    mine = await google_client.get("/api/me", headers=alice)
+    assert mine.status_code == 200
+    assert (mine.json()["user_id"], mine.json()["timezone"]) == (ALICE, "UTC")
+    changed = await google_client.patch("/api/me", json={"timezone": "Europe/Oslo"}, headers=alice)
+    assert changed.json()["user_id"] == ALICE
+    bobs = await google_client.get("/api/me", headers=bob)
+    assert (bobs.json()["user_id"], bobs.json()["timezone"]) == (BOB, "Asia/Tokyo")
 
-    as_bob = await google_client.get("/api/items", headers=_headers(keys["alice_write"], BOB))
+    as_bob = await google_client.get("/api/me", headers=_headers(keys["alice_write"], BOB))
     assert as_bob.status_code == 403
     assert as_bob.json() == {"detail": "actor_mismatch"}
 
@@ -224,13 +264,13 @@ async def test_agent_and_browser_share_the_same_user(
         key_id="owner-cli", actor=google_fake.OWNER_ID, write=True, expires=None
     )
     monkeypatch.setattr(configured, "agent_credentials", json.dumps([entry]))
-    made = await google_client.post(
-        "/api/items", json={"name": "by-agent"}, headers=_headers(key, google_fake.OWNER_ID)
+    made = await google_client.patch(
+        "/api/me", json={"timezone": "Asia/Tokyo"}, headers=_headers(key, google_fake.OWNER_ID)
     )
-    assert made.status_code == 201
+    assert made.status_code == 200
     await sign_in(google_client, google)
-    listed = await google_client.get("/api/items")
-    assert [item["name"] for item in listed.json()] == ["by-agent"]
+    mine = await google_client.get("/api/me")
+    assert (mine.json()["user_id"], mine.json()["timezone"]) == (google_fake.OWNER_ID, "Asia/Tokyo")
 
 
 async def test_allowlist_removal_does_not_revoke_agent_keys(keys, google_client, configured,
@@ -239,25 +279,25 @@ async def test_allowlist_removal_does_not_revoke_agent_keys(keys, google_client,
     from AUTH_ALLOWED_EMAILS does not stop it. Remove the person's entries
     from AGENT_CREDENTIALS as well."""
     monkeypatch.setattr(configured, "auth_allowed_emails", "nobody@example.com")
-    response = await google_client.get("/api/items", headers=_headers(keys["alice_read"], ALICE))
+    response = await google_client.get("/api/me", headers=_headers(keys["alice_read"], ALICE))
     assert response.status_code == 200
     monkeypatch.setattr(configured, "agent_credentials", "[]")
-    response = await google_client.get("/api/items", headers=_headers(keys["alice_read"], ALICE))
+    response = await google_client.get("/api/me", headers=_headers(keys["alice_read"], ALICE))
     assert response.status_code == 401
     assert response.json() == {"detail": "invalid_agent_credential"}
 
 
 async def test_missing_actor_header_is_refused(keys, google_client):
-    response = await google_client.get("/api/items", headers=_headers(keys["alice_read"], None))
+    response = await google_client.get("/api/me", headers=_headers(keys["alice_read"], None))
     assert response.status_code == 403
     assert response.json() == {"detail": "missing_actor_sub_header"}
 
 
 async def test_agent_write_needs_no_csrf_token(keys, google_client):
-    response = await google_client.post(
-        "/api/items", json={"name": "x"}, headers=_headers(keys["alice_write"], ALICE)
+    response = await google_client.patch(
+        "/api/me", json={"timezone": "UTC"}, headers=_headers(keys["alice_write"], ALICE)
     )
-    assert response.status_code == 201
+    assert response.status_code == 200
 
 
 # ---------------------------------------------------------------------------
@@ -284,7 +324,7 @@ LOGTO_TOKEN_SHAPE = "eyJhbGciOiJFUzM4NCIsImtpZCI6ImsifQ.eyJzdWIiOiJtMm0ifQ.c2ln"
 )
 async def test_non_agent_credentials_are_rejected(keys, google_client, authorization):
     response = await google_client.get(
-        "/api/items", headers={"Authorization": authorization, ACTOR_HEADER: ALICE}
+        "/api/me", headers={"Authorization": authorization, ACTOR_HEADER: ALICE}
     )
     assert response.status_code == 401
     assert response.json() == {"detail": "invalid_agent_credential"}
@@ -295,14 +335,14 @@ async def test_wrong_secret_and_unknown_id_look_the_same(keys, google_client):
     wrong_secret = f"agk.{key_id}.{'A' * 43}"
     unknown_id = f"agk.nobody.{secret}"
     for key in (wrong_secret, unknown_id):
-        response = await google_client.get("/api/items", headers=_headers(key, ALICE))
+        response = await google_client.get("/api/me", headers=_headers(key, ALICE))
         assert response.status_code == 401
         assert response.json() == {"detail": "invalid_agent_credential"}
 
 
 async def test_bearer_without_configured_keys(configured, google_client):
     response = await google_client.get(
-        "/api/items", headers={"Authorization": f"Bearer {GOOGLE_ID_TOKEN_SHAPE}"}
+        "/api/me", headers={"Authorization": f"Bearer {GOOGLE_ID_TOKEN_SHAPE}"}
     )
     assert response.status_code == 401
     assert response.json() == {"detail": "invalid_agent_credential"}
@@ -310,15 +350,15 @@ async def test_bearer_without_configured_keys(configured, google_client):
 
 async def test_unknown_key_without_env_keys_is_invalid(configured, google_client):
     unknown, _ = agent_keys.new_key(agent_keys.new_cli_key_id())
-    response = await google_client.get("/api/items", headers=_headers(unknown, ALICE))
+    response = await google_client.get("/api/me", headers=_headers(unknown, ALICE))
     assert response.status_code == 401
     assert response.json() == {"detail": "invalid_agent_credential"}
 
 
 async def test_bad_header_never_falls_back_to_the_session(google, google_client, keys):
     await sign_in(google_client, google)
-    assert (await google_client.get("/api/items")).status_code == 200
-    response = await google_client.get("/api/items", headers={"Authorization": "Bearer nope"})
+    assert (await google_client.get("/api/me")).status_code == 200
+    response = await google_client.get("/api/me", headers={"Authorization": "Bearer nope"})
     assert response.status_code == 401
     assert response.json() == {"detail": "invalid_agent_credential"}
 
@@ -327,7 +367,7 @@ async def test_expired_key_is_refused(configured, google_client, monkeypatch):
     key, entry = create_agent_key(key_id="old", actor=ALICE, write=False, expires=_future())
     entry["expires"] = "2020-01-01T00:00:00Z"
     monkeypatch.setattr(configured, "agent_credentials", json.dumps([entry]))
-    response = await google_client.get("/api/items", headers=_headers(key, ALICE))
+    response = await google_client.get("/api/me", headers=_headers(key, ALICE))
     assert response.status_code == 401
     assert response.json() == {"detail": "agent_credential_expired"}
 
@@ -432,12 +472,12 @@ async def test_malformed_key_list_rejects_machines_only(
 ):
     monkeypatch.setattr(configured, "agent_credentials", raw)
     key, _ = create_agent_key(key_id="k1", actor=ALICE, write=False, expires=None)
-    response = await google_client.get("/api/items", headers=_headers(key, ALICE))
+    response = await google_client.get("/api/me", headers=_headers(key, ALICE))
     assert response.status_code == 503
     assert response.json() == {"detail": "agent_credentials_invalid"}
     # Browser sign-in still works.
     await sign_in(google_client, google)
-    assert (await google_client.get("/api/items")).status_code == 200
+    assert (await google_client.get("/api/me")).status_code == 200
 
 
 # ---------------------------------------------------------------------------
@@ -487,31 +527,31 @@ async def _row(key: str) -> AgentKey:
 
 async def test_database_read_key_reads_but_cannot_write(configured, google_client):
     read = _headers(await _add_db_key(), OWNER)
-    assert (await google_client.get("/api/items", headers=read)).status_code == 200
-    response = await google_client.post("/api/items", json={"name": "x"}, headers=read)
+    assert (await google_client.get("/api/me", headers=read)).status_code == 200
+    response = await google_client.patch("/api/me", json={"timezone": "UTC"}, headers=read)
     assert response.status_code == 403
     assert response.json() == {"detail": "missing_scope"}
 
 
-async def test_database_write_key_creates_items_owned_by_its_actor(google, google_client):
+async def test_database_write_key_changes_its_actors_profile(google, google_client):
     write = _headers(await _add_db_key(write=True), OWNER)
-    made = await google_client.post("/api/items", json={"name": "by-cli"}, headers=write)
-    assert made.status_code == 201, made.text
+    made = await google_client.patch("/api/me", json={"timezone": "Asia/Tokyo"}, headers=write)
+    assert made.status_code == 200, made.text
     me = await google_client.get("/auth/session", headers=write)
     assert me.json() == {"user_id": OWNER, "auth_method": "agent_key", "scopes": ["read", "write"]}
     await sign_in(google_client, google)
-    listed = await google_client.get("/api/items")
-    assert [item["name"] for item in listed.json()] == ["by-cli"]
+    mine = await google_client.get("/api/me")
+    assert (mine.json()["user_id"], mine.json()["timezone"]) == (OWNER, "Asia/Tokyo")
 
 
 async def test_revoked_database_key_is_refused(configured, google_client):
     key = await _add_db_key(revoked_at=datetime.now(UTC))
-    response = await google_client.get("/api/items", headers=_headers(key, OWNER))
+    response = await google_client.get("/api/me", headers=_headers(key, OWNER))
     assert response.status_code == 401
     assert response.json() == {"detail": "agent_credential_revoked"}
     # The hash must match first, so a wrong secret learns nothing about revocation.
     wrong = f"agk.{key.split('.')[1]}.{'A' * 43}"
-    response = await google_client.get("/api/items", headers=_headers(wrong, OWNER))
+    response = await google_client.get("/api/me", headers=_headers(wrong, OWNER))
     assert response.json() == {"detail": "invalid_agent_credential"}
 
 
@@ -519,7 +559,7 @@ async def test_expired_database_key_is_refused(configured, google_client):
     # SQLite gives the stored time back without a time zone, as UTC.
     key = await _add_db_key(expires_at=datetime.now(UTC) - timedelta(seconds=1))
     assert (await _row(key)).expires_at.tzinfo is None
-    response = await google_client.get("/api/items", headers=_headers(key, OWNER))
+    response = await google_client.get("/api/me", headers=_headers(key, OWNER))
     assert response.status_code == 401
     assert response.json() == {"detail": "agent_credential_expired"}
 
@@ -531,14 +571,14 @@ async def test_allowlist_removal_stops_database_keys_but_not_env_keys(
     env_key, entry = create_agent_key(key_id="owner-env", actor=OWNER, write=False, expires=None)
     monkeypatch.setattr(configured, "agent_credentials", json.dumps([entry]))
     for key in (db_key, env_key):
-        response = await google_client.get("/api/items", headers=_headers(key, OWNER))
+        response = await google_client.get("/api/me", headers=_headers(key, OWNER))
         assert response.status_code == 200
 
     monkeypatch.setattr(configured, "auth_allowed_emails", "friend@example.com")
-    response = await google_client.get("/api/items", headers=_headers(db_key, OWNER))
+    response = await google_client.get("/api/me", headers=_headers(db_key, OWNER))
     assert response.status_code == 403
     assert response.json() == {"detail": "not_allowed"}
-    response = await google_client.get("/api/items", headers=_headers(env_key, OWNER))
+    response = await google_client.get("/api/me", headers=_headers(env_key, OWNER))
     assert response.status_code == 200
 
 
@@ -550,10 +590,10 @@ async def test_env_entry_wins_over_a_database_key_with_the_same_id(
     env_key, digest = agent_keys.new_key(key_id)
     entry = {"id": key_id, "sha256": digest, "actor": OWNER, "scopes": ["read"]}
     monkeypatch.setattr(configured, "agent_credentials", json.dumps([entry]))
-    response = await google_client.get("/api/items", headers=_headers(db_key, OWNER))
+    response = await google_client.get("/api/me", headers=_headers(db_key, OWNER))
     assert response.status_code == 401
     assert response.json() == {"detail": "invalid_agent_credential"}
-    response = await google_client.get("/api/items", headers=_headers(env_key, OWNER))
+    response = await google_client.get("/api/me", headers=_headers(env_key, OWNER))
     assert response.status_code == 200
 
 
@@ -562,14 +602,14 @@ async def test_malformed_env_list_rejects_database_keys_too(
 ):
     key = await _add_db_key()
     monkeypatch.setattr(configured, "agent_credentials", "not json")
-    response = await google_client.get("/api/items", headers=_headers(key, OWNER))
+    response = await google_client.get("/api/me", headers=_headers(key, OWNER))
     assert response.status_code == 503
     assert response.json() == {"detail": "agent_credentials_invalid"}
 
 
 async def test_database_key_for_another_actor_is_refused(configured, google_client):
     key = await _add_db_key()
-    response = await google_client.get("/api/items", headers=_headers(key, ALICE))
+    response = await google_client.get("/api/me", headers=_headers(key, ALICE))
     assert response.status_code == 403
     assert response.json() == {"detail": "actor_mismatch"}
 
@@ -578,19 +618,19 @@ async def test_last_used_is_written_at_most_every_five_minutes(configured, googl
     key = await _add_db_key()
     assert (await _row(key)).last_used_at is None
     before = datetime.now(UTC)
-    assert (await google_client.get("/api/items", headers=_headers(key, OWNER))).status_code == 200
+    assert (await google_client.get("/api/me", headers=_headers(key, OWNER))).status_code == 200
     first = (await _row(key)).last_used_at
     assert first is not None
     assert before - timedelta(seconds=1) <= key_store.as_utc(first) <= datetime.now(UTC)
 
-    assert (await google_client.get("/api/items", headers=_headers(key, OWNER))).status_code == 200
+    assert (await google_client.get("/api/me", headers=_headers(key, OWNER))).status_code == 200
     assert (await _row(key)).last_used_at == first
 
     async with TestSessionLocal() as db:
         row = await db.get(AgentKey, key.split(".")[1])
         row.last_used_at = datetime.now(UTC) - timedelta(minutes=6)
         await db.commit()
-    assert (await google_client.get("/api/items", headers=_headers(key, OWNER))).status_code == 200
+    assert (await google_client.get("/api/me", headers=_headers(key, OWNER))).status_code == 200
     assert key_store.as_utc((await _row(key)).last_used_at) >= before
 
 
@@ -607,12 +647,12 @@ async def test_only_bearer_requests_for_non_env_ids_read_the_key_table(
     event.listen(test_engine.sync_engine, "before_cursor_execute", record)
     try:
         await sign_in(google_client, google)
-        assert (await google_client.get("/api/items")).status_code == 200
+        assert (await google_client.get("/api/me")).status_code == 200
         env = _headers(keys["alice_read"], ALICE)
-        assert (await google_client.get("/api/items", headers=env)).status_code == 200
+        assert (await google_client.get("/api/me", headers=env)).status_code == 200
         assert statements == []
         db = _headers(db_key, OWNER)
-        assert (await google_client.get("/api/items", headers=db)).status_code == 200
+        assert (await google_client.get("/api/me", headers=db)).status_code == 200
         assert statements
     finally:
         event.remove(test_engine.sync_engine, "before_cursor_execute", record)

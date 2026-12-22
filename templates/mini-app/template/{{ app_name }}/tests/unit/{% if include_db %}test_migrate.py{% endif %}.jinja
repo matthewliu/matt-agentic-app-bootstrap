@@ -1,8 +1,11 @@
 """{{ app_name }}-migrate runs the Alembic upgrade with no arguments (Render pre-deploy)."""
 
+import os
 import sqlite3
 
 import pytest
+from alembic import command
+from alembic.config import Config
 
 from app.db import migrate
 
@@ -13,7 +16,49 @@ def test_migrate_creates_tables(tmp_path, monkeypatch):
     monkeypatch.setattr("sys.argv", ["{{ app_name }}-migrate"])
     migrate.main()
     tables = {r[0] for r in sqlite3.connect(db).execute("select name from sqlite_master")}
-    assert {"user_profiles", "items", "alembic_version"} <= tables
+    assert {"user_profiles", "alembic_version"} <= tables
+    # New apps have no sample items table.
+    assert "items" not in tables
+
+
+def test_migrate_keeps_an_items_table_from_an_older_app(tmp_path, monkeypatch):
+    # Apps made before December 2026 ran a 001 that also created `items`.
+    # No later migration may drop it or its rows.
+    db = tmp_path / "old.db"
+    con = sqlite3.connect(db)
+    con.executescript(
+        """
+        create table user_profiles (user_id varchar primary key, timezone varchar not null,
+            created_at timestamp not null, updated_at timestamp not null);
+        create table items (id varchar(36) primary key, name varchar(255) not null,
+            description text, user_id varchar not null references user_profiles(user_id),
+            created_at timestamp not null, updated_at timestamp not null);
+        create table alembic_version (version_num varchar(32) primary key);
+        insert into alembic_version values ('001');
+        insert into user_profiles values ('google:1', 'UTC', '2026-01-01', '2026-01-01');
+        insert into items values ('a', 'Kept', null, 'google:1', '2026-01-01', '2026-01-01');
+        """
+    )
+    con.commit()
+    con.close()
+    monkeypatch.setenv("DATABASE_URL", f"sqlite+aiosqlite:///{db}")
+    monkeypatch.setattr("sys.argv", ["{{ app_name }}-migrate"])
+    migrate.main()
+    rows = sqlite3.connect(db).execute("select id, name from items").fetchall()
+    assert rows == [("a", "Kept")]
+
+    # The owner's next `alembic revision --autogenerate` must not propose to
+    # drop the table: no model describes it any more (app/db/migrations/env.py).
+    versions = tmp_path / "versions"
+    versions.mkdir()
+    config = Config(str(migrate.ALEMBIC_INI))
+    config.set_main_option("version_path_separator", "os")
+    config.set_main_option(
+        "version_locations", os.pathsep.join(["app/db/migrations/versions", str(versions)])
+    )
+    command.revision(config, message="probe", autogenerate=True, version_path=str(versions))
+    (generated,) = versions.glob("*.py")
+    assert "items" not in generated.read_text()
 
 
 def test_migrate_uses_app_settings_without_database_url(tmp_path, monkeypatch):
@@ -24,7 +69,7 @@ def test_migrate_uses_app_settings_without_database_url(tmp_path, monkeypatch):
     monkeypatch.setattr("sys.argv", ["{{ app_name }}-migrate"])
     migrate.main()
     tables = {r[0] for r in sqlite3.connect(db).execute("select name from sqlite_master")}
-    assert {"user_profiles", "items", "alembic_version"} <= tables
+    assert {"user_profiles", "alembic_version"} <= tables
 
 
 def test_migrate_fails_clearly_outside_repo_root(tmp_path, monkeypatch):

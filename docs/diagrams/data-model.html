@@ -68,7 +68,7 @@
     <div class="diagram-container" tabindex="0" aria-label="Diagram. Scroll sideways on a small screen.">
       <svg viewBox="0 0 960 600" xmlns="http://www.w3.org/2000/svg" role="img" aria-labelledby="data-model-title data-model-desc">
         <title id="data-model-title">Starting data model</title>
-        <desc id="data-model-desc">Data model of a generated app: one user_profiles row has many rows in the sample items table, linked by user_id, and every API query filters by the caller's user_id.</desc>
+        <desc id="data-model-desc">Data model of a generated app: one user_profiles row has many rows in each table that you add, such as notes, linked by user_id, and every API query filters by the caller's user_id.</desc>
         <defs>
           <linearGradient id="data-model-canvas" x1="0%" y1="0%" x2="100%" y2="100%">
             <stop offset="0%" stop-color="#152237"/>
@@ -87,7 +87,7 @@
         <rect width="100%" height="100%" fill="url(#data-model-grid)" aria-hidden="true"/>
 
         <g transform="translate(0,-24)">
-        <!-- ============ Relationship (focal): user_profiles.user_id 1 — N items.user_id ============ -->
+        <!-- ============ Relationship (focal): user_profiles.user_id 1 — N notes.user_id ============ -->
         <line x1="400" y1="268" x2="560" y2="268" stroke="#69b2ff" stroke-width="1.4"/>
 
         <!-- Cardinality and relationship labels, 6px above the line -->
@@ -124,20 +124,20 @@
         <text x="136" y="348" fill="#eff4fb" font-size="10" font-family="'IBM Plex Mono', ui-monospace, monospace">updated_at</text>
         <text x="384" y="348" fill="#aebcd0" font-size="10" font-family="'IBM Plex Mono', ui-monospace, monospace" text-anchor="end">timestamptz</text>
 
-        <!-- ============ Entity: items (sample table, dashed) ============ -->
+        <!-- ============ Entity: notes (example of a table you add, dashed) ============ -->
         <rect x="560" y="152" width="280" height="176" rx="6" fill="#0b111d"/>
         <rect x="560" y="152" width="280" height="176" rx="6" fill="rgba(129,151,181,0.02)" stroke="rgba(129,151,181,0.45)" stroke-width="1" stroke-dasharray="4,3"/>
         <rect x="560" y="152" width="280" height="40" rx="6" fill="rgba(129,151,181,0.04)" stroke="none"/>
         <rect x="560" y="184" width="280" height="8" fill="rgba(129,151,181,0.04)"/>
         <line x1="560" y1="192" x2="840" y2="192" stroke="rgba(129,151,181,0.22)" stroke-width="1"/>
-        <text x="576" y="168" fill="#aebcd0" font-size="8" font-family="'IBM Plex Mono', ui-monospace, monospace" letter-spacing="0.14em">SAMPLE TABLE · REPLACE OR EXTEND</text>
-        <text x="576" y="184" fill="#eff4fb" font-size="14" font-weight="600" font-family="'Archivo', system-ui, sans-serif">items</text>
+        <text x="576" y="168" fill="#aebcd0" font-size="8" font-family="'IBM Plex Mono', ui-monospace, monospace" letter-spacing="0.14em">EXAMPLE · A TABLE THAT YOU ADD</text>
+        <text x="576" y="184" fill="#eff4fb" font-size="14" font-weight="600" font-family="'Archivo', system-ui, sans-serif">notes</text>
 
         <text x="576" y="212" fill="#eff4fb" font-size="10" font-family="'IBM Plex Mono', ui-monospace, monospace"># id</text>
         <text x="824" y="212" fill="#aebcd0" font-size="10" font-family="'IBM Plex Mono', ui-monospace, monospace" text-anchor="end">string(36) · UUID</text>
-        <text x="576" y="232" fill="#eff4fb" font-size="10" font-family="'IBM Plex Mono', ui-monospace, monospace">name</text>
+        <text x="576" y="232" fill="#eff4fb" font-size="10" font-family="'IBM Plex Mono', ui-monospace, monospace">title</text>
         <text x="824" y="232" fill="#aebcd0" font-size="10" font-family="'IBM Plex Mono', ui-monospace, monospace" text-anchor="end">string(255) · not null</text>
-        <text x="576" y="252" fill="#eff4fb" font-size="10" font-family="'IBM Plex Mono', ui-monospace, monospace">description</text>
+        <text x="576" y="252" fill="#eff4fb" font-size="10" font-family="'IBM Plex Mono', ui-monospace, monospace">body</text>
         <text x="824" y="252" fill="#aebcd0" font-size="10" font-family="'IBM Plex Mono', ui-monospace, monospace" text-anchor="end">text · null</text>
         <path d="M576 269H583M580 266L583 269L580 272" fill="none" stroke="#8197b5" aria-hidden="true"/>
         <text x="587" y="272" fill="#eff4fb" font-size="10" font-family="'IBM Plex Mono', ui-monospace, monospace">user_id</text>
@@ -157,7 +157,7 @@
         <text x="140" y="579" fill="#aebcd0" font-size="8.5" font-family="'Archivo', system-ui, sans-serif">Table</text>
 
         <rect x="196" y="571" width="14" height="10" rx="2" fill="rgba(129,151,181,0.02)" stroke="rgba(129,151,181,0.45)" stroke-width="1" stroke-dasharray="3,2"/>
-        <text x="216" y="579" fill="#aebcd0" font-size="8.5" font-family="'Archivo', system-ui, sans-serif">Sample table</text>
+        <text x="216" y="579" fill="#aebcd0" font-size="8.5" font-family="'Archivo', system-ui, sans-serif">Table you add</text>
 
         <text x="304" y="579" fill="#eff4fb" font-size="10" font-weight="600" font-family="'IBM Plex Mono', ui-monospace, monospace">#</text>
         <text x="318" y="579" fill="#aebcd0" font-size="8.5" font-family="'Archivo', system-ui, sans-serif">Primary key</text>
@@ -166,7 +166,7 @@
         <text x="414" y="579" fill="#aebcd0" font-size="8.5" font-family="'Archivo', system-ui, sans-serif">Foreign key</text>
 
         <line x1="496" y1="576" x2="524" y2="576" stroke="#69b2ff" stroke-width="1.4"/>
-        <text x="532" y="579" fill="#aebcd0" font-size="8.5" font-family="'Archivo', system-ui, sans-serif">user_id link: one profile has many items (1 to N)</text>
+        <text x="532" y="579" fill="#aebcd0" font-size="8.5" font-family="'Archivo', system-ui, sans-serif">user_id link: one profile has many rows (1 to N)</text>
       </svg>
     </div>
   </div>

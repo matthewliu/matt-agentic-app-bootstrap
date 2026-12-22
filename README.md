@@ -197,7 +197,7 @@ Screenshot from the [Render environment variables guide](https://render.com/docs
 
 | Area | What the default app includes |
 | --- | --- |
-| API | FastAPI, typed requests and responses, a health route, and interactive OpenAPI docs at `/docs`. The sample Items API lets each signed-in user list, create, edit, and delete their own items. |
+| API | FastAPI, typed requests and responses, a health route, and interactive OpenAPI docs at `/docs`. `/api/me` lets each signed-in person read and change their own profile. There is no sample resource: [Add a resource](docs/add-a-resource.md) lists the steps to add your own data. |
 | Database | One Postgres database per app, SQLAlchemy, and Alembic migrations. Use Docker Compose for the local database. |
 | Website and phone app | Expo, React Native, React Native Web, TypeScript, and NativeWind in `client/`. One codebase builds the website, the iOS app, and the Android app. The scaffold includes a landing page, sign-in, a signed-in home screen, light and dark modes, responsive layouts, static HTML for search engines, and accessibility checks. |
 | Sign-in | Google sign-in with an email allowlist and signed session cookies. The phone app signs in through the system browser and keeps a device credential. Each app has its own credentials. |
@@ -225,7 +225,7 @@ Each app with a FastAPI backend has its own CLI (`my-app`) and MCP server (`my-a
 2. Open the approval page that the CLI shows. Sign in with Google. Type the code shown in your terminal. Click **Approve**.
 3. The CLI saves the key in `~/.config/my-app/` by default. The MCP server reads the same config.
 
-The API checks the key's scope. The MCP server exposes read tools by default. To add create and update tools, approve a write key. Set `MY_APP_MCP_ALLOW_WRITES=true` where the MCP server runs. Delete is available in the CLI and requires `--yes`.
+The API checks the key's scope. The MCP server exposes read tools by default. To add write tools, such as `me_update`, approve a write key. Set `MY_APP_MCP_ALLOW_WRITES=true` where the MCP server runs. A delete command that you add is CLI only and requires `--yes`. See [Add a resource](docs/add-a-resource.md).
 
 `my-app keys list` shows your keys. `my-app logout` revokes the key on the server and removes it from this computer. Use `/auth/cli/keys/manage` to list and revoke keys in the browser.
 

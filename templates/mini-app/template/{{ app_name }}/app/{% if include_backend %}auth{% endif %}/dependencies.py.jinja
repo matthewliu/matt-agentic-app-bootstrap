@@ -16,7 +16,8 @@ def _is_valid_timezone(tz: str) -> bool:
     try:
         zoneinfo.ZoneInfo(tz)
         return True
-    except (KeyError, zoneinfo.ZoneInfoNotFoundError):
+    except (KeyError, ValueError, zoneinfo.ZoneInfoNotFoundError):
+        # ValueError: a path-like name such as "../x" or "/etc/x".
         return False
 
 

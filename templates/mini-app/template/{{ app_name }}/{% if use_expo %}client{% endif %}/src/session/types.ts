@@ -123,7 +123,7 @@ export class ApiError extends Error {
 export const HOME_PATH = "/home";
 
 /**
- * True for a path on this app's API, such as `/api/items?skip=20`.
+ * True for a path on this app's API, such as `/api/me` or `/api/notes?skip=20`.
  * `apiFetch` refuses anything else before it adds a credential, so a
  * bearer or CSRF token never goes to another host (`//host`, `@host`,
  * `https://...`).

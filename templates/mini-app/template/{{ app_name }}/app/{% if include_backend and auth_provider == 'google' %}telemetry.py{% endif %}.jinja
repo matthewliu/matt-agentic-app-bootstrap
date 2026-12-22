@@ -14,8 +14,7 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 CallerKind = Literal["web", "cli", "mcp", {% if use_expo %}"mobile", {% endif %}"unknown"]
 AGENT_CALLER_HEADER = "X-Agent-Caller"
 STANDARD_EVENTS = frozenset({
-    "sign_in_succeeded", "agent_key_approved", "items_listed",
-    "item_created", "item_updated", "item_deleted",
+    "sign_in_succeeded", "agent_key_approved", "profile_updated",
 })
 # Register fixed business event names here. Never use request data as a name.
 APP_EVENTS: frozenset[str] = frozenset()

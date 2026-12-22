@@ -20,7 +20,7 @@ Every app must be usable by a person and by an AI agent, with the same rules for
 | Path | Contents |
 | --- | --- |
 | `app/main.py` | The FastAPI app: middleware, routers, and the web app files |
-| `app/routes/` | API routes. Each route has an `operation_id`, for example `items_list`. |
+| `app/routes/` | API routes. Each route has an `operation_id`, for example `me_get`. |
 | `app/models/` | Pydantic request and response models |
 | `app/services/` | Business logic |
 | `app/db/` | Database models, the database connection, and Alembic migrations |
@@ -54,12 +54,12 @@ After these checks, the route gets one user ID, for example `google:1234567890`.
 
 ## Starting data model
 
-![Starting data model: user_profiles has one row per person, keyed by user_id such as google:1234567890; items has many rows per person, linked by user_id.](diagrams/data-model.svg)
+![Starting data model: user_profiles has one row per person, keyed by user_id such as google:1234567890; each table that you add, such as notes, has many rows per person, linked by user_id.](diagrams/data-model.svg)
 
 | Table | Purpose |
 | --- | --- |
 | `user_profiles` | One row for each person. The app makes it on the person's first request. `user_id` is the key, for example `google:1234567890`. |
-| `items` | A sample table. Each item belongs to one person through `user_id`. Replace it or add your own tables. |
+| `notes` (example) | The app has no sample table. Each table that you add links each row to one person through `user_id`. Follow [Add a resource](add-a-resource.md). |
 
 The API takes `user_id` from the sign-in check, never from the request body. Each query filters by `user_id`. So a person, and that person's agent, see only that person's data.
 
@@ -67,17 +67,16 @@ The API takes `user_id` from the sign-in check, never from the request body. Eac
 
 | Operation ID | CLI | MCP tool | Access |
 | --- | --- | --- | --- |
-| `items_list` | `<app> items list` | Yes | Read |
-| `items_get` | `<app> items get <id>` | Yes | Read |
-| `items_create` | `<app> items create --name <name>` | Only with writes turned on | Write |
-| `items_update` | `<app> items update <id> --name <name>` | Only with writes turned on | Write |
-| `items_delete` | `<app> items delete <id> --yes` | Never | Delete |
+| `me_get` | `<app> me` or `<app> me show` | Yes | Read |
+| `me_update` | `<app> me update --timezone <zone>` | Only with writes turned on | Write |
+
+A new app has only these two operations. The `/api/me` routes read and change the caller's own profile. Add operations for your own data with [Add a resource](add-a-resource.md).
 
 - The CLI and the MCP server act for one person, set by `<APP>_USER_SUB`. No command or tool takes a user argument.
 - They read the agent key from a file (`<APP>_AGENT_KEY_FILE`). The key never passes through a shell command or a chat.
 - `<app> agent-context --json` lists every operation with its input and output JSON Schema. An agent can read it to learn the app.
 - With `--json`, each CLI command prints one JSON object. Errors have a fixed `error_code` and exit code.
-- `<APP>_MCP_ALLOW_WRITES=1` adds the create and update tools. Turn it on only when you control all item text, because text inside items can influence the model's next calls.
+- `<APP>_MCP_ALLOW_WRITES=1` adds the write tools, such as `me_update`. Turn it on only when you control all text that the tools return, because that text can influence the model's next calls.
 
 The read-only default of the MCP server limits which tools the agent sees. The server-side check is the scope of the agent key. A read-only key cannot write through any door.
 

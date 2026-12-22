@@ -189,58 +189,61 @@ async def mcp_call(state, env, tool: str, args: dict):
         return names, await c.call_tool(tool, args)
 
 
-def test_owner_creates_with_cli_and_reads_with_mcp(app_env):
-    code, item = cli(app_env, client_env(app_env, "rw"), "items", "create", "--name", "E2E one")
-    assert code == 0, json.dumps(item)
-    names, result = anyio.run(
-        mcp_call, app_env, client_env(app_env, "rw"), "items_list", {}
+def test_owner_updates_with_cli_and_reads_with_mcp(app_env):
+    code, mine = cli(
+        app_env, client_env(app_env, "rw"), "me", "update", "--timezone", "Europe/Paris"
     )
-    assert names == {"items_list", "items_get"}
+    assert code == 0, json.dumps(mine)
+    assert (mine["user_id"], mine["timezone"]) == (OWNER, "Europe/Paris")
+    names, result = anyio.run(mcp_call, app_env, client_env(app_env, "rw"), "me_get", {})
+    assert names == {"me_get"}
     assert not result.is_error, result.content
-    assert item["id"] in {i["id"] for i in result.structured_content["items"]}
+    assert result.structured_content["user_id"] == OWNER
+    assert result.structured_content["timezone"] == "Europe/Paris"
 
 
 def test_mcp_write_with_read_write_key_and_opt_in(app_env):
     env = client_env(app_env, "rw", **{f"{APP_UPPER}_MCP_ALLOW_WRITES": "true"})
-    names, created = anyio.run(mcp_call, app_env, env, "items_create", {"name": "via mcp"})
-    assert {"items_create", "items_update"} <= names
-    assert not created.is_error, created.content
-    item_id = created.structured_content["id"]
-    code, fetched = cli(app_env, client_env(app_env, "rw"), "items", "get", item_id)
+    names, changed = anyio.run(mcp_call, app_env, env, "me_update", {"timezone": "Asia/Tokyo"})
+    assert names == {"me_get", "me_update"}
+    assert not changed.is_error, changed.content
+    code, fetched = cli(app_env, client_env(app_env, "rw"), "me", "show")
     assert code == 0, json.dumps(fetched)
-    assert fetched["name"] == "via mcp"
+    assert fetched["timezone"] == "Asia/Tokyo"
 
 
 def test_read_only_key_cannot_write(app_env):
-    code, out = cli(app_env, client_env(app_env, "ro"), "items", "create", "--name", "nope")
+    code, out = cli(app_env, client_env(app_env, "ro"), "me", "update", "--timezone", "UTC")
     assert code == 3
     assert out["error_code"] == "missing_scope"
-    code, out = cli(app_env, client_env(app_env, "ro"), "items", "list")
+    code, out = cli(app_env, client_env(app_env, "ro"), "me")
     assert code == 0, json.dumps(out)
+    assert out["user_id"] == OWNER
 
 
 def test_server_enforces_scope_even_when_mcp_writes_are_on(app_env):
     env = client_env(app_env, "ro", **{f"{APP_UPPER}_MCP_ALLOW_WRITES": "true"})
-    names, result = anyio.run(
-        mcp_call, app_env, env, "items_create", {"name": "via mcp"}
-    )
-    assert "items_create" in names
+    names, result = anyio.run(mcp_call, app_env, env, "me_update", {"timezone": "UTC"})
+    assert "me_update" in names
     assert result.is_error
     assert "missing_scope" in result.content[0].text
 
 
 def test_key_bound_to_another_actor_is_refused(app_env):
-    code, out = cli(app_env, client_env(app_env, "other", actor=OWNER), "items", "list")
+    code, out = cli(app_env, client_env(app_env, "other", actor=OWNER), "me")
     assert code == 3
     assert out["error_code"] == "actor_mismatch"
 
 
-def test_users_see_only_their_own_items(app_env):
-    code, mine = cli(app_env, client_env(app_env, "rw"), "items", "create", "--name", "owner only")
+def test_users_see_only_their_own_profile(app_env):
+    code, mine = cli(
+        app_env, client_env(app_env, "rw"), "me", "update", "--timezone", "Europe/Berlin"
+    )
     assert code == 0, json.dumps(mine)
-    code, theirs = cli(app_env, client_env(app_env, "other", actor=OTHER_USER), "items", "list")
+    code, theirs = cli(app_env, client_env(app_env, "other", actor=OTHER_USER), "me")
     assert code == 0, json.dumps(theirs)
-    assert mine["id"] not in {i["id"] for i in theirs["items"]}
+    assert theirs["user_id"] == OTHER_USER
+    assert theirs["timezone"] != "Europe/Berlin"
 
 
 def test_wrong_secret_is_rejected(app_env, tmp_path):
@@ -250,7 +253,7 @@ def test_wrong_secret_is_rejected(app_env, tmp_path):
     forged.write_text(f"agk.{key_id}." + "Z" * 43)
     forged.chmod(0o600)
     env = client_env(app_env, "rw", **{f"{APP_UPPER}_AGENT_KEY_FILE": str(forged)})
-    code, out = cli(app_env, env, "items", "list")
+    code, out = cli(app_env, env, "me")
     assert code == 2
     assert out["error_code"] == "invalid_agent_credential"
 
@@ -260,7 +263,7 @@ def test_google_token_is_not_a_machine_credential(app_env):
     env = client_env(app_env, "rw")
     del env[f"{APP_UPPER}_AGENT_KEY_FILE"]
     env[f"{APP_UPPER}_AGENT_KEY"] = jwt_like
-    code, out = cli(app_env, env, "items", "list")
+    code, out = cli(app_env, env, "me")
     assert code == 5
     assert out["error_code"] == "misconfigured"
     assert jwt_like not in out["error_message"]
@@ -268,7 +271,7 @@ def test_google_token_is_not_a_machine_credential(app_env):
 
 def test_bearer_jwt_sent_directly_is_rejected_by_the_server(app_env):
     resp = httpx.get(
-        f"{app_env['base_url']}/api/items",
+        f"{app_env['base_url']}/api/me",
         headers={
             "Authorization": "Bearer eyJhbGciOiJSUzI1NiJ9.eyJzdWIiOiIxMjM0In0.c2ln",
             f"X-{APP_UPPER}-Actor-Sub": OWNER,
@@ -374,8 +377,9 @@ def test_login_in_the_browser_then_cli_and_mcp_work_with_no_key_env(app_env, tmp
     assert key.startswith(f"agk.{key_id}.")
     assert key not in stdout and key not in stderr
 
-    code, item = cli(app_env, env, "items", "create", "--name", "after login")
-    assert code == 0, json.dumps(item)
+    code, mine = cli(app_env, env, "me", "update", "--timezone", "America/Chicago")
+    assert code == 0, json.dumps(mine)
+    assert mine["user_id"] == OWNER
 
     code, listed = cli(app_env, env, "keys", "list")
     assert code == 0, json.dumps(listed)
@@ -385,24 +389,24 @@ def test_login_in_the_browser_then_cli_and_mcp_work_with_no_key_env(app_env, tmp
     # The owner's AGENT_CREDENTIALS keys show as read-only rows.
     assert by_id["owner-rw"]["created_via"] == "env"
 
-    names, result = anyio.run(mcp_call, app_env, env, "items_list", {})
-    assert "items_list" in names
+    names, result = anyio.run(mcp_call, app_env, env, "me_get", {})
+    assert "me_get" in names
     assert not result.is_error, result.content
-    assert item["id"] in {i["id"] for i in result.structured_content["items"]}
+    assert result.structured_content["timezone"] == "America/Chicago"
 
     code, out = cli(app_env, env, "logout")
     assert code == 0, json.dumps(out)
     assert out == {"key_id": key_id, "server": "revoked"}
     assert not key_file.exists()
 
-    code, out = cli(app_env, env, "items", "list")
+    code, out = cli(app_env, env, "me")
     assert code == 5, json.dumps(out)
     assert out["error_code"] == "misconfigured"
     assert "login" in out["error_message"]
 
     # The server revoked the key, so a copy of it no longer works.
     resp = httpx.get(
-        f"{base_url}/api/items",
+        f"{base_url}/api/me",
         headers={"Authorization": f"Bearer {key}", f"X-{APP_UPPER}-Actor-Sub": OWNER},
         timeout=5,
     )

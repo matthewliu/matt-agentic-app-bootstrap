@@ -105,11 +105,8 @@ REDIRECT_PATTERN = re.compile(r"[a-z][a-z0-9-]*(?:\.[a-z0-9][a-z0-9-]*){2,}://oa
 # one person's credential cannot read or change another person's data on it.
 NATIVE_APP_OPERATIONS = frozenset(
     {
-        "app.routes.items:list_items",
-        "app.routes.items:get_item",
-        "app.routes.items:create_item",
-        "app.routes.items:update_item",
-        "app.routes.items:delete_item",
+        "app.routes.me:get_me",
+        "app.routes.me:update_me",
     }
 )
 

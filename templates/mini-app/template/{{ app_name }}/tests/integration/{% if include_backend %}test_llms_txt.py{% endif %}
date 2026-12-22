@@ -230,8 +230,8 @@ class TestNoProtectedRoute:
         # If FastAPI changes how it stores routes, this fails before a
         # protected route can slip into the file.
         protected = _operations(app, protected=True)
-        assert ("GET", "/api/items") in protected
-        assert ("DELETE", "/api/items/{item_id}") in protected
+        assert ("GET", "/api/me") in protected
+        assert ("PATCH", "/api/me") in protected
         assert ("GET", "/health") not in protected
 
     def test_no_marked_route_requires_sign_in(self):

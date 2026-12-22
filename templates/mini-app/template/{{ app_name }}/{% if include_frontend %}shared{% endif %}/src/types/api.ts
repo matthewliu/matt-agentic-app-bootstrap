@@ -3,17 +3,10 @@
  * Keep in sync with app/models/ — see AGENTS.md, "Type sync contract", for the 3-place update rule.
  */
 
-export interface Item {
-  id: string;
-  name: string;
-  description?: string;
+/** GET and PATCH /api/me (app/models/user_profile.py, UserProfileResponse). */
+export interface UserProfile {
+  user_id: string;
+  timezone: string;
   created_at: string;
   updated_at: string;
-}
-
-export interface UserProfile {
-  id: string;
-  email: string;
-  name?: string;
-  picture?: string;
 }
