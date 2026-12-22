@@ -14,13 +14,14 @@ read stdout as one JSON object and fail closed on extra lines. So:
 
 - All Rich output, log records, progress bars, warnings → stderr.
 - ``render_json(...)`` writes one line of JSON to ``sys.stdout`` and nothing else.
-- ``emit_failure(...)`` is the JSON-mode error path; writes the failure envelope
-  to stdout, then the caller exits non-zero.
+- Failure envelopes go through ``cli._emit_failure``, which validates them with
+  ``output_schema.FailureEnvelope`` (schema version 2). The template twin keeps
+  its own ``emit_failure`` for the per-app CLI.
 
 Callers MUST NOT use ``print()`` or ``typer.echo()`` directly in JSON mode —
 those default to stdout and would corrupt the contract. Use ``console.print(...)``
-for human output (always stderr-bound) and ``render_json(...)`` / ``emit_failure(...)``
-for the single stdout JSON line.
+for human output (always stderr-bound) and ``render_json(...)`` for the single
+stdout JSON line.
 """
 
 from __future__ import annotations
@@ -58,36 +59,3 @@ def render_json(data: Any) -> None:
     sys.stdout.flush()
 
 
-def emit_failure(
-    *,
-    app_slug: str | None = None,
-    checkpoint: str | None = None,
-    exit_code: int = 3,
-    error_code: str = "UNKNOWN",
-    error_message: str = "",
-) -> None:
-    """Write the R3 failure envelope to stdout (JSON mode).
-
-    Caller is responsible for the non-zero ``sys.exit(exit_code)`` after this
-    returns — this function only renders. Schema mirrors the spec §R3 shape:
-
-        {
-          "schema_version": 1,
-          "status": "failed",
-          "app_slug": "...",
-          "checkpoint": "...",
-          "exit_code": 3,
-          "error_code": "...",
-          "error_message": "..."
-        }
-    """
-    envelope: dict[str, Any] = {
-        "schema_version": 1,
-        "status": "failed",
-        "app_slug": app_slug,
-        "checkpoint": checkpoint,
-        "exit_code": exit_code,
-        "error_code": error_code,
-        "error_message": error_message,
-    }
-    render_json(envelope)

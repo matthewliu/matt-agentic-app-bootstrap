@@ -5,7 +5,7 @@ Pure read-only scan of the app directory: finds each subdirectory containing a
 
 §R18 — NO live status checks
 ----------------------------
-This module deliberately does NOT call out to Logto, GitHub, or Railway to
+This module deliberately does NOT call out to GitHub or Railway to
 verify resources still exist. The state file is the registry of record;
 keeping ``list-apps`` offline-safe means:
 
@@ -49,10 +49,10 @@ def _build_block(
     """Pluck ``<prefix>_*`` resource IDs into a sub-block, stripping the prefix.
 
     Returns ``None`` when no keys match — preserves the schema contract
-    that an absent surface (``--no-auth``, ``--no-github``, ``--no-railway``)
+    that an absent surface (``--no-github``, ``--no-railway``)
     shows up as ``null`` rather than an empty dict.
 
-    Used identically for the ``logto`` / ``github`` / ``railway`` sub-blocks;
+    Used identically for the ``github`` / ``railway`` sub-blocks;
     factored to keep the projection rule in one place.
     """
     needle = f"{prefix}_"
@@ -72,7 +72,6 @@ def _entry_from_state(
         slug=state.app_slug,
         variant=state.variant,
         scaffolded_by=state.scaffolded_by,
-        logto=_build_block(state.resource_ids, "logto"),
         github=_build_block(state.resource_ids, "github"),
         railway=_build_block(state.resource_ids, "railway"),
         created_at=state.created_at,

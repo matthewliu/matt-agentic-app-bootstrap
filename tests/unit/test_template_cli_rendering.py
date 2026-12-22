@@ -1,20 +1,13 @@
 """Tests for the per-app CLI subpackage scaffolded by Copier (Task #11, Track B).
 
-Covers R10's variant × invariant applicability matrix for `app/cli/`:
-
-| variant                              | app/cli/ rendered? |
-|--------------------------------------|--------------------|
-| full                                 | yes                |
-| lightweight-api                      | yes                |
-| static-dashboard, with_auth=true     | yes                |
-| static-dashboard, with_auth=false    | NO                 |
+Both variants (`full` and `lightweight-api`) render `app/cli/`.
 
 Per R16, generated files mirror `agentic_app_bootstrap/output.py` and
 `agentic_app_bootstrap/agent_context.py`; the mirror header comment must be present so
 maintainers know to update both sides until v2 extracts a shared package.
 
-Per PERF-005, the token-cache write path references `filelock` to prevent
-mint storms when concurrent CLI invocations race for the same token.
+The CLI uses an agent key. The Logto token cache and its `filelock` guard
+(PERF-005) were removed with Logto sign-in.
 
 These tests use the in-process Copier wrapper (`render_template`) added in
 Task #6 so render is sub-second.
@@ -38,7 +31,6 @@ def _render(
     tmp_path: Path,
     *,
     variant: str = "full",
-    with_auth: bool = True,
     app_name: str = "demo-app",
     include_frontend: bool = False,
     deploy_target: str = "railway",
@@ -54,8 +46,7 @@ def _render(
             "app_description": "smoke",
             "include_frontend": include_frontend,
             "github_user": "testuser",
-            "logto_endpoint": "https://logto.example.com",
-            "with_auth": with_auth,
+            "auth_provider": "google",
             "deploy_target": deploy_target,
         },
         variant=variant,
@@ -64,7 +55,7 @@ def _render(
 
 
 class TestVariantMatrix:
-    """R10 matrix: `app/cli/` ships unless static-dashboard --no-auth."""
+    """`app/cli/` ships with every variant."""
 
     def test_full_variant_renders_cli(self, tmp_path: Path):
         rendered = _render(tmp_path, variant="full")
@@ -76,19 +67,6 @@ class TestVariantMatrix:
         rendered = _render(tmp_path, variant="lightweight-api")
         assert (rendered / "app" / "cli" / "main.py").exists(), (
             "lightweight-api variant must render app/cli/main.py"
-        )
-
-    def test_static_dashboard_with_auth_renders_cli(self, tmp_path: Path):
-        rendered = _render(tmp_path, variant="static-dashboard", with_auth=True)
-        assert (rendered / "app" / "cli" / "main.py").exists(), (
-            "static-dashboard --with-auth must render app/cli/main.py"
-        )
-
-    def test_static_dashboard_no_auth_skips_cli(self, tmp_path: Path):
-        rendered = _render(tmp_path, variant="static-dashboard", with_auth=False)
-        cli_dir = rendered / "app" / "cli"
-        assert not cli_dir.exists(), (
-            f"static-dashboard --no-auth must NOT render app/cli/ (found {cli_dir})"
         )
 
 
@@ -137,38 +115,24 @@ class TestMirrorHeaders:
         )
 
 
-class TestTokenCachePerf005:
-    """PERF-005: token cache write uses filelock to prevent mint storms."""
+class TestClientCredential:
+    """The CLI sends an agent key. The Logto token cache is gone."""
 
-    def test_client_references_filelock(self, tmp_path: Path):
+    def test_client_has_no_logto_token_cache(self, tmp_path: Path):
         rendered = _render(tmp_path, variant="full", app_name="foo-app")
         content = (rendered / "app" / "cli" / "client.py").read_text()
-        assert "filelock" in content, (
-            "client.py must import/reference filelock for PERF-005 mint-storm guard"
-        )
-        assert "FileLock" in content, (
-            "client.py must use FileLock(...) around the token cache check/write"
-        )
-
-    def test_client_token_cache_path_is_slug_scoped(self, tmp_path: Path):
-        # Cache path is ~/.cache/<app_name>/token.json — must contain the
-        # rendered app slug literal so multiple apps don't collide.
-        rendered = _render(tmp_path, variant="full", app_name="foo-app")
-        content = (rendered / "app" / "cli" / "client.py").read_text()
-        assert ".cache/foo-app" in content or '"foo-app"' in content, (
-            "client.py token cache path must be scoped to the app slug 'foo-app' "
-            "(found neither '.cache/foo-app' nor '\"foo-app\"' literal)"
-        )
+        assert "filelock" not in content and "FileLock" not in content
+        assert ".cache/foo-app" not in content
+        assert "Logto" not in content.replace("Logto sign-in was removed", "")
 
     @pytest.mark.skipif(sys.platform == "win32", reason="POSIX modes only")
-    def test_client_documents_mode_0600(self, tmp_path: Path):
-        # We don't actually run the CLI here (would require a venv install);
-        # instead we assert the implementation declares the 0o600 mode literal
-        # so reviewers can verify by reading the rendered file.
+    def test_client_refuses_a_key_file_others_can_read(self, tmp_path: Path):
+        # We don't run the CLI here; the generated test_cli_login_client.py
+        # does. Assert the mode check exists so reviewers can find it.
         rendered = _render(tmp_path, variant="full")
         content = (rendered / "app" / "cli" / "client.py").read_text()
-        assert "0o600" in content, (
-            "client.py must set mode 0o600 on the token cache (see PERF-005)"
+        assert "& 0o077" in content, (
+            "client.py must refuse a key file that group or others can read"
         )
 
 
@@ -207,26 +171,25 @@ class TestAgentContextDeployTarget:
         content = path.read_text()
         assert "Railway" not in content
         assert "Render service name" in content
-        assert "Render env on the demo-app" in content
         py_compile.compile(str(path), doraise=True)
 
     def test_railway_target_names_railway(self, tmp_path: Path):
         rendered = _render(tmp_path, variant="full", deploy_target="railway")
         content = (rendered / "app" / "cli" / "agent_context.py").read_text()
         assert "Railway project name" in content
-        assert "Railway env on the demo-app" in content
+        assert "Render" not in content
 
 
 class TestExampleCommandShape:
-    """commands/example.py demonstrates the M2M token → API → output flow."""
+    """commands/example.py demonstrates the agent key → API → output flow."""
 
     def test_example_uses_get_client(self, tmp_path: Path):
         rendered = _render(tmp_path, variant="full")
         content = (rendered / "app" / "cli" / "commands" / "example.py").read_text()
-        # Must call get_client() (M2M token + API call abstraction) and
+        # Must call get_client() (agent key + API call abstraction) and
         # render output via the output module so the --json contract holds.
         assert "get_client" in content, (
-            "example.py must call get_client() to mint M2M token + make API call"
+            "example.py must call get_client() to make the API call"
         )
 
     def test_example_supports_json_flag(self, tmp_path: Path):

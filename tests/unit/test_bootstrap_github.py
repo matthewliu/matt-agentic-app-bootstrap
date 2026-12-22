@@ -14,7 +14,6 @@ would poison the ``--json`` stdout contract that agent callers consume.
 
 from __future__ import annotations
 
-import json
 import subprocess
 from unittest.mock import patch
 
@@ -279,75 +278,6 @@ class TestInitializeAndPushRepo:
             "origin",
             "https://github.com/example-owner/foo",
         ] in [call.args[0] for call in mock_run.call_args_list]
-
-
-# ---------------------------------------------------------------------------
-# set_repo_secret
-# ---------------------------------------------------------------------------
-
-
-class TestSetRepoSecret:
-    def test_sets_secret_invokes_gh_with_expected_argv(self):
-        completed = subprocess.CompletedProcess(
-            args=[], returncode=0, stdout="", stderr=""
-        )
-        with patch.object(gh.subprocess, "run", return_value=completed) as mock_run:
-            result = gh.set_repo_secret("u/r", "MY_SECRET", "sek-ret-value-1234")
-
-        argv = mock_run.call_args.args[0]
-        assert argv[:3] == ["gh", "secret", "set"]
-        assert "MY_SECRET" in argv
-        # The secret VALUE must NOT be in argv — gh accepts it via --body or
-        # stdin. Either way, never on the command line (visible in `ps`).
-        assert "sek-ret-value-1234" not in argv
-        # Repo specified explicitly.
-        assert "--repo" in argv
-        assert argv[argv.index("--repo") + 1] == "u/r"
-        # Either passed via stdin or via --body-file/env; check one of the
-        # safer paths is taken.
-        kwargs = mock_run.call_args.kwargs
-        passed_via_stdin = kwargs.get("input") == "sek-ret-value-1234"
-        passed_via_env = (
-            isinstance(kwargs.get("env"), dict)
-            and "sek-ret-value-1234" in kwargs["env"].values()
-        )
-        assert passed_via_stdin or passed_via_env, (
-            "secret value must be passed via stdin or env, never argv "
-            f"(kwargs={kwargs})"
-        )
-        assert result["status"] == "success"
-
-    def test_failure_returns_structured_failure(self):
-        completed = subprocess.CompletedProcess(
-            args=[], returncode=1, stdout="", stderr="not found\n"
-        )
-        with patch.object(gh.subprocess, "run", return_value=completed):
-            result = gh.set_repo_secret("u/r", "NAME", "val")
-
-        assert result["status"] == "failed"
-        assert result["error_code"] == "GH_CLI_ERROR"
-
-    def test_timeout_returns_structured_failure(self):
-        with patch.object(
-            gh.subprocess,
-            "run",
-            side_effect=subprocess.TimeoutExpired(cmd=["gh"], timeout=60),
-        ):
-            result = gh.set_repo_secret("u/r", "NAME", "val")
-
-        assert result["status"] == "failed"
-        assert result["error_code"] == "GH_TIMEOUT"
-
-    def test_secret_value_never_in_returned_dict(self):
-        """The returned dict must not echo the secret value, ever."""
-        completed = subprocess.CompletedProcess(
-            args=[], returncode=0, stdout="", stderr=""
-        )
-        with patch.object(gh.subprocess, "run", return_value=completed):
-            result = gh.set_repo_secret("u/r", "NAME", "the-secret-value-9988")
-
-        # Whole serialized dict must not contain the secret value.
-        assert "the-secret-value-9988" not in json.dumps(result)
 
 
 class TestOwnerHelpers:

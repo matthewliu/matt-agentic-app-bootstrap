@@ -1,6 +1,6 @@
 # Google Sign-In for New Apps
 
-New apps use Google sign-in by default. Choose Logto with `--auth-provider logto`.
+Every new app uses Google sign-in. Logto sign-in was removed. The git tag `logto-final` keeps the last version with Logto.
 
 ## Which apps get which provider
 
@@ -8,10 +8,9 @@ New apps use Google sign-in by default. Choose Logto with `--auth-provider logto
 |---|---|---|
 | `agentic-app-bootstrap create-app <name>` (Render, the default) | `google` | Google sign-in, agent keys for the CLI and MCP server |
 | `agentic-app-bootstrap create-app <name> --deploy-target railway` | `google` | Same sign-in, with manual settings on Railway |
-| `agentic-app-bootstrap create-app <name> --auth-provider logto --no-frontend` | `logto` | Manual setup on Render, with no frontend. Add `--deploy-target railway` for automated setup. |
-| `copier update` on an app made before this change | `logto` | Unchanged. The Copier default stays `logto`. |
+| `copier update` on an app made before the `auth_provider` question, or on a Logto app | `logto` | Copier stops with a message and does not change the app. To re-render a Logto app, use the template from the tag `logto-final`. [choosing-options.md](choosing-options.md#logto-removed) gives the steps. |
 
-The provider flags apply to new apps. They do not migrate a deployed app.
+A new app cannot use Logto. Nothing moves a deployed Logto app to Google sign-in.
 
 ## Design
 
@@ -31,7 +30,7 @@ For each step in Google Cloud Console, see the [Google sign-in walkthrough](goog
 
 ## Machine access: agent keys
 
-Google sign-in is for people in a browser. The API never accepts a Google ID token, a Google access token, or a Logto token as a machine credential. Agents use an agent key.
+Google sign-in is for people in a browser. The API never accepts a Google ID token or a Google access token as a machine credential. Agents use an agent key.
 
 ### Get a key with `login` (the usual path)
 

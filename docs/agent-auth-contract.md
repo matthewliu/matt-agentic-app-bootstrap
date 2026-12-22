@@ -13,17 +13,8 @@ Google sign-in is for people in a browser only. The API never accepts a Google I
 ## Template answer
 
 - Copier answer: `auth_provider`. Values: `google` or `logto`. Default: `logto`.
-- `create-app` passes `google` unless `--auth-provider logto` is given. The legacy Railway flags (`--no-railway` or `--railway-workspace` without `--deploy-target`) still select `logto`.
-- `copier update` on an old app keeps `logto`, so its auth does not change.
-
-## Logto mode (`auth_provider == logto`)
-
-No change from the current template.
-
-- The client gets an access token from Logto with the OAuth 2.0 client credentials grant.
-- Client env: `<APP>_API_URL`, `<APP>_LOGTO_ENDPOINT`, `<APP>_API_RESOURCE`, `<APP>_M2M_APP_ID`, `<APP>_M2M_APP_SECRET`, `<APP>_USER_SUB`, optional `<APP>_M2M_SCOPES`.
-- Request headers: `Authorization: Bearer <access token>` and `X-<APP>-Actor-Sub: <actor>`.
-- The server checks the actor against `<APP>_M2M_ACTOR_SUBS`.
+- `create-app` always passes `google`. Every target uses it, Render and Railway.
+- Logto mode was removed in December 2026. The template no longer renders Logto sign-in. The validator stops Copier on an app whose answer is `logto`. An app made before the question has no recorded answer, so it gets the default `logto` and Copier also stops. The default stays `logto` for this reason. The git tag `logto-final` keeps the last Logto template.
 
 ## Google mode (`auth_provider == google`): agent key
 
@@ -78,7 +69,7 @@ The client copies each `detail` string into its `error_code`.
 
 ## Browser login for the CLI (2026-11-28)
 
-This section adds to the Google-mode rules above. Logto mode does not change.
+This section adds to the Google-mode rules above.
 
 `<app> login` gets an agent key through a browser approval. The flow has the shape of the OAuth 2.0 device authorization grant (RFC 8628). In that grant, a device shows a short code, and a person approves the code in a browser.
 

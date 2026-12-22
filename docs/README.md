@@ -10,7 +10,7 @@ Start with the [README](../README.md). Then read only the guides that match your
 | [google-oauth-walkthrough.md](google-oauth-walkthrough.md) | You create the Google client ID and secret, and set the redirect URIs. |
 | [umami-setup.md](umami-setup.md) | You connect analytics for a web app or host Umami on Render. |
 | [architecture.md](architecture.md) | You want to know why the stack serves people and agents, how the API checks each request, and the starting data model. |
-| [choosing-options.md](choosing-options.md) | You consider Logto instead of Google, or Railway instead of Render. |
+| [choosing-options.md](choosing-options.md) | You consider Railway instead of Render, or you delete a Railway app. |
 
 ## Reference
 
@@ -25,13 +25,14 @@ Start with the [README](../README.md). Then read only the guides that match your
 
 Each new app also has its own `README.md` (setup, Google sign-in, deploy, CLI and MCP server), `AGENTS.md` (the rules every coding agent follows; `CLAUDE.md` imports it), and `PRODUCT.md` (what the app is for and what it does not do). An app with a web frontend also has `DESIGN.md` (design tokens, themes, breakpoints).
 
-## Other options: Logto and Railway
+## Other option: Railway
 
-Logto and Railway are supported options, not the defaults. Read [choosing-options.md](choosing-options.md) first. Railway has known risks. The README section "Other options: Logto and Railway" gives the setup steps.
+Railway is a supported option, not the default. Read [choosing-options.md](choosing-options.md) first. Railway has known risks. The README section "Other option: Railway" gives the setup steps.
+
+Logto sign-in was removed in December 2026. The git tag `logto-final` keeps the last version with Logto sign-in.
 
 | Guide | Contents |
 | --- | --- |
-| [logto-setup-guide.md](logto-setup-guide.md) | How to run your own Logto and connect an app to it. |
 | [solutions/integration-issues/railway-deploy-prefix-not-found-link-app-dir.md](solutions/integration-issues/railway-deploy-prefix-not-found-link-app-dir.md) | A solved Railway deploy failure. |
 | [lessons-mobile-deployment.md](lessons-mobile-deployment.md) | Historical notes from the retired Expo template (March 2026). |
 

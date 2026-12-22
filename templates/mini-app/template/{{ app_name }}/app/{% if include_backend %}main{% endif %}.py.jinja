@@ -16,7 +16,6 @@ from app.db.engine import engine
 from app.request_logging import RequestLoggingMiddleware
 {% if include_frontend %}from app.routes import analytics
 {% endif %}{% if auth_provider == 'google' %}from app.routes import auth, cli_login, cli_pages, health, items, llms_txt{% if use_expo %}, mobile_auth{% endif %}
-{% else %}from app.routes import health, items, llms_txt
 {% endif %}
 
 @asynccontextmanager
@@ -32,7 +31,6 @@ async def lifespan(app: FastAPI):
             await conn.run_sync(Base.metadata.create_all)
 {% if auth_provider == 'google' %}    async with delivery(app):
         yield
-{% else %}    yield
 {% endif %}    # Shutdown: dispose the engine
     await engine.dispose()
 

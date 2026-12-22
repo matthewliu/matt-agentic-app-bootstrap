@@ -5,10 +5,6 @@ import os
 from collections.abc import AsyncGenerator
 
 # Set test defaults for required env vars before importing app modules
-os.environ.setdefault("LOGTO_ENDPOINT", "https://logto.example.com")
-os.environ.setdefault(
-    "LOGTO_API_RESOURCE", "https://{{ app_name }}.{{ platform_domain }}/api"
-)
 os.environ.setdefault("DATABASE_URL", "sqlite+aiosqlite://")
 
 import pytest
@@ -58,13 +54,11 @@ def mock_claims(
     sub: str = "test-user-id",
     scope: str = "read write",
 ) -> dict:
-    """Create mock JWT claims for testing."""
+    """Create mock claims for testing."""
     return {
         "sub": sub,
         "scope": scope,
-        "iss": "https://logto.example.com/oidc",
-        "aud": "https://{{ app_name }}.{{ platform_domain }}/api",
-{% if auth_provider == 'google' %}        # The claims shape of a signed-in person in Google mode.
+{% if auth_provider == 'google' %}        # The claims shape of a signed-in person.
         "scopes": scope.split(),
         "auth_method": "session",
         "email": "test-user@example.com",

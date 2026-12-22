@@ -15,7 +15,7 @@ Coverage:
   - --json mode stdout discipline (R2): exactly one line on stdout.
   - Skipped sub-blocks emit as ``null`` JSON.
   - Pydantic validation: invalid envelopes raise.
-  - Variant matrix: full / lightweight-api / static-dashboard --no-auth.
+  - Variant matrix: full / lightweight-api.
 
 Tests stub ``orchestrate_create_app`` directly to keep the unit fast and
 avoid any external I/O — the orchestrator itself is covered exhaustively
@@ -58,10 +58,10 @@ class TestPydanticModels:
             variant="full",
             scaffolded_by="manual",
         )
-        assert env.schema_version == 1
+        assert env.schema_version == 2
         assert env.status == "success"
         assert env.dry_run is False
-        assert env.logto is None
+        assert "logto" not in env.model_dump()
         assert env.github is None
         assert env.railway is None
 
@@ -95,10 +95,10 @@ class TestPydanticModels:
         env = FailureEnvelope(
             app_slug="foo",
             exit_code=3,
-            error_code="LOGTO_API_FAILED",
+            error_code="GH_CLI_ERROR",
             error_message="boom",
         )
-        assert env.schema_version == 1
+        assert env.schema_version == 2
         # ``status`` is pinned to the single canonical value every emitter
         # writes; see FailureEnvelope.status Literal declaration.
         assert env.status == "failed"
@@ -121,12 +121,12 @@ class TestPydanticModels:
             app_slug="foo",
             variant="full",
             scaffolded_by="agent",
-            logto={"m2m_app_id": "abc", "m2m_app_secret": "shh"},
+            railway={"workspace": "agent-sandbox", "project_id": "proj-1"},
             cli={"binary": "foo", "env_var_prefix": "FOO_"},
         )
         payload = env.model_dump(mode="json")
         rebuilt = SuccessEnvelope.model_validate(payload)
-        assert rebuilt.logto == {"m2m_app_id": "abc", "m2m_app_secret": "shh"}
+        assert rebuilt.railway == {"workspace": "agent-sandbox", "project_id": "proj-1"}
         assert rebuilt.cli == {"binary": "foo", "env_var_prefix": "FOO_"}
 
 
@@ -180,26 +180,16 @@ class TestCreateAppJsonContract:
         env = SuccessEnvelope.model_validate(payload)
         assert env.variant == "lightweight-api"
 
-    def test_static_dashboard_no_auth_logto_is_null(self, runner):
-        """static-dashboard + --no-auth ⇒ logto block emits as null (skipped)."""
+    def test_dry_run_envelope_has_no_logto_block(self, runner):
+        """Schema version 2: the envelope has no logto key at all."""
         result = runner.invoke(
-            cli.app,
-            [
-                "--json",
-                "create-app",
-                "foo",
-                "--variant",
-                "static-dashboard",
-                "--no-auth",
-                "--dry-run",
-            ],
+            cli.app, ["--json", "create-app", "foo", "--dry-run"]
         )
         assert result.exit_code == 0, result.stderr
         payload = json.loads(result.stdout.strip())
-        # In --dry-run mode the orchestrator returns logto=None regardless,
-        # but the explicit --no-auth + static-dashboard combo is the spec's
-        # canonical "skip Logto entirely" path — assert the null is there.
-        assert payload["logto"] is None
+        assert payload["schema_version"] == 2
+        assert "logto" not in payload
+        assert payload["auth"]["provider"] == "google_oidc"
 
     def test_render_dry_run_envelope_has_render_and_auth_blocks(self, runner):
         """U7: the default (Render) target emits render + auth blocks and a
@@ -225,9 +215,6 @@ class TestCreateAppJsonContract:
                 "foo",
                 "--railway-workspace",
                 "agent-sandbox",
-                "--platform-domain",
-                "example.test",
-                "--no-frontend",  # Railway defaults to Logto, which has no frontend.
                 "--dry-run",
             ],
         )

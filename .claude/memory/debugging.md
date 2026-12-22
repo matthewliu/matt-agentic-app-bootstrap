@@ -1,13 +1,5 @@
 # Debugging Gotchas
 
-## Logto JWT: ES384, Not RS256
-Logto uses ES384 (EC P-384) for JWT signing, not RS256. JWKS validation code must accept EC key types and the ES384 algorithm. This is an immutable Logto constraint.
-Source: a past review record
-
-## Logto Usernames Reject Hyphens
-Logto's Management API validates usernames against `^[A-Za-z_]\w*` — hyphens are rejected with HTTP 400 on POST /api/users. App slugs are hyphenated (`my-sample-notes-app`), so sanitize before creating the M2M/user: replace `-` with `_` (e.g. prefix + `slug.replace("-", "_")`).
-Source: my-sample-notes-app live bootstrap (2026-07-15)
-
 ## PyJWKClient SSL on macOS
 PyJWKClient uses urllib (not requests) internally. On macOS, this causes SSL certificate validation failures. Fix: `ssl.create_default_context(cafile=certifi.where())` passed to PyJWKClient constructor.
 Source: a past review record
@@ -25,5 +17,5 @@ Source: a past review record
 Source: a past review record
 
 ## Env Var Naming Specificity
-Use purpose-specific names like `LOGTO_M2M_APP_ID` instead of generic `M2M_CLIENT_ID`. When multiple apps share an environment, generic names cause silent collisions.
+Use purpose-specific names like `GOOGLE_CLIENT_ID` instead of generic `CLIENT_ID`. When multiple apps share an environment, generic names cause silent collisions.
 Source: a past review record

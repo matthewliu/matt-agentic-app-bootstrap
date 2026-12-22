@@ -69,8 +69,10 @@ def test_repo_docs_use_no_mermaid():
             },
         ),
         ({"include_frontend": False, "auth_provider": "google"}, {"auth-decision", "data-model"}),
-        ({"include_frontend": False, "auth_provider": "logto"}, {"data-model"}),
-        ({"include_frontend": False, "with_db": False, "variant": "lightweight-api"}, set()),
+        (
+            {"include_frontend": False, "with_db": False, "variant": "lightweight-api"},
+            {"auth-decision"},
+        ),
     ],
 )
 def test_generated_app_gets_the_right_diagrams_and_links(copier_copy, data, expected):

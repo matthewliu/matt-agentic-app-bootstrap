@@ -9,8 +9,7 @@ This is what makes `<slug> agent-context --json` invokable after
 `pip install -e .` — agents need this exact entry-point shape so the
 generated wrapper binary lands on PATH with the expected name.
 
-Per R10, the scripts entry is present whenever `app/cli/` is rendered — i.e.
-absent only for static-dashboard --no-auth.
+Every variant renders `app/cli/`, so every variant has the scripts entry.
 """
 
 from __future__ import annotations
@@ -29,7 +28,6 @@ def _render(
     tmp_path: Path,
     *,
     variant: str = "full",
-    with_auth: bool = True,
     app_name: str = "demo-app",
 ) -> Path:
     out = tmp_path / "out"
@@ -42,8 +40,7 @@ def _render(
             "app_description": "smoke",
             "include_frontend": False,
             "github_user": "testuser",
-            "logto_endpoint": "https://logto.example.com",
-            "with_auth": with_auth,
+            "auth_provider": "google",
         },
         variant=variant,
     )
@@ -74,25 +71,6 @@ class TestProjectScriptsPresent:
         content = _read_pyproject(rendered)
         assert "[project.scripts]" in content
         assert 'bar = "app.cli.main:app"' in content
-
-    def test_static_dashboard_with_auth_has_scripts_entry(self, tmp_path: Path):
-        rendered = _render(tmp_path, variant="static-dashboard", with_auth=True, app_name="baz")
-        content = _read_pyproject(rendered)
-        assert "[project.scripts]" in content
-        assert 'baz = "app.cli.main:app"' in content
-
-
-class TestScriptsEntryAbsentWhenNoCli:
-    """static-dashboard --no-auth ships no app/cli/, so no scripts entry."""
-
-    def test_static_dashboard_no_auth_omits_scripts_entry(self, tmp_path: Path):
-        rendered = _render(tmp_path, variant="static-dashboard", with_auth=False, app_name="qux")
-        content = _read_pyproject(rendered)
-        assert "[project.scripts]" not in content, (
-            "static-dashboard --no-auth must NOT declare [project.scripts] — "
-            "no CLI is generated"
-        )
-        assert 'qux = "app.cli.main:app"' not in content
 
 
 class TestSlugSubstitution:

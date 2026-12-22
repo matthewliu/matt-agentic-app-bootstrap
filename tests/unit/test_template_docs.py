@@ -5,20 +5,16 @@ or human can read to onboard quickly:
 
 1. ``AGENT_CONTEXT.md`` — a one-page primer that points at the authoritative
    ``<app> agent-context --json`` introspection. It documents the identity
-   model (Logto M2M + ``X-<App>-Actor-Sub`` header), required env vars, and
-   the 0-5 exit-code contract from §B2.
+   model (agent key + ``X-<App>-Actor-Sub`` header), the optional env vars,
+   and the 0-5 exit-code contract from §B2.
 
 2. ``README.md`` gains a "Per-App Token Isolation" section that lists all
    eight invariants from spec §Track C / docs/SECURITY.md. The literal
    "Invariant 1" through "Invariant 8" labels must appear so reviewers and
    grep-based audits can map README content back to the canonical spec.
 
-Per R10's variant × invariant matrix, ``AGENT_CONTEXT.md`` only renders when
-there is a CLI to introspect — i.e. for every variant EXCEPT
-``static-dashboard --no-auth`` (the include_cli=False branch). README's new
-section, by contrast, always renders: it documents the security posture and
-explicitly notes that Invariants 1-7 are N/A for the no-CLI variant while
-Invariant 8 still applies.
+Every variant has a CLI, so every variant renders ``AGENT_CONTEXT.md`` and
+the README section.
 
 Tests use the in-process Copier wrapper (``render_template``) for sub-second
 render times.
@@ -42,7 +38,6 @@ def _render(
     tmp_path: Path,
     *,
     variant: str = "full",
-    with_auth: bool = True,
     app_name: str = "demo-app",
     include_frontend: bool = False,
     deploy_target: str = "railway",
@@ -58,14 +53,10 @@ def _render(
             "app_description": "smoke",
             "include_frontend": include_frontend,
             "github_user": "testuser",
-            "logto_endpoint": "https://logto.example.com",
-            "with_auth": with_auth,
             "deploy_target": deploy_target,
-            # Every frontend is the Expo app, which needs Google sign-in.
-            **(
-                {"frontend_framework": "expo", "auth_provider": "google"}
-                if include_frontend else {}
-            ),
+            "auth_provider": "google",
+            # Every frontend is the Expo app.
+            **({"frontend_framework": "expo"} if include_frontend else {}),
         },
         variant=variant,
     )
@@ -90,20 +81,6 @@ class TestAgentContextPresence:
         rendered = _render(tmp_path, variant="lightweight-api")
         assert (rendered / "AGENT_CONTEXT.md").exists(), (
             "lightweight-api variant must render AGENT_CONTEXT.md"
-        )
-
-    def test_static_dashboard_with_auth_has_agent_context(self, tmp_path: Path):
-        rendered = _render(tmp_path, variant="static-dashboard", with_auth=True)
-        assert (rendered / "AGENT_CONTEXT.md").exists(), (
-            "static-dashboard --with-auth must render AGENT_CONTEXT.md"
-        )
-
-    def test_static_dashboard_no_auth_omits_agent_context(self, tmp_path: Path):
-        rendered = _render(tmp_path, variant="static-dashboard", with_auth=False)
-        agent_context = rendered / "AGENT_CONTEXT.md"
-        assert not agent_context.exists(), (
-            "static-dashboard --no-auth has no CLI so AGENT_CONTEXT.md must NOT "
-            f"be rendered (found {agent_context})"
         )
 
 
@@ -136,40 +113,35 @@ class TestAgentContextContent:
         assert "foo agent-context --json" not in content
 
     def test_mentions_identity_model(self, tmp_path: Path):
-        # Per §B2 + §B5, the primer must describe the M2M-token + actor-sub
+        # Per §B2 + §B5, the primer must describe the agent-key + actor-sub
         # identity model so agents know what auth shape to expect.
         rendered = _render(tmp_path, variant="full", app_name="demo-app")
         content = (rendered / "AGENT_CONTEXT.md").read_text()
-        assert "M2M" in content, "AGENT_CONTEXT.md must mention M2M tokens"
-        # Slug-substituted actor-sub header name (Title-cased, hyphen-joined).
-        # For app_name='demo-app' the header is X-Demo-App-Actor-Sub.
+        assert "agent key" in content
+        assert "demo-app login" in content
         assert "Actor-Sub" in content, (
             "AGENT_CONTEXT.md must mention the X-<App>-Actor-Sub header model"
         )
+        # The Logto M2M model and its token cache were removed.
+        assert "M2M" not in content
+        assert "Logto" not in content
+        assert "token cache" not in content
 
-    def test_mentions_token_cache_location(self, tmp_path: Path):
-        # §B2: token cache lives at ~/.cache/<app_name>/token.json.
+    def test_mentions_config_file_location(self, tmp_path: Path):
         rendered = _render(tmp_path, variant="full", app_name="demo-app")
         content = (rendered / "AGENT_CONTEXT.md").read_text()
-        assert ".cache/demo-app" in content, (
-            "AGENT_CONTEXT.md must point at the slug-scoped token cache path"
+        assert ".config/demo-app/config.toml" in content, (
+            "AGENT_CONTEXT.md must point at the slug-scoped config file"
         )
 
-    def test_mentions_required_env_vars(self, tmp_path: Path):
-        # §B3 enumerates the consumer's required env vars; the primer must
-        # at least name the slug-prefixed variants so agents can grep.
+    def test_mentions_env_vars(self, tmp_path: Path):
+        # The primer names the slug-prefixed variables so agents can grep.
         rendered = _render(tmp_path, variant="full", app_name="demo-app")
         content = (rendered / "AGENT_CONTEXT.md").read_text()
         # Slug → snake_case → UPPER for env-var prefix (matches §B3).
-        assert "DEMO_APP_M2M_APP_ID" in content, (
-            "AGENT_CONTEXT.md must list <SLUG>_M2M_APP_ID env var"
-        )
-        assert "DEMO_APP_M2M_APP_SECRET" in content, (
-            "AGENT_CONTEXT.md must list <SLUG>_M2M_APP_SECRET env var"
-        )
-        assert "DEMO_APP_USER_SUB" in content, (
-            "AGENT_CONTEXT.md must list <SLUG>_USER_SUB env var"
-        )
+        for name in ("DEMO_APP_API_URL", "DEMO_APP_USER_SUB",
+                     "DEMO_APP_AGENT_KEY_FILE", "DEMO_APP_AGENT_KEY"):
+            assert name in content, f"AGENT_CONTEXT.md must list {name}"
 
     @pytest.mark.parametrize("code", [0, 1, 2, 3, 4, 5])
     def test_mentions_each_exit_code(self, tmp_path: Path, code: int):
@@ -210,18 +182,6 @@ class TestReadmePerAppIsolationSection:
         content = (rendered / "README.md").read_text()
         assert "Per-App Token Isolation" in content
 
-    def test_section_heading_present_static_dashboard_with_auth(self, tmp_path: Path):
-        rendered = _render(tmp_path, variant="static-dashboard", with_auth=True)
-        content = (rendered / "README.md").read_text()
-        assert "Per-App Token Isolation" in content
-
-    def test_section_heading_present_static_dashboard_no_auth(self, tmp_path: Path):
-        # README always carries the section, even when the variant has no
-        # CLI/auth — it documents which invariants do/don't apply.
-        rendered = _render(tmp_path, variant="static-dashboard", with_auth=False)
-        content = (rendered / "README.md").read_text()
-        assert "Per-App Token Isolation" in content
-
     @pytest.mark.parametrize("n", [1, 2, 3, 4, 5, 6, 7, 8])
     def test_invariant_n_present_full_variant(self, tmp_path: Path, n: int):
         rendered = _render(tmp_path, variant="full")
@@ -237,24 +197,15 @@ class TestReadmePerAppIsolationSection:
         content = (rendered / "README.md").read_text()
         assert f"Invariant {n}" in content
 
-    @pytest.mark.parametrize("n", [1, 2, 3, 4, 5, 6, 7, 8])
-    def test_invariant_n_present_static_dashboard_with_auth(
-        self, tmp_path: Path, n: int
-    ):
-        rendered = _render(tmp_path, variant="static-dashboard", with_auth=True)
-        content = (rendered / "README.md").read_text()
-        assert f"Invariant {n}" in content
-
-    @pytest.mark.parametrize("n", [1, 2, 3, 4, 5, 6, 7, 8])
-    def test_invariant_n_present_static_dashboard_no_auth(
-        self, tmp_path: Path, n: int
-    ):
-        # Even the --no-auth variant carries all 8 invariant labels so the
-        # README is grep-stable across variants. Applicability notes
-        # ("N/A for this variant") may appear inline.
-        rendered = _render(tmp_path, variant="static-dashboard", with_auth=False)
-        content = (rendered / "README.md").read_text()
-        assert f"Invariant {n}" in content
+    @pytest.mark.parametrize("target", ["render", "railway"])
+    def test_invariant_4_names_no_admin_keystore(self, tmp_path: Path, target: str):
+        # The admin keystore was removed with Logto. Invariant 4 now covers the
+        # CLI's own logins, and names only this app's host.
+        content = (_render(tmp_path, deploy_target=target) / "README.md").read_text()
+        line = next(x for x in content.splitlines() if "Invariant 4" in x)
+        assert "No bootstrap credentials at runtime" in line
+        assert "keystore" not in line and "agentic-core-admin" not in line
+        assert "static-dashboard" not in content
 
 
 class TestReadmeStillHasOriginalContent:
@@ -290,8 +241,7 @@ DOC_FILES = [
 
 
 def _render_target(tmp_path: Path, target: str) -> Path:
-    # Full variant with Logto (the Copier default sign-in), so it has no
-    # frontend: the Expo frontend needs Google sign-in.
+    # Full variant, Google sign-in, no frontend.
     return _render(
         tmp_path, variant="full", include_frontend=False, deploy_target=target
     )
@@ -336,16 +286,10 @@ class TestRenderTargetDocs:
         content = (rendered / "AGENTS.md").read_text()
         assert "## Deployment (Render)" in content
 
-    def test_agent_context_keeps_cli_secrets_off_web_service(self, tmp_path: Path):
-        content = (_render_target(tmp_path, "render") / "AGENT_CONTEXT.md").read_text()
+    def test_readme_keeps_cli_secrets_off_web_service(self, tmp_path: Path):
+        content = (_render_target(tmp_path, "render") / "README.md").read_text()
+        assert "Do not add CLI-only secrets to `render.yaml`" in content
         assert "Render passes every service env var to the Docker build" in content
-
-    def test_env_example_has_no_scaffold_logto_ids(self, tmp_path: Path):
-        # No Logto app exists for a Render app, so create-app fills nothing.
-        # An empty LOGTO_APP_ID keeps local dev in the auth_not_configured state.
-        content = (_render_target(tmp_path, "render") / ".env.example").read_text()
-        assert re.search(r"^LOGTO_APP_ID=$", content, re.M)
-        assert "<generated-by-scaffold>" not in content
 
 
 class TestRailwayTargetDocs:
@@ -372,17 +316,20 @@ class TestRailwayTargetDocs:
 class TestPlaceholderMarkers:
     """``.env.example`` markers are the tokens the docs describe."""
 
-    def test_env_example_uses_host_neutral_marker(self, tmp_path: Path, target: str):
+    def test_env_example_has_no_scaffold_markers(self, tmp_path: Path, target: str):
+        # create-app fills nothing in .env.example: the Logto client IDs that
+        # <generated-by-scaffold> stood for were removed with Logto.
         content = (_render_target(tmp_path, target) / ".env.example").read_text()
-        assert "LOGTO_APP_SECRET=<set-in-host>" in content
+        assert "<generated-by-scaffold>" not in content
         assert "<set-in-railway>" not in content
+        assert "LOGTO" not in content
 
     def test_readme_names_every_env_example_marker(self, tmp_path: Path, target: str):
+        # Google apps ship empty values, so this guards any marker added later.
         rendered = _render_target(tmp_path, target)
         env = (rendered / ".env.example").read_text()
         readme = (rendered / "README.md").read_text()
         markers = set(re.findall(r"^[A-Z_]+=(<[a-z-]+>)$", env, re.M))
-        assert markers, ".env.example must use at least one placeholder marker"
         for marker in markers:
             assert f"`{marker}`" in readme, f"README must describe {marker}"
         assert "__SET_IN_RAILWAY__" not in readme

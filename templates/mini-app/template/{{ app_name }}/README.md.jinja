@@ -322,7 +322,7 @@ Do not turn on SQL logging in production. Keep `echo=False` in `app/db/engine.py
 | 401 `not_authenticated` / `session_expired` | No session, or the session is older than {% if use_file_config %}`[auth].session_max_age_seconds`{% else %}`SESSION_MAX_AGE_SECONDS`{% endif %}. | Sign in again. |
 | 403 `csrf_failed` | A browser write did not send the session's `X-CSRF-Token`. | Send the token from `/auth/session`. |
 | 503 `agent_credentials_invalid` | `AGENT_CREDENTIALS` is not valid JSON, or an entry breaks a rule (duplicate, unknown field, bad value). | Fix the list. Browser sign-in still works. |
-| 401 `invalid_agent_credential` | The request sent something that is not a valid agent key: a Google or Logto token, an unknown key ID, or a wrong secret. | Run `{{ app_name }} login`. |
+| 401 `invalid_agent_credential` | The request sent something that is not a valid agent key: a Google token or another JWT, an unknown key ID, or a wrong secret. | Run `{{ app_name }} login`. |
 | 401 `agent_credential_revoked` | Somebody revoked this login key. | Run `{{ app_name }} login`. |
 | 401 `agent_credential_expired` | The key's expiry has passed. | Run `{{ app_name }} login`, or create a new break-glass key. |
 | 403 `not_allowed` (agent request) | The email of the person who approved this login key is no longer in {% if use_file_config %}the app allowlist{% else %}`AUTH_ALLOWED_EMAILS`{% endif %}. | Add the email again if the person must keep access. |
@@ -355,9 +355,6 @@ Sign in to your [Render account](https://dashboard.render.com/). If an agent hel
 - Migrations run as the pre-deploy command: `{{ app_name }}-migrate`. It runs `alembic -c app/db/migrations/alembic.ini upgrade head` with no arguments, because Render drops pre-deploy arguments on Docker services.
 - The database accepts no external connections (`ipAllowList: []`). For manual database work, use the Shell tab of the web service in the Render dashboard, or `render ssh`.
 {% endif %}{% if include_backend %}{% if auth_provider == 'google' %}- Sign-in uses Google. Protected API routes return 503 `auth_not_configured` until the Google settings are set. `/health` returns 200. See "Google sign-in" for the setup order.
-{% else %}- Auth is not configured. This app has no Logto application yet. Protected API routes return 503 `auth_not_configured`, whatever token is sent. `/health` returns 200.
-- Register a Logto API resource for this app. Grant the `read` scope to the intended users. Set `LOGTO_ENDPOINT` and `LOGTO_API_RESOURCE` in the Render service environment.
-- For machine access, create a separate Logto machine-to-machine client for this app. Grant it the API scopes it needs. Set `LOGTO_M2M_AGENT_APP_ID` and `{{ app_name | replace('-', '_') | upper }}_M2M_ACTOR_SUBS` on the service. Keep the client secret only where the CLI or MCP server runs.
 {% endif %}- {% if use_file_config %}Leave `[app].cors_origins` unset on Render to allow only the service URL.{% else %}Leave `CORS_ORIGINS` unset on Render. The app then allows only its own `RENDER_EXTERNAL_URL`.{% endif %}
 {% endif %}- Do not add CLI-only secrets to `render.yaml`. Render passes every service env var to the Docker build.
 {% else %}
@@ -394,14 +391,14 @@ The diagrams are in `docs/diagrams/`. Each `.svg` file has an `.html` source tha
 app/
 ├── main.py          # FastAPI entry point, CORS, router includes
 ├── config.py        # Pydantic Settings (env var management)
-├── auth/            # {% if auth_provider == 'google' %}Google session checks + agent keys{% else %}Logto JWT middleware{% endif %}
+├── auth/            # {% if auth_provider == 'google' %}Google session checks + agent keys{% endif %}
 ├── routes/          # API endpoint handlers
 ├── models/          # Pydantic request/response models
 ├── services/        # Business logic
 └── db/              # SQLAlchemy engine, ORM models, Alembic
 ```
 
-{% if include_cli and include_backend %}{% set APP_UPPER = app_name.replace('-', '_').upper() %}{% set GOOGLE_MODE = (auth_provider | default('logto')) == 'google' %}## CLI and MCP Server
+{% if include_cli and include_backend %}{% set APP_UPPER = app_name.replace('-', '_').upper() %}{% set GOOGLE_MODE = auth_provider == 'google' %}## CLI and MCP Server
 
 This app has a CLI (`{{ app_name }}`) and an MCP server (`{{ app_name }}-mcp`). Both use the same typed operations in `app/cli/operations.py`. Both call this app's HTTP API with a machine credential. Neither opens the database, so the API's auth and per-user data scope always apply.
 
@@ -417,12 +414,11 @@ The operation ID is also the FastAPI `operationId` on the route. `{{ app_name }}
 
 ### Rules
 
-- The CLI and the MCP server act for one user, {% if GOOGLE_MODE %}the person who approved `{{ app_name }} login` (or `{{ APP_UPPER }}_USER_SUB` when set){% else %}`{{ APP_UPPER }}_USER_SUB`{% endif %}. No command or tool takes a user argument.
+- The CLI and the MCP server act for one user, {% if GOOGLE_MODE %}the person who approved `{{ app_name }} login` (or `{{ APP_UPPER }}_USER_SUB` when set){% endif %}. No command or tool takes a user argument.
 - The MCP server offers read tools only. Set `{{ APP_UPPER }}_MCP_ALLOW_WRITES=true` where the server runs to add `items_create` and `items_update`.
 - Turn on writes only when the user controls all item text. Text inside returned items can influence the write calls that a model makes.
 - The read-only default limits what the MCP host is offered. It is not server-side authorization. Anyone who holds the credential can call the API directly.
 {% if GOOGLE_MODE %}- The server enforces the agent key's scope. A read-only key cannot write.
-{% else %}- The server enforces one required scope (`read` by default) for every route. Anyone who holds the M2M secret can read and write the allowed users' items.
 {% endif %}- `items delete` needs `--yes`. Options that you leave out are not sent, so `items update <id> --name X` keeps the description.
 - With `--json`, the CLI prints one JSON object. On failure it prints `{"status": "failed", "error_code": ..., "exit_code": ...}`.
 - An MCP tool error reads `Error executing tool <tool>: <error_code>: <message>`.
@@ -437,7 +433,6 @@ Run `{{ app_name }} login` once. See "CLI and MCP server sign-in" in the "Google
 To use a break-glass key instead, set `{{ APP_UPPER }}_API_URL`, `{{ APP_UPPER }}_USER_SUB`, and `{{ APP_UPPER }}_AGENT_KEY_FILE` (the key file path). `{{ APP_UPPER }}_AGENT_KEY` (the key itself) is a fallback only. See "Break-glass keys".
 
 A running MCP server keeps the key it loaded first, so restart it after `login`, `logout`, or a key switch.
-{% else %}The CLI and the MCP server use this app's Logto M2M client. Set these where they run: `{{ APP_UPPER }}_API_URL`, `{{ APP_UPPER }}_LOGTO_ENDPOINT`, `{{ APP_UPPER }}_API_RESOURCE`, `{{ APP_UPPER }}_M2M_APP_ID`, `{{ APP_UPPER }}_M2M_APP_SECRET`, and `{{ APP_UPPER }}_USER_SUB`. The server must list that user in `{{ APP_UPPER }}_M2M_ACTOR_SUBS`. See `AGENT_CONTEXT.md` for the identity model.
 {% endif %}
 A missing or malformed setting makes the CLI exit with code 5 and makes each MCP tool return `misconfigured`, before any network call.
 
@@ -451,21 +446,12 @@ claude mcp add-json --scope local {{ app_name }} "$(cat <<'JSON'
 {
   "type": "stdio",
   "command": "/absolute/path/to/{{ app_name }}/.venv/bin/{{ app_name }}-mcp"{% if GOOGLE_MODE %}
-{% else %},
-  "env": {
-    "{{ APP_UPPER }}_API_URL": "${{ '{' }}{{ APP_UPPER }}_API_URL}",
-    "{{ APP_UPPER }}_USER_SUB": "${{ '{' }}{{ APP_UPPER }}_USER_SUB}",
-    "{{ APP_UPPER }}_LOGTO_ENDPOINT": "${{ '{' }}{{ APP_UPPER }}_LOGTO_ENDPOINT}",
-    "{{ APP_UPPER }}_API_RESOURCE": "${{ '{' }}{{ APP_UPPER }}_API_RESOURCE}",
-    "{{ APP_UPPER }}_M2M_APP_ID": "${{ '{' }}{{ APP_UPPER }}_M2M_APP_ID}",
-    "{{ APP_UPPER }}_M2M_APP_SECRET": "${{ '{' }}{{ APP_UPPER }}_M2M_APP_SECRET}"
-  }
 {% endif %}}
 JSON
 )"
 ```
 
-{% if GOOGLE_MODE %}Run `{{ app_name }} login` first. The server reads the config file that `login` wrote, so it needs no `env` values. If you set `XDG_CONFIG_HOME` in your shell, add it to an `env` object too, so the server finds the same config file. For a break-glass key, add the three settings from "Machine credential" to `env` as `${VAR}` references. Never put a secret value in `.mcp.json` or any other committed file.{% else %}Each `${VAR}` is a reference. Claude Code fills it from your environment when it starts the server. If a variable is not set, the literal text stays, and the server fails closed with a typed error. Keep the real values in your shell environment or a secret manager. Never put a secret value in `.mcp.json` or any other committed file.{% endif %}
+{% if GOOGLE_MODE %}Run `{{ app_name }} login` first. The server reads the config file that `login` wrote, so it needs no `env` values. If you set `XDG_CONFIG_HOME` in your shell, add it to an `env` object too, so the server finds the same config file. For a break-glass key, add the three settings from "Machine credential" to `env` as `${VAR}` references. Never put a secret value in `.mcp.json` or any other committed file.{% endif %}
 
 {% endif %}## Per-App Token Isolation
 
@@ -477,21 +463,11 @@ below match the canonical spec; grep for "Invariant N" to cross-reference.
 {% if auth_provider == 'google' %}- **Invariant 1 — Per-app agent credentials.** Agent keys exist only in this app: in its own database (keys from `login`) and in its `AGENT_CREDENTIALS` (break-glass keys). Both hold hashes only. Each key acts for one person, and a key from another app never matches.
 - **Invariant 2 — Per-app audience.** This app has its own Google OAuth client. The backend accepts an ID token only when its `aud` is exactly this app's `GOOGLE_CLIENT_ID`, and it never accepts a Google token as an API credential.
 - **Invariant 3 — Per-app session.** The session cookie is signed with this app's own `SESSION_SECRET` and is bound to this app's host, so it cannot sign in to a sibling app.
-{% else %}- **Invariant 1 — Per-app M2M client.** This app has its own Logto Machine-to-Machine application. `LOGTO_M2M_APP_ID` and `LOGTO_M2M_APP_SECRET` are unique to this app and never shared with siblings.
-- **Invariant 2 — Per-app API resource.** The API resource indicator is `https://{{ app_name }}.<platform-domain>/api` with its own scope set. Every minted token's `aud` claim must match; tokens from other apps are rejected by the FastAPI middleware.
-- **Invariant 3 — Per-app SPA + per-app user.** Human login uses this app's own Logto Single-Page Application and a dedicated `app_{{ app_name | replace('-', '_') }}` user, so a leaked session cookie cannot silent-SSO into other apps.
-{% endif %}- **Invariant 4 — No shared admin client at runtime.** The `agentic-core-admin` Management API client lives only in the operator's encrypted keystore. It is never written into this app's `.env`, {% if deploy_target == 'render' %}Render env vars, `render.yaml`{% else %}Railway env vars{% endif %}, `Dockerfile`, or `.bootstrap-state.json`.
+{% endif %}- **Invariant 4 — No bootstrap credentials at runtime.** The logins that `agentic-app-bootstrap` uses (GitHub, {% if deploy_target == 'render' %}Render{% else %}Railway{% endif %}) stay with the person who runs it. They are never written into this app's `.env`, {% if deploy_target == 'render' %}Render env vars, `render.yaml`{% else %}Railway env vars{% endif %}, `Dockerfile`, or `.bootstrap-state.json`.
 - **Invariant 5 — One secret store per app.** {% if deploy_target == 'render' %}Secrets live only in the env vars of this app's own Render service. No Render environment group is shared with another app.{% else %}Secrets live exclusively in this app's own Railway project; no Railway "shared variables" span projects. An agent platform can add a per-project allowlist on top.{% endif %}
 {% if auth_provider == 'google' %}- **Invariant 6 — Per-app rotation.** Rotating this app's Google client secret, session secret, or agent keys touches no other app.
 - **Invariant 7 — Audit-friendly use.** The auth middleware logs the app slug, the auth method, the user ID, the agent key ID, and the decision for every request. It never logs an email, a token, or a key.
-{% else %}- **Invariant 6 — Per-app rotation.** Rotating this app's M2M secret, SPA credentials, or API resource touches no other app. Operators rotate one app at a time without platform-wide downtime.
-- **Invariant 7 — Audit-friendly token use.** FastAPI middleware logs the app slug, M2M client ID, and actor sub on every validated request so anomalies (cross-app reuse, off-hours bursts) are detectable downstream.
-{% endif %}- **Invariant 8 — No long-lived secrets in source.** The shipped `.gitignore` covers `.env`, `*.keystore.json`, {% if auth_provider == 'google' %}`*.agent-key`, {% endif %}`*.bak*`, `*.last-good`, and `.bootstrap-state.json`. The `.env.example` carries only {% if auth_provider == 'google' %}empty values for secrets and local URL defaults{% else %}`<set-in-host>`{% if deploy_target == 'railway' %} and `<generated-by-scaffold>`{% endif %} placeholders and empty values{% endif %}; an entropy gate test rejects any real secret pasted in by mistake.
-
-Variants without auth (`static-dashboard --no-auth`) skip Invariants 1-3, 6,
-and 7 because the surfaces they cover do not exist. Invariants 4, 5, and 8
-remain universal: even a static dashboard must not embed admin credentials or
-commit secrets.
+{% endif %}- **Invariant 8 — No long-lived secrets in source.** The shipped `.gitignore` covers `.env`, `*.keystore.json`, {% if auth_provider == 'google' %}`*.agent-key`, {% endif %}`*.bak*`, `*.last-good`, and `.bootstrap-state.json`. The `.env.example` carries only {% if auth_provider == 'google' %}empty values for secrets and local URL defaults{% endif %}; an entropy gate test rejects any real secret pasted in by mistake.
 
 ## License
 

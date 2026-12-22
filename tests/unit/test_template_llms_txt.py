@@ -2,12 +2,10 @@
 
 import pytest
 
-from tests.unit.test_template_variants import _render
 
-
-@pytest.mark.parametrize("auth_provider", ["google", "logto"])
-def test_backend_apps_get_the_route_and_its_test(copier_copy, auth_provider):
-    app_dir = copier_copy(auth_provider=auth_provider, deploy_target="render")
+@pytest.mark.parametrize("deploy_target", ["render", "railway"])
+def test_backend_apps_get_the_route_and_its_test(copier_copy, deploy_target):
+    app_dir = copier_copy(deploy_target=deploy_target)
 
     route = app_dir / "app" / "routes" / "llms_txt.py"
     assert route.is_file()
@@ -44,23 +42,9 @@ def test_render_blueprint_does_not_set_it(copier_copy):
     assert "LLMS_TXT" not in (app_dir / "render.yaml").read_text()
 
 
-def test_static_dashboard_gets_no_llms_txt(tmp_path):
-    # No backend, so no route. The README must not describe one. The Copier
-    # CLI cannot render this variant today (app/main.py and app/config.py
-    # both become app/.py), so use the in-process helper the variant tests use.
-    app_dir = _render(tmp_path, variant="static-dashboard", with_auth=False)
-    assert not (app_dir / "app" / "routes").exists()
-    assert not (app_dir / "tests" / "integration" / "test_llms_txt.py").exists()
-    assert "LLMS_TXT" not in (app_dir / ".env.example").read_text()
-    readme = (app_dir / "README.md").read_text()
-    assert "llms" not in readme.lower()
-    assert "\n\n\n" not in readme
-    assert "llms" not in (app_dir / "AGENTS.md").read_text().lower()
-
-
-@pytest.mark.parametrize("auth_provider", ["google", "logto"])
-def test_backend_docs_describe_it(copier_copy, auth_provider):
-    app_dir = copier_copy(auth_provider=auth_provider)
+@pytest.mark.parametrize("deploy_target", ["render", "railway"])
+def test_backend_docs_describe_it(copier_copy, deploy_target):
+    app_dir = copier_copy(deploy_target=deploy_target)
     readme = (app_dir / "README.md").read_text()
     assert "\n\n## llms.txt (public apps only)\n\n" in readme
     assert "\n\n\n" not in readme

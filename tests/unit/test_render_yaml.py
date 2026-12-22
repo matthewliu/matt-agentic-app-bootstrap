@@ -27,9 +27,9 @@ GUARD_TEST = Path("tests") / "unit" / "test_render_blueprint.py"
 
 @pytest.fixture
 def render_full(copier_copy):
-    """`full` variant, Logto (the Copier default), database on, deploy target
-    Render. No frontend: the Expo app needs Google sign-in. The Google
-    Blueprint is checked in test_template_google_auth.py."""
+    """`full` variant, Google sign-in, database on, deploy target Render, no
+    frontend. test_template_google_auth.py checks the Google settings in the
+    Blueprint."""
     return copier_copy(
         app_name=SLUG,
         include_frontend=False,
@@ -72,15 +72,14 @@ class TestRenderBlueprintFull:
         assert db["region"] == "oregon"
         assert _web(bp)["region"] == "oregon"
 
-    def test_only_env_var_is_database_url_from_database(self, render_full):
+    def test_database_url_comes_from_the_database(self, render_full):
         env_vars = _web(_blueprint(render_full))["envVars"]
-        assert env_vars == [
-            {
-                "key": "DATABASE_URL",
-                "fromDatabase": {"name": f"{SLUG}-db", "property": "connectionString"},
-            }
-        ]
+        assert env_vars[0] == {
+            "key": "DATABASE_URL",
+            "fromDatabase": {"name": f"{SLUG}-db", "property": "connectionString"},
+        }
         keys = [v["key"] for v in env_vars]
+        assert keys.count("DATABASE_URL") == 1
         assert not [k for k in keys if k.startswith(("LOGTO_", "VITE_"))]
 
     def test_predeploy_takes_no_arguments(self, render_full):
@@ -97,7 +96,7 @@ class TestRenderBlueprintFull:
 
 
 class TestRenderBlueprintNoDb:
-    def test_no_database_no_predeploy_no_env_vars(self, copier_copy):
+    def test_no_database_no_predeploy_no_database_url(self, copier_copy):
         app_dir = copier_copy(
             # The Expo frontend needs a database, so this app has none.
             app_name=SLUG, include_frontend=False,
@@ -107,7 +106,10 @@ class TestRenderBlueprintNoDb:
         assert "databases" not in bp
         web = _web(bp)
         assert "preDeployCommand" not in web
-        assert "envVars" not in web
+        # Only the Google sign-in settings remain.
+        keys = [v["key"] for v in web["envVars"]]
+        assert "DATABASE_URL" not in keys
+        assert "GOOGLE_CLIENT_ID" in keys
 
 
 class TestDefaultTarget:
@@ -127,18 +129,11 @@ VARIANTS = [
     pytest.param("full", True, id="full"),
     pytest.param("full", False, id="full-no-frontend"),
     pytest.param("lightweight-api", False, id="lightweight-api"),
-    # The Expo app needs the backend, so static-dashboard has no frontend.
-    pytest.param("static-dashboard", False, id="static-dashboard"),
 ]
 
 
 def _render_variant(tmp_path, variant, include_frontend, target) -> Path:
-    """Render through the orchestrator's in-process wrapper.
-
-    The Copier CLI fixture cannot render static-dashboard: two gated backend
-    files both collapse to `app/.py` and the CLI stops at the conflict prompt.
-    The wrapper renders with `overwrite=True`, as create-app does.
-    """
+    """Render through the orchestrator's in-process wrapper, as create-app does."""
     out = tmp_path / "out"
     out.mkdir()
     template_mod.render_template(
@@ -148,13 +143,10 @@ def _render_variant(tmp_path, variant, include_frontend, target) -> Path:
             "app_name": SLUG,
             "include_frontend": include_frontend,
             "github_user": "testuser",
-            "logto_endpoint": "https://logto.example.com",
             "deploy_target": target,
-            # Every frontend is the Expo app, which needs Google sign-in.
-            **(
-                {"frontend_framework": "expo", "auth_provider": "google"}
-                if include_frontend else {}
-            ),
+            "auth_provider": "google",
+            # Every frontend is the Expo app.
+            **({"frontend_framework": "expo"} if include_frontend else {}),
         },
         variant=variant,
     )

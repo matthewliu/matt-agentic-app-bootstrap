@@ -47,7 +47,7 @@ class TestViteIsRefused:
 
     def test_vite_default_is_ignored_without_a_frontend(self, copier_copy):
         """The question is not asked without a frontend, so its default passes."""
-        result_dir = copier_copy(include_frontend=False, auth_provider="logto")
+        result_dir = copier_copy(include_frontend=False)
         assert (result_dir / "app" / "main.py").is_file()
 
 
@@ -56,7 +56,7 @@ class TestAuthNotConfiguredBackendTest:
 
     def test_generated_test_exists(self, copier_copy):
         result_dir = copier_copy(include_frontend=False)
-        path = result_dir / "tests" / "integration" / "test_auth_not_configured.py"
+        path = result_dir / "tests" / "integration" / "test_google_auth.py"
         assert path.exists()
         content = path.read_text()
         assert "auth_not_configured" in content

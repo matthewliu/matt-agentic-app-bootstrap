@@ -34,17 +34,12 @@ class TestRenderDefault:
         content = (result_dir / "app" / "auth" / "middleware.py").read_text()
         assert "def require_scope" in content
 
-    def test_auth_middleware_uses_es384(self, copier_copy):
-        """Generated middleware uses ES384 algorithm."""
+    def test_auth_middleware_never_accepts_a_jwt(self, copier_copy):
+        """Agents use agent keys only; the Logto JWT path was removed."""
         result_dir = copier_copy(include_frontend=False)
         content = (result_dir / "app" / "auth" / "middleware.py").read_text()
-        assert "ES384" in content
-
-    def test_auth_middleware_uses_certifi(self, copier_copy):
-        """Generated middleware uses certifi for SSL."""
-        result_dir = copier_copy(include_frontend=False)
-        content = (result_dir / "app" / "auth" / "middleware.py").read_text()
-        assert "certifi" in content
+        assert "ES384" not in content
+        assert "jwks" not in content.lower()
 
     def test_db_engine_exists(self, copier_copy):
         """Generated app includes db engine."""
@@ -146,12 +141,13 @@ class TestRenderDefault:
                 assert "{{" not in content, f"Jinja remnant in {f.relative_to(result_dir)}"
                 assert "{%" not in content, f"Jinja remnant in {f.relative_to(result_dir)}"
 
-    def test_logto_endpoint_from_settings(self, copier_copy):
-        """Auth middleware reads Logto config from settings object, not os.environ."""
+    def test_auth_middleware_reads_settings_not_environ(self, copier_copy):
+        """Auth middleware reads its config from the settings object, not os.environ."""
         result_dir = copier_copy(include_frontend=False)
         content = (result_dir / "app" / "auth" / "middleware.py").read_text()
-        assert "settings.logto_endpoint" in content
-        assert "settings.logto_api_resource" in content
+        assert "auth_settings." in content
+        assert "os.environ" not in content
+        assert "logto" not in content.lower()
 
 
 class TestCrudResource:

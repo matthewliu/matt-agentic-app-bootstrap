@@ -15,7 +15,6 @@ dependencies = [
     # Floor for Render's eMudhra CA advisory (see Dockerfile).
     "certifi>=2026.10.19",
     "httpx>=0.27",
-    "requests>=2.31.0",
 {% if auth_provider == 'google' %}    # Google sign-in (OpenID Connect). Stay on the tested Authlib minor.
     "authlib>=1.9.5,<1.10",
     # Authlib's HTTP client. Authlib uses httpx2 whenever it is installed and
@@ -26,7 +25,6 @@ dependencies = [
 {% endif %}{% if include_cli %}    # CLI runtime deps (R13): per-app CLI ships with the app.
     "typer>=0.12",
     "rich>=13",
-    "filelock>=3",
 {% endif %}]
 
 {% if include_cli or include_db %}[project.scripts]

@@ -8,9 +8,9 @@ import pytest
 # Generated AGENTS.md is the guide for every coding agent. Codex and Muse read
 # AGENTS.md first (Muse ignores CLAUDE.md when AGENTS.md exists), so the rules
 # must live there. CLAUDE.md only imports it for Claude Code.
-# The limit covers Render apps without mobile, the shapes create-app makes.
-# Railway apps with a frontend and Logto apps with mobile are over it; those
-# options are due for removal. Root AGENTS.md states the same scope.
+# The limit covers Render apps, the shape create-app makes by default.
+# Railway apps with a frontend are over it; that option is due for removal.
+# Root AGENTS.md states the same scope.
 LINE_LIMIT = 100
 REPO_ROOT = __import__("pathlib").Path(__file__).parents[2]
 
@@ -46,20 +46,17 @@ class TestAgentsMd:
         content = (copier_copy(include_frontend=False) / "AGENTS.md").read_text()
         assert "`PRODUCT.md`" in content
 
-    # A Logto app has no frontend: the Expo app needs Google sign-in.
-    @pytest.mark.parametrize(
-        ("auth_provider", "include_frontend"),
-        [("google", False), ("google", True), ("logto", False)],
-    )
-    def test_agents_md_under_line_limit(self, copier_copy, auth_provider, include_frontend):
+    @pytest.mark.parametrize("include_frontend", [False, True])
+    @pytest.mark.parametrize("file_config", [True, False])
+    def test_agents_md_under_line_limit(self, copier_copy, include_frontend, file_config):
         result_dir = copier_copy(
-            auth_provider=auth_provider,
             include_frontend=include_frontend,
             deploy_target="render",
+            file_config=file_config,
         )
         count = _line_count((result_dir / "AGENTS.md").read_text())
         assert count < LINE_LIMIT, (
-            f"AGENTS.md ({auth_provider}, frontend={include_frontend}) is {count} lines"
+            f"AGENTS.md (frontend={include_frontend}, file_config={file_config}) is {count} lines"
         )
 
     @pytest.mark.parametrize("file_config", [True, False])
@@ -81,9 +78,8 @@ class TestAgentsMd:
         assert "frontend/" not in content
         assert "### Type sync contract" in content
 
-    @pytest.mark.parametrize("auth_provider", ["google", "logto"])
-    def test_agents_md_is_the_guide_not_a_pointer(self, copier_copy, auth_provider):
-        content = (copier_copy(auth_provider=auth_provider) / "AGENTS.md").read_text()
+    def test_agents_md_is_the_guide_not_a_pointer(self, copier_copy):
+        content = (copier_copy() / "AGENTS.md").read_text()
         assert "Read `CLAUDE.md`" not in content
         assert "## Conventions" in content
 
@@ -109,9 +105,8 @@ class TestAgentsMd:
 class TestClaudeMd:
     """Generated CLAUDE.md only imports AGENTS.md."""
 
-    @pytest.mark.parametrize("auth_provider", ["google", "logto"])
-    def test_claude_md_imports_agents_md(self, copier_copy, auth_provider):
-        result_dir = copier_copy(app_name="habit-tracker", auth_provider=auth_provider)
+    def test_claude_md_imports_agents_md(self, copier_copy):
+        result_dir = copier_copy(app_name="habit-tracker")
         content = (result_dir / "CLAUDE.md").read_text()
         assert content.startswith("# habit-tracker\n")
         assert "\n@AGENTS.md\n" in content

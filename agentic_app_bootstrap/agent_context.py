@@ -3,10 +3,12 @@
 # When editing the ``generate`` / ``_command_info`` / ``_split_params`` / ``_option_flag``
 # implementation here, edit the template's twin (and vice versa). The module-level
 # constants ``AUTH_INFO`` and ``ERROR_CODES`` legitimately differ between the two
-# sides because the auth contract is inherently per-tool — ``agentic-app-bootstrap`` is the
-# bootstrap admin CLI, generated apps are per-app Logto M2M. Re-extract to a
-# shared package in v2 (see R16).
-"""Agent-context introspection — emit the v1 envelope from a Typer app.
+# sides because the auth contract is inherently per-tool — ``agentic-app-bootstrap``
+# is the bootstrap CLI, generated apps use per-app agent keys. Two more accepted
+# differences: this side emits ``schema_version`` 2 (the template stays at 1), and
+# ``_split_params`` skips hidden options (the removed flags; generated CLIs have
+# none). Re-extract to a shared package in v2 (see R16).
+"""Agent-context introspection — emit the v2 envelope from a Typer app.
 
 Coding agents read ``agentic-app-bootstrap agent-context --json`` once per session to
 discover every command, arg, option, and exit-code contract — without
@@ -51,8 +53,8 @@ import typer
 
 # Fixed exit-code contract — keep aligned with spec §B2 / R4
 # (0 success, 1 user, 2 auth, 3 server/app, 4 network, 5 misconfig, 6 rate-limit).
-# Code 6 is agentic-core-specific (Logto 429 → ``LOGTO_429_RATE_LIMITED``); the
-# per-app template uses 0-5 only because generated apps don't make outbound
+# Code 6 is agentic-core-specific (an upstream API rate limit); the per-app
+# template uses 0-5 only because generated apps don't make outbound
 # rate-limited calls. Keeping it here documents the full surface agents see
 # when calling ``create-app`` and seeing a 6 in their wrapper.
 ERROR_CODES: list[dict[str, Any]] = [
@@ -62,7 +64,7 @@ ERROR_CODES: list[dict[str, Any]] = [
     {"code": 3, "meaning": "Application or server error"},
     {"code": 4, "meaning": "Network error"},
     {"code": 5, "meaning": "Misconfiguration"},
-    {"code": 6, "meaning": "Rate limited (e.g. Logto 429 — retry with backoff)"},
+    {"code": 6, "meaning": "Rate limited (retry with backoff)"},
 ]
 
 
@@ -71,12 +73,12 @@ ERROR_CODES: list[dict[str, Any]] = [
 # the convention from looking at generated files. ``slug`` is the raw input,
 # ``APP_UPPER`` is the env-var prefix (used in ``.env.example`` and SQLAlchemy
 # config), and ``App-Name-Title`` is the human-readable form used in README
-# titles and Logto application display names.
+# titles.
 SLUG_GLOSSARY: dict[str, str] = {
     "slug": (
         "Raw user-supplied identifier (e.g. ``my-dashboard``); lowercase, "
         "matches ``^[a-z0-9][a-z0-9-]{1,48}[a-z0-9]$``. Used as the directory "
-        "name, GitHub repo name, Railway project name, and Logto application "
+        "name, GitHub repo name, Render service name, and Railway project "
         "name."
     ),
     "APP_UPPER": (
@@ -86,68 +88,36 @@ SLUG_GLOSSARY: dict[str, str] = {
     ),
     "App-Name-Title": (
         "Title-cased, hyphen-preserving form (e.g. ``Yc-Dashboard``). Used "
-        "in generated README headings and Logto application display name."
+        "in generated README headings."
     ),
 }
 
 
-# R1 passphrase transport contract: agents read this to know how to hand the
-# keystore passphrase to ``agentic-app-bootstrap create-app``. Two paths are supported,
-# and the env-var path was explicitly removed in the spec review because env
-# is readable via ``/proc/<pid>/environ`` for the scaffold's lifetime.
-PASSPHRASE_TRANSPORT_INFO: str = (
-    "stdin (the interactive path) OR --passphrase-fd <N> (an agent caller's "
-    "pipe path). Env-var transport is intentionally NOT supported (R1) — env "
-    "is readable via /proc/<pid>/environ for the scaffold's lifetime."
-)
-
-
-# R7 keystore path precedence: this is the order the CLI walks to locate
-# the admin keystore. Documenting it here lets agents understand which env
-# var to set when they want to point at a sandbox keystore.
-KEYSTORE_PATH_RESOLUTION: list[str] = [
-    "--admin-keystore <PATH>  (CLI flag, highest precedence)",
-    "$AGENTIC_CORE_ADMIN_KEYSTORE  (env var)",
-    "~/.agentic-core/admin.keystore.json  (local default, lowest precedence)",
-]
-
-
-# Auth metadata for ``agentic-app-bootstrap`` itself. Unlike the per-app template (which
-# describes per-app Logto M2M + actor-sub header), ``agentic-app-bootstrap`` is the
-# *bootstrap admin* CLI: it uses the ``agentic-core-admin`` Logto M2M
-# application against the Logto Management API to create/delete per-app Logto
-# applications, and decrypts long-lived operator credentials from the local
-# eth-account v3 keystore. Hand-curated (not derived from code) so agents
-# can check it against the code for drift.
+# Auth metadata for ``agentic-app-bootstrap`` itself. Unlike the per-app template
+# (which describes per-app agent keys), ``agentic-app-bootstrap`` is the bootstrap CLI: it uses
+# the operator's official CLI logins and stores no credential of its own.
+# Hand-curated (not derived from code) so agents can check it against the code
+# for drift.
 AUTH_INFO: dict[str, Any] = {
     "description": (
-        "Bootstrap admin. ``agentic-app-bootstrap`` mints a Logto Management API token "
-        "with the ``agentic-core-admin`` M2M application (credentials in "
-        "``LOGTO_M2M_APP_ID``/``LOGTO_M2M_APP_SECRET`` against "
-        "``LOGTO_ENDPOINT``) to provision per-app Logto applications, API "
-        "resources, scopes, and roles. Operator-scoped credentials (Railway "
-        "tokens, GitHub PAT) are encrypted at rest under the eth-account v3 "
-        "admin keystore (resolved per R7 — see ``keystore_path_resolution``). "
-        "The keystore passphrase is read per R1 — see "
-        "``passphrase_transport``. No per-app actor-sub header applies — "
+        "Bootstrap CLI. ``agentic-app-bootstrap`` uses the official CLI logins of the "
+        "person who runs it: ``gh`` (GitHub), ``render`` (Render target), and "
+        "``railway`` (Railway target only). It stores no credential and reads "
+        "no settings file. No per-app actor-sub header applies — "
         "``agentic-app-bootstrap`` does not call generated apps' runtime APIs."
     ),
     "audit_log": None,
-    "passphrase_transport": PASSPHRASE_TRANSPORT_INFO,
-    "keystore_path_resolution": list(KEYSTORE_PATH_RESOLUTION),
-    "required_env_vars": [
-        "LOGTO_ENDPOINT",
-        "LOGTO_M2M_APP_ID",
-        "LOGTO_M2M_APP_SECRET",
-        # Note: AGENTIC_CORE_ADMIN_KEYSTORE (keystore path) is optional; falls
-        # back to ~/.agentic-core/admin.keystore.json per R7.
-        # No passphrase env var (R1 — env is leakable via /proc/<pid>/environ).
+    "cli_logins": [
+        "gh auth login",
+        "render login",
+        "railway login  (only for --deploy-target railway)",
     ],
+    "required_env_vars": [],
 }
 
 
 def generate(app: typer.Typer, version: str) -> dict[str, Any]:
-    """Introspect ``app`` and return a v1 agent-context dict.
+    """Introspect ``app`` and return a v2 agent-context dict.
 
     Walks ``app.registered_commands`` (top-level) and ``app.registered_groups``
     (sub-Typers, one level deep — matches the per-app template's tree shape).
@@ -167,8 +137,11 @@ def generate(app: typer.Typer, version: str) -> dict[str, Any]:
             commands.append(_command_info(cmd, prefix=group_name))
 
     return {
-        "schema_version": 1,
-        "tool": "agentic-core",  # Stable identifier in schema version 1.
+        # Version 2 removed ``auth.passphrase_transport`` and
+        # ``auth.keystore_path_resolution`` (the admin keystore was removed).
+        # The per-app template's agent-context stays at version 1.
+        "schema_version": 2,
+        "tool": "agentic-core",  # Stable identifier since schema version 1.
         "version": version,
         "cli": {
             "name": app.info.name or "agentic-app-bootstrap",
@@ -246,6 +219,10 @@ def _split_params(callback: Any) -> tuple[list[str], list[str]]:
         if default_cls == "ArgumentInfo":
             args.append(name)
         elif default_cls == "OptionInfo":
+            # A hidden option is not part of the public surface (for example a
+            # removed flag kept only to print a clear error).
+            if getattr(default, "hidden", False):
+                continue
             options.append(_option_flag(name, default))
         elif default is inspect.Parameter.empty:
             args.append(name)

@@ -31,7 +31,7 @@ class TestCopierYml:
             "python_package_name",
             "include_frontend",
             "github_user",
-            "logto_endpoint",
+            "auth_provider",
         ]
         for var in required_vars:
             assert var in config, f"Missing required variable: {var}"
@@ -45,7 +45,10 @@ class TestCopierYml:
         assert config["app_description"]["type"] == "str"
         assert config["include_frontend"]["type"] == "bool"
         assert config["github_user"]["type"] == "str"
-        assert config["logto_endpoint"]["type"] == "str"
+        assert config["auth_provider"]["type"] == "str"
+        # Removed with Logto sign-in and the static-dashboard variant.
+        for removed in ("logto_endpoint", "platform_domain", "with_auth"):
+            assert removed not in config, f"{removed} should be gone"
 
     def test_subdirectory_set(self):
         """_subdirectory is set to 'template'."""

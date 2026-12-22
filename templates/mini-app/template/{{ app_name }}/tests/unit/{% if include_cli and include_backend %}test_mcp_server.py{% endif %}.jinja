@@ -190,10 +190,6 @@ class TestToolCalls:
             "Error executing tool items_get: misconfigured: no API URL: "
             "run `{{ app_name }} login --api-url URL` or set {{ APP_UPPER }}_API_URL"
         )
-{% else %}        assert first.content[0].text == (
-            "Error executing tool items_get: misconfigured: "
-            "required environment variable {{ APP_UPPER }}_API_URL is not set"
-        )
 {% endif %}        assert not second.is_error
 
     async def test_unsupported_auth_provider_fails_closed(self, monkeypatch):

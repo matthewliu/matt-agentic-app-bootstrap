@@ -30,7 +30,7 @@ def generated_app(tmp_path_factory):
         "--data", "app_description=Integration test application",
         "--data", "include_frontend=false",
         "--data", "github_user=testuser",
-        "--data", "logto_endpoint=https://logto.example.com",
+        "--data", "auth_provider=google",
     ]
     result = subprocess.run(cmd, capture_output=True, text=True, timeout=60)
     assert result.returncode == 0, f"copier copy failed: {result.stderr}"

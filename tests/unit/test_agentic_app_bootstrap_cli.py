@@ -13,6 +13,7 @@ stubbed — its own end-to-end coverage lives in
 from __future__ import annotations
 
 import json
+import os
 
 import pytest
 from typer.testing import CliRunner
@@ -44,22 +45,27 @@ class TestRootCallback:
         assert result.exit_code == 0
         assert "create-app" in result.stdout
 
-    def test_help_shows_admin(self, runner):
+    def test_help_has_no_admin_or_teardown(self, runner):
+        """A11: admin and teardown were removed with Logto sign-in."""
         result = runner.invoke(cli.app, ["--help"])
         assert result.exit_code == 0
-        assert "admin" in result.stdout
+        out = plain(result.stdout)
+        assert "admin" not in out
+        assert "teardown" not in out
+        for command in ("admin", "teardown"):
+            result = runner.invoke(cli.app, [command, "--help"])
+            assert result.exit_code == 2
 
     def test_json_flag_propagates_to_subcommand_ctx(self, runner, monkeypatch):
         """--json on root → ctx.obj['json'] is True in subcommand callback."""
 
         def _spy(slug, **kwargs):
             return {
-                "schema_version": 1,
+                "schema_version": 2,
                 "status": "success",
                 "app_slug": slug,
                 "variant": kwargs.get("variant", "full"),
                 "scaffolded_by": kwargs.get("scaffolded_by", "manual"),
-                "logto": None,
                 "github": None,
                 "railway": None,
                 "completed_steps": [],
@@ -87,17 +93,16 @@ class TestCreateAppFlags:
 
         def _spy(slug, **kwargs):
             progress = kwargs["progress"]
-            progress("[green]✓[/green] Admin keystore unlocked")
+            progress("[green]✓[/green] GitHub repository ready")
             progress("[cyan]→[/cyan] Waiting for Railway to build and deploy...")
             progress("    Railway deployment status: [bold]BUILDING[/bold]")
             progress("    Railway deployment status: [bold]SUCCESS[/bold]")
             return {
-                "schema_version": 1,
+                "schema_version": 2,
                 "status": "success",
                 "app_slug": slug,
                 "variant": "full",
                 "scaffolded_by": "manual",
-                "logto": None,
                 "github": None,
                 "railway": None,
                 "completed_steps": [],
@@ -108,12 +113,12 @@ class TestCreateAppFlags:
         result = runner.invoke(cli.app, ["create-app", "foo", "--no-railway"])
 
         assert result.exit_code == 0
-        assert "Admin keystore unlocked" in result.stderr
+        assert "GitHub repository ready" in result.stderr
         assert "Waiting for Railway to build and deploy" in result.stderr
         progress = plain(result.stderr)
         assert "Railway deployment status: BUILDING" in progress
         assert "Railway deployment status: SUCCESS" in progress
-        assert progress.index("Admin keystore unlocked") < progress.index(
+        assert progress.index("GitHub repository ready") < progress.index(
             "Scaffolded foo"
         )
 
@@ -124,12 +129,11 @@ class TestCreateAppFlags:
         def _spy(slug, **kwargs):
             seen.update(kwargs)
             return {
-                "schema_version": 1,
+                "schema_version": 2,
                 "status": "success",
                 "app_slug": slug,
                 "variant": "full",
                 "scaffolded_by": "manual",
-                "logto": None,
                 "github": None,
                 "railway": None,
                 "completed_steps": [],
@@ -151,12 +155,11 @@ class TestCreateAppFlags:
         def _spy(slug, **kwargs):
             seen.update(kwargs)
             return {
-                "schema_version": 1,
+                "schema_version": 2,
                 "status": "success",
                 "app_slug": slug,
                 "variant": "full",
                 "scaffolded_by": "manual",
-                "logto": None,
                 "github": None,
                 "railway": None,
                 "completed_steps": [],
@@ -181,12 +184,11 @@ class TestCreateAppFlags:
         def _spy(slug, **kwargs):
             seen.update(kwargs)
             return {
-                "schema_version": 1,
+                "schema_version": 2,
                 "status": "success",
                 "app_slug": slug,
                 "variant": kwargs.get("variant", "full"),
                 "scaffolded_by": kwargs.get("scaffolded_by", "manual"),
-                "logto": None,
                 "github": None,
                 "railway": None,
                 "completed_steps": [],
@@ -194,7 +196,6 @@ class TestCreateAppFlags:
             }
 
         monkeypatch.delenv("RAILWAY_WORKSPACE", raising=False)
-        monkeypatch.setattr(cli, "_load_env_files", lambda: None)
         monkeypatch.setattr(orchestrator, "orchestrate_create_app", _spy)
 
         result = runner.invoke(cli.app, ["create-app", "foo", "--dry-run"])
@@ -212,12 +213,11 @@ class TestCreateAppFlags:
         def _spy(slug, **kwargs):
             seen.update(kwargs)
             return {
-                "schema_version": 1,
+                "schema_version": 2,
                 "status": "success",
                 "app_slug": slug,
                 "variant": kwargs.get("variant", "full"),
                 "scaffolded_by": kwargs.get("scaffolded_by", "manual"),
-                "logto": None,
                 "github": None,
                 "railway": None,
                 "completed_steps": [],
@@ -249,13 +249,10 @@ class TestCreateAppFlags:
         result = runner.invoke(cli.app, ["create-app", "--help"])
         assert result.exit_code == 0
         for flag in (
-            "--no-auth",
             "--no-db",
             "--no-frontend",
             "--no-railway",
             "--no-github",
-            "--with-auth",
-            "--with-db",
             "--variant",
             "--dry-run",
             "--api-version",
@@ -265,47 +262,147 @@ class TestCreateAppFlags:
             )
         assert "--no-mobile" not in plain(result.stdout)
 
-    def test_old_no_logto_flag_is_rejected_with_migration_hint(self, runner):
-        """R11: --no-logto removed; reject with a hint suggesting --no-auth."""
-        result = runner.invoke(
-            cli.app, ["create-app", "foo", "--no-logto", "--dry-run"]
-        )
-        assert result.exit_code != 0
-        # Typer/Click parse error puts "No such option" on stderr; we also
-        # want a custom hint somewhere combining --no-auth.
-        combined = (result.stderr or "") + (result.stdout or "")
-        assert "--no-logto" in combined or "no-logto" in combined.lower()
+    def test_help_hides_removed_flags(self, runner):
+        """A11: removed flags stay hidden for one release (D4)."""
+        result = runner.invoke(cli.app, ["create-app", "--help"])
+        assert result.exit_code == 0
+        out = plain(result.stdout)
+        for flag in (
+            "--auth-provider", "--admin-keystore", "--passphrase-fd",
+            "--platform-domain", "--no-logto", "--no-auth", "--with-auth", "--with-db",
+        ):
+            assert flag not in out, flag
 
-    def test_conflicting_no_auth_with_auth_exits_one(self, runner):
-        """Passing both --no-auth and --with-auth ⇒ exit 1 user error."""
+    @pytest.mark.parametrize(
+        "flag",
+        [
+            ["--admin-keystore", "/tmp/ks.json"],
+            ["--passphrase-fd", "3"],
+            ["--platform-domain", "example.com"],
+            ["--no-logto"],
+            ["--no-auth"],
+            ["--with-auth"],
+        ],
+        ids=lambda f: f[0],
+    )
+    def test_removed_flag_exits_one_with_a_json_error(self, runner, monkeypatch, flag):
+        """A9 / D4: each removed flag gives a JSON error that names the flag and
+        the final Logto tag. Nothing runs."""
+        called = []
+        monkeypatch.setattr(
+            orchestrator, "orchestrate_create_app", lambda *a, **k: called.append(1)
+        )
+        monkeypatch.setattr(preflight, "run_preflight", lambda **k: called.append(1))
+        result = runner.invoke(cli.app, ["--json", "create-app", "foo", *flag])
+        assert result.exit_code == 1
+        payload = json.loads(result.stdout)
+        assert payload["error_code"] == "REMOVED_FLAG"
+        assert payload["error_message"].startswith(f"{flag[0]} was removed:")
+        assert orchestrator.FINAL_LOGTO_TAG in payload["error_message"]
+        assert payload["retryable"] is False
+        assert payload["schema_version"] == 2
+        assert called == []
+
+    def test_removed_flag_is_checked_before_the_preflight_run(self, runner, monkeypatch):
+        called = []
+        monkeypatch.setattr(preflight, "run_preflight", lambda **k: called.append(1))
+        result = runner.invoke(
+            cli.app, ["--json", "create-app", "foo", "--preflight", "--no-auth"]
+        )
+        assert result.exit_code == 1
+        assert json.loads(result.stdout)["error_code"] == "REMOVED_FLAG"
+        assert called == []
+
+    def test_auth_provider_logto_exits_logto_removed(self, runner, monkeypatch):
+        called = []
+        monkeypatch.setattr(
+            orchestrator, "orchestrate_create_app", lambda *a, **k: called.append(1)
+        )
         result = runner.invoke(
             cli.app,
-            [
-                "create-app",
-                "foo",
-                "--variant",
-                "static-dashboard",
-                "--no-auth",
-                "--with-auth",
-                "--dry-run",
-            ],
+            ["--json", "create-app", "foo", "--auth-provider", "logto", "--dry-run"],
         )
+        assert result.exit_code == 1
+        payload = json.loads(result.stdout)
+        assert payload["error_code"] == "LOGTO_REMOVED"
+        assert orchestrator.FINAL_LOGTO_TAG in payload["error_message"]
+        assert payload["retryable"] is False
+        assert called == []
+
+    def test_auth_provider_google_is_a_no_op(self, runner, monkeypatch):
+        """A4: the hidden --auth-provider google changes nothing the
+        orchestrator receives."""
+        calls = []
+        monkeypatch.setattr(
+            orchestrator, "orchestrate_create_app",
+            lambda *a, **k: calls.append(k) or {
+                "schema_version": 2, "status": "success", "app_slug": "foo",
+                "variant": "full", "scaffolded_by": "manual",
+            },
+        )
+        plain_run = runner.invoke(cli.app, ["--json", "create-app", "foo"])
+        with_flag = runner.invoke(
+            cli.app, ["--json", "create-app", "foo", "--auth-provider", "google"]
+        )
+        assert plain_run.exit_code == 0, plain_run.stdout
+        assert with_flag.exit_code == 0, with_flag.stdout
+        assert len(calls) == 2
+        assert calls[0] == calls[1]
+
+    def test_auth_provider_google_is_still_accepted(self, runner):
+        result = runner.invoke(
+            cli.app,
+            ["--json", "create-app", "foo", "--auth-provider", "google", "--dry-run"],
+        )
+        assert result.exit_code == 0, result.stdout
+        assert json.loads(result.stdout)["auth"]["provider"] == "google_oidc"
+
+    def test_static_dashboard_variant_exits_variant_removed(self, runner):
+        result = runner.invoke(
+            cli.app,
+            ["--json", "create-app", "foo", "--variant", "static-dashboard", "--dry-run"],
+        )
+        assert result.exit_code == 1
+        payload = json.loads(result.stdout)
+        assert payload["error_code"] == "VARIANT_REMOVED"
+        assert "--variant full" in payload["error_message"]
+        assert payload["retryable"] is False
+
+    def test_with_db_is_accepted_and_has_no_effect(self, runner, monkeypatch):
+        seen: dict[str, object] = {}
+
+        def _spy(slug, **kwargs):
+            seen.update(kwargs)
+            return {
+                "schema_version": 2, "status": "success", "app_slug": slug,
+                "variant": "full", "scaffolded_by": "manual", "completed_steps": [],
+            }
+
+        monkeypatch.setattr(orchestrator, "orchestrate_create_app", _spy)
+        result = runner.invoke(cli.app, ["create-app", "foo", "--with-db"])
+        assert result.exit_code == 0, result.stdout
+        assert seen["with_db"] is True
+        result = runner.invoke(cli.app, ["create-app", "foo", "--with-db", "--no-db"])
         assert result.exit_code == 1
 
     def test_unsupported_api_version_exits_one(self, runner):
-        """R12: --api-version 2 (or anything other than 1) is rejected today."""
-        result = runner.invoke(
-            cli.app,
-            ["create-app", "foo", "--api-version", "2", "--dry-run"],
-        )
-        assert result.exit_code == 1
-
-    def test_api_version_1_accepted(self, runner):
+        """R12/D7: only --api-version 2 exists. Version 1 had the logto blocks."""
         result = runner.invoke(
             cli.app,
             ["--json", "create-app", "foo", "--api-version", "1", "--dry-run"],
         )
+        assert result.exit_code == 1
+        payload = json.loads(result.stdout)
+        assert payload["error_code"] == "UNSUPPORTED_API_VERSION"
+        assert "logto" in payload["error_message"]
+
+    def test_api_version_2_accepted(self, runner):
+        result = runner.invoke(
+            cli.app,
+            ["--json", "create-app", "foo", "--api-version", "2", "--dry-run"],
+        )
         assert result.exit_code == 0
+        assert json.loads(result.stdout)["schema_version"] == 2
 
     def test_dry_run_succeeds_human_mode(self, runner):
         """Pretty (non-JSON) mode still works for the interactive path."""
@@ -329,7 +426,7 @@ class TestCreateAppExitCodes:
         flags can never succeed."""
         result = runner.invoke(
             cli.app,
-            ["--json", "create-app", "foo", "--api-version", "2", "--dry-run"],
+            ["--json", "create-app", "foo", "--api-version", "3", "--dry-run"],
         )
         assert result.exit_code == 1
         payload = json.loads(result.stdout.strip())
@@ -368,6 +465,29 @@ class TestCreateAppPreflightFlag:
         assert result.exit_code == 0
         assert called["orchestrate"] == 0
 
+    @pytest.mark.parametrize(
+        ("pf_result", "exit_code", "status"),
+        [
+            ({"status": "success", "checkpoint": "preflight"}, 0, "success"),
+            ({"status": "failed", "checkpoint": "preflight",
+              "error_code": "PREFLIGHT_RAILWAY_MISSING", "exit_code": 5,
+              "error_message": "`railway` binary not found on PATH."}, 5, "failed"),
+        ],
+        ids=["success", "failure"],
+    )
+    def test_preflight_json_envelope_is_schema_v2(
+        self, runner, monkeypatch, pf_result, exit_code, status
+    ):
+        """A4: the real --preflight envelopes (not a mocked orchestrator
+        envelope) carry schema_version 2."""
+        monkeypatch.setattr(preflight, "run_preflight", lambda **k: pf_result)
+        result = runner.invoke(cli.app, ["--json", "create-app", "foo", "--preflight"])
+        assert result.exit_code == exit_code, result.stdout
+        payload = json.loads(result.stdout)
+        assert payload["schema_version"] == 2
+        assert payload["status"] == status
+        assert "logto" not in json.dumps(payload).lower()
+
     def test_preflight_failure_surfaces_error_code_and_exit(self, runner, monkeypatch):
         monkeypatch.setattr(
             preflight,
@@ -389,8 +509,8 @@ class TestCreateAppPreflightFlag:
 
     def test_preflight_failure_is_not_retryable(self, runner, monkeypatch):
         """Fix 10: the standalone --preflight failure must mirror the
-        orchestrator's retryable=False for the same deterministic (creds/CLI/
-        keystore) failure class — NOT default to retryable=true."""
+        orchestrator's retryable=False for the same deterministic (CLI login)
+        failure class — NOT default to retryable=true."""
         monkeypatch.setattr(
             preflight,
             "run_preflight",
@@ -418,7 +538,7 @@ class TestCreateAppPreflightFlag:
         monkeypatch.setattr(preflight, "run_preflight", _capture)
         result = runner.invoke(
             cli.app,
-            # The legacy Railway flags select Logto, which has no frontend.
+            # The legacy Railway flags select the Railway target.
             ["create-app", "foo", "--preflight", "--no-railway", "--no-github", "--no-frontend"],
         )
         assert result.exit_code == 0
@@ -436,19 +556,17 @@ class TestDeployTargetResolution:
         def _spy(slug, **kwargs):
             seen.update(kwargs)
             return {
-                "schema_version": 1,
+                "schema_version": 2,
                 "status": "success",
                 "app_slug": slug,
                 "variant": kwargs.get("variant", "full"),
                 "scaffolded_by": "manual",
-                "logto": None,
                 "github": None,
                 "railway": None,
                 "completed_steps": [],
             }
 
         monkeypatch.delenv("RAILWAY_WORKSPACE", raising=False)
-        monkeypatch.setattr(cli, "_load_env_files", lambda: None)
         monkeypatch.setattr(orchestrator, "orchestrate_create_app", _spy)
         return seen
 
@@ -457,8 +575,7 @@ class TestDeployTargetResolution:
         assert result.exit_code == 0, result.stderr
         assert seen["deploy_target"] == "render"
         assert seen["with_deploy"] is True
-        assert seen["auth_provider"] == "google"
-        assert seen["with_logto"] is False
+        assert "auth_provider" not in seen
 
     def test_no_railway_alone_resolves_to_railway(self, runner, seen):
         result = runner.invoke(cli.app, ["create-app", "foo", "--no-railway"])
@@ -473,7 +590,9 @@ class TestDeployTargetResolution:
         assert result.exit_code == 0, result.stderr
         assert seen["deploy_target"] == "railway"
         assert seen["railway_workspace"] == "x"
-        assert seen["with_logto"] is True
+        # --railway-workspace alone used to select Logto; now no sign-in
+        # choice reaches the orchestrator at all.
+        assert not {"auth_provider", "with_logto", "with_auth"} & set(seen)
 
     def test_explicit_railway_target(self, runner, seen):
         result = runner.invoke(
@@ -481,18 +600,6 @@ class TestDeployTargetResolution:
         )
         assert result.exit_code == 0, result.stderr
         assert seen["deploy_target"] == "railway"
-        assert seen["auth_provider"] == "google"
-        assert seen["with_logto"] is False
-
-    @pytest.mark.parametrize("target", ["render", "railway"])
-    def test_explicit_logto_with_either_target(self, runner, seen, target):
-        result = runner.invoke(
-            cli.app, ["create-app", "foo", "--deploy-target", target, "--auth-provider", "logto"]
-        )
-        assert result.exit_code == 0, result.stderr
-        assert seen["auth_provider"] == "logto"
-        assert seen["deploy_target"] == target
-        assert seen["with_logto"] is (target == "railway")
 
     def test_exported_railway_workspace_does_not_select_railway(
         self, runner, seen, monkeypatch
@@ -513,23 +620,20 @@ class TestDeployTargetResolution:
         assert seen["deploy_target"] == "render"
 
     def test_dotenv_railway_workspace_does_not_select_railway(
-        self, runner, seen, monkeypatch
+        self, runner, seen, monkeypatch, tmp_path
     ):
-        monkeypatch.setattr(
-            cli,
-            "_load_env_files",
-            lambda: monkeypatch.setenv("RAILWAY_WORKSPACE", "from-dotenv"),
-        )
+        (tmp_path / ".env").write_text("RAILWAY_WORKSPACE=from-dotenv\n")
+        monkeypatch.chdir(tmp_path)
         result = runner.invoke(cli.app, ["create-app", "foo"])
         assert result.exit_code == 0, result.stderr
         assert seen["deploy_target"] == "render"
+        assert "RAILWAY_WORKSPACE" not in os.environ
 
     @pytest.mark.parametrize(
         "extra",
         [
             ["--no-railway"],
             ["--railway-workspace", "x"],
-            ["--variant", "static-dashboard", "--with-auth"],
         ],
     )
     def test_render_target_conflicts_are_usage_errors(self, runner, seen, extra):
@@ -537,21 +641,13 @@ class TestDeployTargetResolution:
             cli.app,
             ["--json", "create-app", "foo", "--deploy-target", "render", *extra],
         )
-        # Exit 1 is the R4 bad-flag user error; exit 2 means auth/keystore.
+        # Exit 1 is the R4 bad-flag user error; exit 2 means a login failed.
         assert result.exit_code == 1
         assert seen == {}
         payload = json.loads(result.stdout)
         assert payload["error_code"] == "DEPLOY_TARGET_CONFLICT"
         assert payload["exit_code"] == 1
         assert payload["retryable"] is False
-
-    def test_with_auth_on_default_render_target_is_usage_error(self, runner, seen):
-        result = runner.invoke(
-            cli.app,
-            ["create-app", "foo", "--variant", "static-dashboard", "--with-auth"],
-        )
-        assert result.exit_code == 1
-        assert seen == {}
 
     def test_invalid_target_value_is_usage_error(self, runner, seen):
         result = runner.invoke(
@@ -580,13 +676,13 @@ class TestDeployTargetResolution:
         assert seen["output_dir"] is None
 
     @staticmethod
-    def _write_state(app_root, deploy_target):
+    def _write_state(app_root, deploy_target, auth_provider="google", variant="full"):
         app_dir = app_root / "foo"
         app_dir.mkdir(parents=True)
         payload = {
             "schema_version": 1,
             "app_slug": "foo",
-            "variant": "full",
+            "variant": variant,
             "scaffolded_by": "manual",
             "created_at": "2026-11-01T00:00:00Z",
             "checkpoints": {"template": True},
@@ -597,33 +693,162 @@ class TestDeployTargetResolution:
         }
         if deploy_target is not None:
             payload["deploy_target"] = deploy_target
+        if auth_provider is not None:
+            payload["auth_provider"] = auth_provider
         (app_dir / ".bootstrap-state.json").write_text(json.dumps(payload))
 
     def test_bare_resume_of_legacy_railway_state_resolves_to_railway(
         self, runner, seen, tmp_path
     ):
-        # A state file written before the deploy_target field loads as railway.
+        # A state file with no deploy_target field loads as railway. It records
+        # auth_provider google so the Logto refusal does not apply; a real file
+        # that old has no auth_provider either, and
+        # test_logto_resume_is_refused_before_any_mode_and_keeps_state covers it.
         self._write_state(tmp_path, None)
         result = runner.invoke(
             cli.app, ["create-app", "foo", "--resume", "--output-dir", str(tmp_path)]
         )
         assert result.exit_code == 0, result.stderr
         assert seen["deploy_target"] == "railway"
-        assert seen["with_logto"] is True
 
-    def test_bare_resume_keeps_the_recorded_provider(self, runner, seen, tmp_path):
-        self._write_state(tmp_path, "railway")
-        path = tmp_path / "foo" / ".bootstrap-state.json"
-        state = json.loads(path.read_text())
-        state["auth_provider"] = "google"
-        path.write_text(json.dumps(state))
+    def test_resume_of_a_logto_run_reports_logto_removed(
+        self, runner, monkeypatch, tmp_path
+    ):
+        """The real orchestrator refuses a state file from a Logto run before
+        preflight, with a JSON error that names the final Logto tag."""
+        called = []
+        monkeypatch.setattr(preflight, "run_preflight", lambda **_: called.append(1))
+        self._write_state(tmp_path, "railway", auth_provider="logto")
+        result = runner.invoke(
+            cli.app,
+            ["--json", "create-app", "foo", "--resume", "--output-dir", str(tmp_path)],
+        )
+        assert result.exit_code == 1, result.stdout
+        payload = json.loads(result.stdout)
+        assert payload["error_code"] == "LOGTO_REMOVED"
+        assert payload["retryable"] is False
+        assert called == []
+
+    @pytest.mark.parametrize("mode", [[], ["--dry-run"], ["--preflight"]],
+                             ids=["run", "dry-run", "preflight"])
+    @pytest.mark.parametrize(
+        ("deploy_target", "auth_provider"),
+        [("railway", "logto"), ("railway", None), ("render", "logto")],
+        ids=["recorded-logto", "inferred-old-railway", "render-logto"],
+    )
+    def test_logto_resume_is_refused_before_any_mode_and_keeps_state(
+        self, runner, monkeypatch, tmp_path, mode, deploy_target, auth_provider
+    ):
+        """A1: an explicit or inferred Logto run is refused before --dry-run,
+        --preflight, or a real run. Nothing runs and the state file stays."""
+        called = []
+        monkeypatch.setattr(preflight, "run_preflight", lambda **_: called.append("pf"))
+        monkeypatch.setattr(
+            orchestrator, "orchestrate_create_app", lambda *a, **k: called.append("run")
+        )
+        self._write_state(tmp_path, deploy_target, auth_provider=auth_provider)
+        state_path = tmp_path / "foo" / ".bootstrap-state.json"
+        before = state_path.read_bytes()
+        result = runner.invoke(
+            cli.app,
+            ["--json", "create-app", "foo", "--resume",
+             "--output-dir", str(tmp_path), *mode],
+        )
+        assert result.exit_code == 1, result.stdout
+        payload = json.loads(result.stdout)
+        assert payload["error_code"] == "LOGTO_REMOVED"
+        assert payload["schema_version"] == 2
+        assert orchestrator.FINAL_LOGTO_TAG in payload["error_message"]
+        self._assert_resume_refusal(payload, state_path, railway=deploy_target != "render")
+        assert called == []
+        assert state_path.read_bytes() == before
+        assert sorted(p.name for p in (tmp_path / "foo").iterdir()) == [
+            ".bootstrap-state.json"
+        ]
+
+    @staticmethod
+    def _assert_resume_refusal(payload, state_path, *, railway):
+        # Same envelope as the orchestrator's refusal: the resume checkpoint,
+        # the steps the run completed, and the state file path.
+        assert payload["checkpoint"] == "resume"
+        assert payload["completed_steps"] == ["template"]
+        assert payload["retryable"] is False
+        assert str(state_path) in payload["error_message"]
+        assert (
+            orchestrator.RAILWAY_MANUAL_DELETE_HINT in payload["error_message"]
+        ) is railway
+
+    @pytest.mark.parametrize(
+        "mode",
+        [[], ["--dry-run"], ["--preflight"], ["--variant", "full"]],
+        ids=["run", "dry-run", "preflight", "variant-full"],
+    )
+    @pytest.mark.parametrize(
+        ("deploy_target", "auth_provider"),
+        [("render", "google"), ("render", None), ("railway", "google")],
+        ids=["render-google", "render-no-provider", "railway-google"],
+    )
+    def test_static_dashboard_resume_is_refused_and_keeps_state(
+        self, runner, monkeypatch, tmp_path, mode, deploy_target, auth_provider
+    ):
+        """D2: a resumed static-dashboard run would continue as variant full and
+        render a backend over the app. It is refused before every mode, and
+        the state file does not change."""
+        called = []
+        monkeypatch.setattr(preflight, "run_preflight", lambda **_: called.append("pf"))
+        monkeypatch.setattr(
+            orchestrator, "orchestrate_create_app", lambda *a, **k: called.append("run")
+        )
+        self._write_state(
+            tmp_path, deploy_target, auth_provider=auth_provider,
+            variant="static-dashboard",
+        )
+        state_path = tmp_path / "foo" / ".bootstrap-state.json"
+        before = state_path.read_bytes()
+        result = runner.invoke(
+            cli.app,
+            ["--json", "create-app", "foo", "--resume",
+             "--output-dir", str(tmp_path), *mode],
+        )
+        assert result.exit_code == 1, result.stdout
+        payload = json.loads(result.stdout)
+        assert payload["error_code"] == "VARIANT_REMOVED"
+        assert payload["schema_version"] == 2
+        assert payload["variant"] == "static-dashboard"
+        self._assert_resume_refusal(payload, state_path, railway=deploy_target == "railway")
+        assert called == []
+        assert state_path.read_bytes() == before
+
+    def test_render_resume_with_no_auth_provider_is_not_refused(
+        self, runner, seen, tmp_path
+    ):
+        # Render runs always used Google sign-in, so an old Render state file
+        # with no auth_provider resumes.
+        self._write_state(tmp_path, "render", auth_provider=None)
         result = runner.invoke(
             cli.app, ["create-app", "foo", "--resume", "--output-dir", str(tmp_path)]
         )
-
         assert result.exit_code == 0, result.stderr
-        assert seen["auth_provider"] == "google"
-        assert seen["with_logto"] is False
+        assert seen["deploy_target"] == "render"
+
+    @pytest.mark.parametrize("mode", [[], ["--dry-run"], ["--preflight"]],
+                             ids=["run", "dry-run", "preflight"])
+    def test_unknown_variant_is_refused_in_every_mode(
+        self, runner, monkeypatch, mode
+    ):
+        called = []
+        monkeypatch.setattr(preflight, "run_preflight", lambda **_: called.append("pf"))
+        monkeypatch.setattr(
+            orchestrator, "orchestrate_create_app", lambda *a, **k: called.append("run")
+        )
+        result = runner.invoke(
+            cli.app, ["--json", "create-app", "foo", "--variant", "bogus", *mode]
+        )
+        assert result.exit_code == 1, result.stdout
+        payload = json.loads(result.stdout)
+        assert payload["error_code"] == "INVALID_VARIANT"
+        assert payload["retryable"] is False
+        assert called == []
 
     def test_bare_resume_of_render_state_resolves_to_render(
         self, runner, seen, tmp_path
@@ -650,7 +875,6 @@ class TestDeployTargetResolution:
         # The real orchestrator runs here. Preflight is stubbed so no live
         # check can run.
         monkeypatch.delenv("RAILWAY_WORKSPACE", raising=False)
-        monkeypatch.setattr(cli, "_load_env_files", lambda: None)
         monkeypatch.setattr(
             preflight,
             "run_preflight",
@@ -680,13 +904,12 @@ class TestDeployTargetResolution:
 
         def _spy(slug, **kwargs):
             return {
-                "schema_version": 1,
+                "schema_version": 2,
                 "status": "success",
                 "app_slug": slug,
                 "variant": "full",
                 "scaffolded_by": "manual",
                 "deploy_target": "render",
-                "logto": None,
                 "github": None,
                 "railway": None,
                 "render": {"blueprint_url": url, "next_step": "Open the link."},
@@ -694,7 +917,6 @@ class TestDeployTargetResolution:
                 "completed_steps": [],
             }
 
-        monkeypatch.setattr(cli, "_load_env_files", lambda: None)
         monkeypatch.setattr(orchestrator, "orchestrate_create_app", _spy)
         result = runner.invoke(cli.app, ["create-app", "foo"])
         assert result.exit_code == 0, result.stderr
@@ -705,13 +927,12 @@ class TestDeployTargetResolution:
     def test_human_mode_prints_next_step_without_repo(self, runner, monkeypatch):
         def _spy(slug, **kwargs):
             return {
-                "schema_version": 1,
+                "schema_version": 2,
                 "status": "success",
                 "app_slug": slug,
                 "variant": "full",
                 "scaffolded_by": "manual",
                 "deploy_target": "render",
-                "logto": None,
                 "github": None,
                 "railway": None,
                 "render": {"blueprint_url": None, "next_step": "Push the repo first."},
@@ -719,7 +940,6 @@ class TestDeployTargetResolution:
                 "completed_steps": [],
             }
 
-        monkeypatch.setattr(cli, "_load_env_files", lambda: None)
         monkeypatch.setattr(orchestrator, "orchestrate_create_app", _spy)
         result = runner.invoke(cli.app, ["create-app", "foo", "--no-github"])
         assert result.exit_code == 0, result.stderr
@@ -738,7 +958,6 @@ class TestPreflightDeployTarget:
             return {"status": "success", "checkpoint": "preflight"}
 
         monkeypatch.delenv("RAILWAY_WORKSPACE", raising=False)
-        monkeypatch.setattr(cli, "_load_env_files", lambda: None)
         monkeypatch.setattr(preflight, "run_preflight", _capture)
         return captured
 
@@ -747,7 +966,6 @@ class TestPreflightDeployTarget:
         assert result.exit_code == 0, result.stderr
         assert captured["deploy_target"] == "render"
         assert captured["with_deploy"] is True
-        assert captured["with_logto"] is False
         assert captured["railway_workspace"] is None
 
     def test_resume_preflight_uses_the_recorded_workspace(
@@ -781,12 +999,11 @@ class TestPreflightDeployTarget:
     def test_preflight_railway_workspace_selects_railway(self, runner, captured):
         result = runner.invoke(
             cli.app,
-            # The legacy Railway flags select Logto, which has no frontend.
+            # The legacy Railway flags select the Railway target.
             ["create-app", "foo", "--preflight", "--railway-workspace", "x", "--no-frontend"],
         )
         assert result.exit_code == 0, result.stderr
         assert captured["deploy_target"] == "railway"
-        assert captured["with_logto"] is True
         assert captured["railway_workspace"] == "x"
 
     def test_preflight_render_conflict_is_usage_error(self, runner, captured):
@@ -796,219 +1013,3 @@ class TestPreflightDeployTarget:
         )
         assert result.exit_code == 1
         assert captured == {}
-
-
-# ---------------------------------------------------------------------------
-# teardown — U8 manual escape hatch. Confirmation is enforced at the CLI via
-# typer.confirm unless --yes. The orchestration (teardown_app) is stubbed;
-# its own coverage lives in test_bootstrap_teardown.py.
-# ---------------------------------------------------------------------------
-
-
-class TestTeardownCommand:
-    @pytest.fixture(autouse=True)
-    def _mock_keystore(self, monkeypatch):
-        # teardown_cmd now decrypts the admin keystore for a live management
-        # credential (cold-cache fix). Mock the chain so command-flow tests
-        # don't hit getpass or require a real keystore file.
-        monkeypatch.setattr(
-            cli.keystore, "resolve_keystore_path", lambda o: "/fake/ks.json"
-        )
-        monkeypatch.setattr(cli.keystore, "load_keystore", lambda p: {"fake": True})
-        monkeypatch.setattr(cli.keystore, "read_passphrase", lambda fd: "pw")
-        monkeypatch.setattr(
-            cli.keystore, "decrypt_credential", lambda env, pw: bytearray(b"cred")
-        )
-        # Never load the developer's real ./.env.
-        monkeypatch.setattr(cli, "_load_env_files", lambda: None)
-
-    def test_teardown_loads_env_files_before_the_keystore(self, runner, monkeypatch):
-        """teardown needs LOGTO_ENDPOINT and LOGTO_M2M_APP_ID, which the
-        README puts in .env."""
-        from agentic_app_bootstrap.bootstrap import teardown as teardown_mod
-
-        order: list[str] = []
-        monkeypatch.setattr(cli, "_load_env_files", lambda: order.append("env"))
-        monkeypatch.setattr(
-            cli.keystore,
-            "resolve_keystore_path",
-            lambda o: order.append("keystore") or "/fake/ks.json",
-        )
-        monkeypatch.setattr(
-            teardown_mod,
-            "teardown_app",
-            lambda slug, **kw: order.append("teardown") or self._summary(slug),
-        )
-        result = runner.invoke(cli.app, ["--json", "teardown", "foo", "--yes"])
-        assert result.exit_code == 0
-        assert order == ["env", "keystore", "teardown"]
-
-    def _summary(self, slug="foo"):
-        return {
-            "schema_version": 1,
-            "status": "success",
-            "app_slug": slug,
-            "variant": "full",
-            "scaffolded_by": "manual",
-            "teardown": {
-                "deleted": ["logto_spa_client_id"],
-                "already_absent": [],
-                "skipped_admin": [],
-                "preserved": ["github_repo_url"],
-                "aborted": False,
-            },
-            "dry_run": False,
-        }
-
-    def test_help_lists_teardown(self, runner):
-        result = runner.invoke(cli.app, ["--help"])
-        assert result.exit_code == 0
-        assert "teardown" in result.stdout
-
-    def test_yes_flag_skips_prompt_and_runs(self, runner, monkeypatch):
-        from agentic_app_bootstrap.bootstrap import teardown as teardown_mod
-
-        captured = {}
-
-        def _spy(slug, **kwargs):
-            captured["slug"] = slug
-            captured["assume_yes"] = kwargs.get("assume_yes")
-            return self._summary(slug)
-
-        monkeypatch.setattr(teardown_mod, "teardown_app", _spy)
-        result = runner.invoke(cli.app, ["--json", "teardown", "foo", "--yes"])
-        assert result.exit_code == 0
-        assert captured["slug"] == "foo"
-        assert captured["assume_yes"] is True
-        payload = json.loads(result.stdout.strip())
-        assert payload["status"] == "success"
-
-    def test_declined_prompt_aborts_and_deletes_nothing(self, runner, monkeypatch):
-        from agentic_app_bootstrap.bootstrap import teardown as teardown_mod
-
-        called = {"n": 0}
-
-        def _spy(slug, **kwargs):
-            called["n"] += 1
-            return self._summary(slug)
-
-        monkeypatch.setattr(teardown_mod, "teardown_app", _spy)
-        # Answer "n" to the confirmation prompt.
-        result = runner.invoke(cli.app, ["teardown", "foo"], input="n\n")
-        assert result.exit_code != 0
-        # teardown_app must never have been invoked → zero deletes.
-        assert called["n"] == 0
-
-    def test_accepted_prompt_runs(self, runner, monkeypatch):
-        from agentic_app_bootstrap.bootstrap import teardown as teardown_mod
-
-        called = {"n": 0}
-
-        def _spy(slug, **kwargs):
-            called["n"] += 1
-            return self._summary(slug)
-
-        monkeypatch.setattr(teardown_mod, "teardown_app", _spy)
-        result = runner.invoke(cli.app, ["teardown", "foo"], input="y\n")
-        assert result.exit_code == 0
-        assert called["n"] == 1
-
-    def test_failed_teardown_status_exits_nonzero(self, runner, monkeypatch):
-        """Finding 2b: when teardown_app reports status 'failed' (a delete
-        raised, or the admin guard refused), the CLI must exit NON-ZERO so
-        --json and human callers both see the failure — not a false success."""
-        from agentic_app_bootstrap.bootstrap import teardown as teardown_mod
-
-        def _spy(slug, **kwargs):
-            summary = self._summary(slug)
-            summary["status"] = "failed"
-            summary["teardown"]["failed"] = ["railway_project_id"]
-            return summary
-
-        monkeypatch.setattr(teardown_mod, "teardown_app", _spy)
-        result = runner.invoke(cli.app, ["--json", "teardown", "foo", "--yes"])
-        assert result.exit_code != 0
-        payload = json.loads(result.stdout.strip())
-        assert payload["exit_code"] != 0
-
-    def test_successful_teardown_exits_zero(self, runner, monkeypatch):
-        from agentic_app_bootstrap.bootstrap import teardown as teardown_mod
-
-        monkeypatch.setattr(
-            teardown_mod, "teardown_app", lambda slug, **kw: self._summary(slug)
-        )
-        result = runner.invoke(cli.app, ["--json", "teardown", "foo", "--yes"])
-        assert result.exit_code == 0
-
-    def test_json_without_yes_emits_confirmation_required_envelope(
-        self, runner, monkeypatch
-    ):
-        """Fix 11: in --json (non-interactive) mode, teardown without --yes must
-        NOT print an interactive prompt / bare 'Aborted.' — it must emit a
-        parseable JSON CONFIRMATION_REQUIRED failure and never call
-        teardown_app."""
-        from agentic_app_bootstrap.bootstrap import teardown as teardown_mod
-
-        called = {"n": 0}
-
-        def _spy(slug, **kwargs):
-            called["n"] += 1
-            return self._summary(slug)
-
-        monkeypatch.setattr(teardown_mod, "teardown_app", _spy)
-        result = runner.invoke(cli.app, ["--json", "teardown", "foo"])
-        assert result.exit_code != 0
-        assert called["n"] == 0
-        assert "Aborted." not in (result.stdout or "")
-        payload = json.loads(result.stdout.strip())
-        assert payload["error_code"] == "CONFIRMATION_REQUIRED"
-        assert payload["retryable"] is False
-
-    def test_failed_teardown_json_preserves_per_resource_summary(
-        self, runner, monkeypatch
-    ):
-        """Fix 23: a partial-failure teardown's --json output must still carry
-        the per-resource teardown sub-block (deleted / already_absent /
-        skipped_admin / preserved / failed) so an operator/agent sees what was
-        and wasn't deleted — not just a bare error envelope."""
-        from agentic_app_bootstrap.bootstrap import teardown as teardown_mod
-
-        def _spy(slug, **kwargs):
-            summary = self._summary(slug)
-            summary["status"] = "failed"
-            summary["teardown"]["deleted"] = ["logto_spa_client_id"]
-            summary["teardown"]["already_absent"] = ["logto_user_sub"]
-            summary["teardown"]["failed"] = ["railway_project_id"]
-            return summary
-
-        monkeypatch.setattr(teardown_mod, "teardown_app", _spy)
-        result = runner.invoke(cli.app, ["--json", "teardown", "foo", "--yes"])
-        assert result.exit_code != 0
-        payload = json.loads(result.stdout.strip())
-        td = payload["teardown"]
-        assert td["deleted"] == ["logto_spa_client_id"]
-        assert td["already_absent"] == ["logto_user_sub"]
-        assert td["failed"] == ["railway_project_id"]
-        assert td["preserved"] == ["github_repo_url"]
-
-    def test_traversal_slug_rejected_before_teardown(self, runner, monkeypatch):
-        """Fix 2: a path-traversal slug is rejected (exit 1) and teardown_app
-        is never reached — no filesystem/delete activity on a DESTRUCTIVE cmd."""
-        from agentic_app_bootstrap.bootstrap import teardown as teardown_mod
-
-        called = {"n": 0}
-
-        def _spy(slug, **kwargs):
-            called["n"] += 1
-            return self._summary(slug)
-
-        monkeypatch.setattr(teardown_mod, "teardown_app", _spy)
-        # --yes would otherwise skip the confirmation prompt that might reveal
-        # the traversal; validation must happen regardless.
-        result = runner.invoke(
-            cli.app, ["--json", "teardown", "../../evil", "--yes"]
-        )
-        assert result.exit_code == 1
-        assert called["n"] == 0
-        payload = json.loads(result.stdout.strip())
-        assert payload["error_code"] == "INVALID_SLUG"

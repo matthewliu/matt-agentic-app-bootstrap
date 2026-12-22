@@ -1,9 +1,8 @@
 """Preflight credential validation for ``agentic-app-bootstrap create-app`` (§R6 / SC4).
 
-Before the orchestrator touches ANY external system (keystore decrypt,
-Logto, GitHub, Railway), :func:`run_preflight` verifies that every
-credential, CLI login, token, and the admin keystore file are present and
-usable. A run with a stale or missing credential is refused *up front* —
+Before the orchestrator touches ANY external system (GitHub, Render,
+Railway), :func:`run_preflight` verifies that every CLI login this run needs
+is present and usable. A run with a stale or missing credential is refused *up front* —
 nothing gets created, so the failure is structural (``retryable=False``
 when the orchestrator turns it into a §R3 :class:`FailureEnvelope`).
 
@@ -18,9 +17,6 @@ Checks (each gated on the same opt-out flags the orchestrator honours):
     ``render whoami`` OK + ``render workspace current`` returns a workspace.
     The Railway checks are skipped for this target. With deploy disabled,
     neither the Render nor the Railway checks run.
-  - ``--auth`` (Logto, default on): ``LOGTO_M2M_APP_ID`` (or an explicit
-    ``admin_app_id``) + a Logto endpoint present, and the admin keystore
-    file exists and is readable.
 
 This module is pure validation — no side effects, no secret material read.
 Binary presence uses :func:`shutil.which`; auth is a bounded
@@ -34,25 +30,21 @@ CLI's ``--preflight`` flag) can branch:
   - ``PREFLIGHT_GH_MISSING`` / ``PREFLIGHT_GH_AUTH_FAILED``
   - ``PREFLIGHT_RAILWAY_MISSING`` / ``PREFLIGHT_RAILWAY_AUTH_FAILED``
   - ``PREFLIGHT_RAILWAY_WORKSPACE_REQUIRED``
-  - ``PREFLIGHT_ENV_MISSING``
-  - ``PREFLIGHT_KEYSTORE_MISSING``
   - ``RENDER_CLI_MISSING`` / ``RENDER_AUTH_FAILED`` (and any other
     :mod:`agentic_app_bootstrap.bootstrap.render` code, passed through unchanged)
 
-Exit codes mirror §R4: ``2`` (auth) for login/keystore failures, ``5``
-(misconfig) for a missing binary, token, or env var.
+Exit codes mirror §R4: ``2`` (auth) for login failures, ``5``
+(misconfig) for a missing binary or workspace.
 """
 
 from __future__ import annotations
 
 import json
-import os
 import shutil
 import subprocess
-from pathlib import Path
 from typing import Any, Literal
 
-from agentic_app_bootstrap.bootstrap import keystore, railway, render
+from agentic_app_bootstrap.bootstrap import railway, render
 
 #: Bounded timeout for the auth-status subprocess calls (seconds). These are
 #: local metadata reads for ``gh`` / ``railway`` — a few seconds is plenty.
@@ -62,12 +54,6 @@ DEFAULT_TIMEOUT = 15
 EXIT_AUTH = 2
 EXIT_MISCONFIG = 5
 
-#: Env var carrying the Logto endpoint (see ``.env.example`` / ``admin.py``).
-ENV_LOGTO_ENDPOINT = "LOGTO_ENDPOINT"
-#: Env var carrying the bootstrap admin M2M app id.
-ENV_LOGTO_M2M_APP_ID = "LOGTO_M2M_APP_ID"
-#: Env var carrying the domain of the Logto API identifiers.
-ENV_PLATFORM_DOMAIN = "PLATFORM_DOMAIN"
 
 
 def _pass() -> dict[str, Any]:
@@ -170,14 +156,9 @@ def run_preflight(
     railway_workspace: str | None = None,
     railway_project_known: bool = False,
     with_github: bool = True,
-    with_logto: bool = True,
-    keystore_path: Path | None = None,
-    logto_endpoint: str | None = None,
-    platform_domain: str | None = None,
-    admin_app_id: str | None = None,
     timeout: int = DEFAULT_TIMEOUT,
 ) -> dict[str, Any]:
-    """Validate every credential/CLI/token/keystore that this run needs.
+    """Validate every CLI login that this run needs.
 
     Returns ``{"status": "success", ...}`` if everything the run will use is
     present and usable, otherwise a structured failure dict (see module
@@ -203,23 +184,6 @@ def run_preflight(
         needed and the workspace check is skipped.
       with_github: When False (``--no-github``), skip the gh binary + auth
         checks.
-      with_logto: When False (``--no-auth``), skip the Logto env + keystore
-        checks.
-      keystore_path: Explicit admin-keystore path. ``None`` ⇒ R7 precedence
-        via :func:`keystore.resolve_keystore_path`.
-      logto_endpoint: Explicit Logto endpoint. ``None`` ⇒ look for the
-        ``LOGTO_ENDPOINT`` env var, else derive ``https://auth.<platform_domain>``
-        (the SAME default the orchestrator uses at every use site). Preflight
-        must not be *stricter* than the orchestrator: a run driven purely by
-        ``--platform-domain`` (no ``LOGTO_ENDPOINT`` set) is valid and must not
-        be rejected up front.
-      platform_domain: Domain of the Logto API identifiers
-        (``https://<slug>.<platform_domain>/api``). It also gives the derived
-        endpoint when neither ``logto_endpoint`` nor ``LOGTO_ENDPOINT`` is set.
-        ``None`` ⇒ the ``PLATFORM_DOMAIN`` env var. There is no built-in
-        domain, so a Logto run without one fails here.
-      admin_app_id: Explicit bootstrap admin M2M app id. ``None`` ⇒ look for
-        the ``LOGTO_M2M_APP_ID`` env var.
       timeout: Per-subprocess auth-check timeout in seconds.
     """
     # --- GitHub: binary + auth ---------------------------------------
@@ -290,63 +254,5 @@ def run_preflight(
                         + ", ".join(names)
                     ),
                 )
-
-    # --- Logto: env + keystore ---------------------------------------
-    if with_logto:
-        # Admin app id: explicit param wins, else the env var must be set.
-        resolved_admin_id = (
-            admin_app_id
-            if admin_app_id
-            else os.environ.get(ENV_LOGTO_M2M_APP_ID)
-        )
-        if not resolved_admin_id:
-            return _fail(
-                error_code="PREFLIGHT_ENV_MISSING",
-                exit_code=EXIT_MISCONFIG,
-                message=(
-                    f"{ENV_LOGTO_M2M_APP_ID} is not set (and no --admin-app-id given). "
-                    "Set it in the bootstrap checkout's .env file or export it."
-                ),
-            )
-        # Logto API identifiers are https://<slug>.<platform_domain>/api.
-        # There is no built-in domain: each operator names their own.
-        if not ((platform_domain or "").strip() or os.environ.get(ENV_PLATFORM_DOMAIN, "").strip()):
-            return _fail(
-                error_code="PREFLIGHT_ENV_MISSING",
-                exit_code=EXIT_MISCONFIG,
-                message=(
-                    "Logto sign-in needs a platform domain for its API "
-                    "identifiers. Pass --platform-domain <domain>, or set "
-                    f"{ENV_PLATFORM_DOMAIN} in .env."
-                ),
-            )
-        # Logto endpoint: explicit param wins, else the env var, else the
-        # derived default `https://auth.<platform_domain>` — the SAME resolution
-        # every orchestrator use site performs. Preflight must never be
-        # stricter than the run it gates, so a `--platform-domain`-only run
-        # (no LOGTO_ENDPOINT set) is valid. The domain check above means that
-        # resolution can never be empty, so there is no endpoint-missing branch.
-        #
-        # Admin keystore must exist and be readable — but we DO NOT decrypt.
-        resolved_ks = (
-            Path(keystore_path)
-            if keystore_path
-            else keystore.resolve_keystore_path(None)
-        )
-        if not resolved_ks.exists():
-            return _fail(
-                error_code="PREFLIGHT_KEYSTORE_MISSING",
-                exit_code=EXIT_AUTH,
-                message=f"admin keystore not found at {resolved_ks}.",
-            )
-        try:
-            with resolved_ks.open("rb"):
-                pass
-        except OSError as exc:
-            return _fail(
-                error_code="PREFLIGHT_KEYSTORE_MISSING",
-                exit_code=EXIT_AUTH,
-                message=f"admin keystore at {resolved_ks} is not readable: {exc}",
-            )
 
     return {**_pass(), **render_workspace}

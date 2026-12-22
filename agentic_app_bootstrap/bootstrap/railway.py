@@ -88,22 +88,10 @@ def _classify_railway_error(stderr: str) -> str:
     return "RAILWAY_CLI_ERROR"
 
 
-def _is_project_absent(stderr: str) -> bool:
-    """Conservative detection of an already-deleted / nonexistent project.
-
-    Only clear "not found" / "does not exist" stderr counts — genuine
-    auth/other failures must still surface as errors (Fix #17). This mirrors
-    the Logto deletes' ``allow_missing`` tolerance so re-running teardown
-    after the project is already gone is a no-op success, not a false failure.
-    """
-    lower = stderr.lower()
-    return "not found" in lower or "does not exist" in lower or "doesn't exist" in lower
-
-
 def _is_service_present(stderr: str) -> bool:
     """Conservative detection of a service that already exists.
 
-    Mirrors :func:`_is_project_absent`: only a clear "already exists" / "already
+    Only a clear "already exists" / "already
     in use" stderr counts so a re-run / resume can ADOPT the existing service
     (create-service is idempotent) instead of failing. Genuine auth/other errors
     must still surface as failures.
@@ -453,9 +441,8 @@ def create_railway_service(
     it. This is the missing create-service step.
 
     Idempotent: a service that already exists (re-run / resume) is tolerated as a
-    success flagged ``adopted`` — mirroring :func:`delete_project`'s
-    already-absent handling — so a resume never fails on a service the first run
-    already made.
+    success flagged ``adopted``, so a resume never fails on a service the first
+    run already made.
 
     Parameters
     ----------
@@ -975,88 +962,6 @@ def wait_for_deployment(
 
         if poll_interval > 0:
             time.sleep(min(poll_interval, max(0, deadline - time.monotonic())))
-
-
-def delete_project(
-    project_id: str | None = None,
-    name: str | None = None,
-    timeout: int = DEFAULT_TIMEOUT,
-    cwd: str | Path | None = None,
-) -> dict[str, Any]:
-    """Delete a Railway project via ``railway delete --project <id> --yes --json``.
-
-    The U8 teardown escape hatch: removes the per-app Railway project a
-    bootstrap run created. Prefers ``project_id`` (the UUID persisted to
-    state); falls back to ``name`` — the CLI's ``--project`` accepts either.
-
-    ``--yes`` is ALWAYS passed so the Railway CLI never blocks on its own
-    interactive confirmation. This is not the operator's consent — the
-    operator-facing confirmation lives one layer up in
-    :func:`agentic_app_bootstrap.bootstrap.teardown.teardown_app` (KTD5). ``--yes``
-    here only makes the subprocess non-interactive so an already-confirmed
-    teardown can run unattended.
-
-    Railway schedules deletion asynchronously (per its CLI automation notes:
-    "treat a successful response as the deletion request being accepted"), so
-    a zero exit is success regardless of whether the ``--json`` body parses —
-    unlike ``railway init`` we do NOT require a structured payload.
-
-    Non-interactive-delete limitation: ``railway delete`` cannot verify the
-    deletion completed (it's async) and, if the account enables 2FA, requires
-    a ``--2fa-code`` we don't supply — a 2FA-gated account must run the
-    delete manually. Both are acceptable for a manual escape hatch.
-
-    Returns
-    -------
-    dict
-        Success: ``{"status": "success", "project": <target>}``.
-        Failure: structured failure envelope.
-    """
-    target = project_id or name
-    if not target:
-        return _fail(
-            error_code="RAILWAY_CLI_ERROR",
-            exit_code=None,
-            message="delete_project requires a project_id or name",
-        )
-
-    argv: list[str] = ["railway", "delete", "--project", str(target), "--yes", "--json"]
-
-    try:
-        result = _run(
-            argv,
-            capture_output=True,
-            text=True,
-            timeout=timeout,
-            cwd=cwd,
-        )
-    except subprocess.TimeoutExpired:
-        return _fail(
-            error_code="RAILWAY_TIMEOUT",
-            exit_code=None,
-            message=f"railway delete timeout after {timeout}s",
-        )
-
-    if result.returncode != 0:
-        # Fix #17: already-deleted / nonexistent projects are a tolerated no-op
-        # (re-running teardown after the project is gone), mirroring the Logto
-        # deletes' allow_missing. Be conservative — only clear "not found" /
-        # "does not exist" stderr counts; genuine auth/other errors still fail.
-        if _is_project_absent(result.stderr):
-            return {
-                "status": "success",
-                "project": str(target),
-                "already_absent": True,
-            }
-        return _fail(
-            error_code=_classify_railway_error(result.stderr),
-            exit_code=result.returncode,
-            message=result.stderr.strip(),
-        )
-
-    # Deletion is async — a zero exit means the request was accepted. We do
-    # NOT require the --json body to parse (it may be empty).
-    return {"status": "success", "project": str(target)}
 
 
 def _redact(text: str, secret: str) -> str:

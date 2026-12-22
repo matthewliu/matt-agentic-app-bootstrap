@@ -4,16 +4,15 @@ The template MUST ship a ``.gitignore`` that prevents a generated app from
 accidentally committing any of the following:
 
 - ``.env`` / ``.env.local`` — runtime secrets pulled from Railway
-- ``*.keystore.json`` — encrypted admin keystore (lives outside the repo,
-  but we belt-and-suspenders ignore the glob in case anyone drops one in)
+- ``*.keystore.json`` — any encrypted keystore file (none belongs in an
+  app repo, so the glob stays ignored in case one is dropped in)
 - ``*.bak*`` — any backup file (editors, scripts)
 - ``*.last-good`` — atomic-write sidecars from bootstrap state writes
 - ``.bootstrap-state.json`` — bootstrap checkpoint (R8) — contains resource
   IDs which, while not secret on their own, are still scaffold-internal
 
 Every variant must render the same patterns, so the test renders ``full``
-(the only variant shipping today; static-dashboard and lightweight-api land
-with Task #15) and grep on the resulting file.
+and greps the resulting file.
 
 When the wrapper from Task #6 (``agentic_app_bootstrap.bootstrap.template``) accepts
 the unknown variants, we still render via the public ``copier.run_copy``
@@ -51,7 +50,7 @@ def _render(tmp_path: Path, **overrides) -> Path:
         "app_description": "test",
         "include_frontend": False,
         "github_user": "testuser",
-        "logto_endpoint": "https://logto.example.com",
+        "auth_provider": "google",
         **overrides,
     }
     run_copy(

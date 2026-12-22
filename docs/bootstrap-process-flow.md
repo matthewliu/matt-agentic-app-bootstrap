@@ -7,7 +7,7 @@ This is the operator reference for the Python `agentic-app-bootstrap create-app`
 With no deploy flags, the run uses the Render target. It has five steps:
 
 1. Preflight: the `render` CLI is on `PATH`, `render whoami` succeeds, and `render workspace current` returns the active workspace.
-2. Template: Copier renders the app with `render.yaml`, no `railway.json`, and Google sign-in (`auth_provider=google`). Logto is not provisioned and the keystore is not opened.
+2. Template: Copier renders the app with `render.yaml`, no `railway.json`, and Google sign-in (`auth_provider=google`).
 3. Validate: `render blueprints validate render.yaml -w <workspace-id> -o json` runs live. An invalid Blueprint stops the run before any GitHub change.
 4. GitHub (optional): the repo is created and `main` is pushed.
 5. Result: `render.status` is `awaiting_blueprint_apply`, `auth.status` is `not_configured`, and `render.blueprint_url` is the `https://render.com/deploy?repo=...` link when the run created the repo.
@@ -16,9 +16,9 @@ The operator applies the Blueprint from that link or from New > Blueprint in the
 
 ## Railway target (opt-in)
 
-**Other option, with risk.** The rest of this document describes the Railway target (`--deploy-target railway`, or `--no-railway` / `--railway-workspace` on the command line). The default Render target does not use it. Read [choosing-options.md](choosing-options.md) for the risks first. That pipeline provisions one sibling application end to end: Logto, GitHub, Railway, Postgres, template rendering, the initial push, deployment, and production verification.
+**Other option, with risk.** The rest of this document describes the Railway target (`--deploy-target railway`, or `--no-railway` / `--railway-workspace` on the command line). The default Render target does not use it. Read [choosing-options.md](choosing-options.md) for the risks first. That pipeline provisions one sibling application end to end: GitHub, Railway, Postgres, template rendering, the initial push, deployment, and production verification.
 
-Sign-in and hosting are independent choices. With `--deploy-target railway` alone, the app uses Google sign-in and the pipeline skips step 3. Add `--auth-provider logto` for the automated Logto setup.
+A Railway app uses Google sign-in, the same as a Render app. The pipeline does not set up sign-in. The person sets the Google settings on the Railway service after the deploy. Bootstrap has no command to delete a Railway app. See [Delete a Railway app](choosing-options.md#delete-a-railway-app).
 
 For command examples, see the [README](../README.md#useful-options). Run `agentic-app-bootstrap create-app --help` for every flag.
 
@@ -48,15 +48,10 @@ additional status before operations that may take noticeable time. A normal
 run resembles:
 
 ```text
-agentic-app-bootstrap admin keystore passphrase:
-✓ Admin keystore unlocked
-✓ Logto resources provisioned
 ✓ GitHub repository ready
-✓ GitHub Actions secrets configured
 ✓ Railway project and service ready
-✓ Railway environment configured
 ✓ Railway Postgres provisioned
-✓ Production domain, CORS, and redirect URIs configured
+✓ Production domain and CORS configured
 ✓ Application template rendered
 → Creating and pushing the initial Git commit...
 ✓ Initial Git commit prepared
@@ -73,9 +68,8 @@ Scaffolded my-sample-app (variant=full, dry_run=False)
 ```
 
 Flags and resume checkpoints can omit lines for work that is intentionally
-skipped. Silence after the passphrase is not expected: unlocking the keystore
-produces the first checkmark, and later long-running Git/Railway operations
-announce themselves before waiting.
+skipped. Long-running Git and Railway operations announce themselves before
+they wait.
 
 `agentic-app-bootstrap --json create-app ...` deliberately suppresses these human lines
 and writes exactly one machine-readable JSON envelope to stdout.
@@ -102,22 +96,22 @@ polling.
 ### 1. Validate inputs and preflight
 
 - Validate the lowercase, hyphenated app slug and variant/flag combination.
-- Load `./.env` from the folder where the CLI runs, without overriding
-  variables already exported by the shell.
-- Validate required CLIs, GitHub login, Railway login, and the admin keystore
-  before provisioning. The `railway login` session is the Railway credential.
-  No Railway token is needed. The CLI does not load `RAILWAY_*` lines from
-  `./.env`, and it removes `RAILWAY_TOKEN` and `RAILWAY_API_TOKEN` from every
-  `railway` call, so an exported token cannot replace the login.
+  A removed flag stops the run with `REMOVED_FLAG`.
+  `--auth-provider logto` stops it with `LOGTO_REMOVED`.
+  `--variant static-dashboard` stops it with `VARIANT_REMOVED`.
+- The CLI loads no settings file. It does not load `./.env`. It uses only the
+  logins of the person who runs it.
+- Validate required CLIs, GitHub login, and Railway login before
+  provisioning. The `railway login` session is the Railway credential.
+  No Railway token is needed. The CLI removes `RAILWAY_TOKEN` and
+  `RAILWAY_API_TOKEN` from every `railway` call, so an exported token cannot
+  replace the login.
 - Take the Railway workspace only from `--railway-workspace`. There is no
   built-in workspace, and a `RAILWAY_WORKSPACE` env var is ignored. The state
   file records the workspace, so `--resume` reuses it. If your Railway login
   has more than one workspace and the flag is missing, preflight fails with
   `PREFLIGHT_RAILWAY_WORKSPACE_REQUIRED` and lists each workspace as
   `name (id)`. A resume whose Railway project already exists skips this check.
-- For Logto, resolve the platform domain in this order: `--platform-domain`,
-  then `PLATFORM_DOMAIN`. There is no built-in domain. A Logto run without
-  one fails preflight.
 
 Use `--preflight` to run only these checks, or `--dry-run` to preview the
 resolved configuration without external calls.
@@ -133,20 +127,22 @@ and non-secret resource identifiers. It never stores provider secrets.
 - Structural failures are marked non-retryable so resume cannot loop over a
   configuration that needs a code or operator fix.
 - Full success deletes the state file.
+- `--resume` refuses a run that started with Logto sign-in. It stops with
+  `LOGTO_REMOVED` (exit 1, not retryable) before `--dry-run`, `--preflight`,
+  or any write, and it does not change the state file. A run counts as Logto
+  when the state file records `auth_provider: logto`, or when it is an old
+  Railway state file with no `auth_provider` field. Finish that run from the
+  git tag `logto-final`. Or delete what the run created first, then the app
+  folder and its `.bootstrap-state.json`, and start again.
+- `--resume` refuses a static-dashboard run the same way, with
+  `VARIANT_REMOVED`.
 
-### 3. Provision Logto
+### 3. Create GitHub resources
 
-The CLI decrypts the `agentic-core-admin` keystore once and uses that credential
-to provision the variant's SPA/M2M clients, API resource, scopes, and user.
-The admin credential is zeroed after this phase. Per-app M2M secrets are pushed
-to their destinations but never written to bootstrap state.
+The pipeline creates or adopts the private repository. Adoption is
+name-specific and safe for resume.
 
-### 4. Create GitHub resources
-
-The pipeline creates or adopts the private repository, then configures the
-per-app Actions secrets. Adoption is name-specific and safe for resume.
-
-### 5. Provision Railway from the app directory
+### 4. Provision Railway from the app directory
 
 Railway links are directory-scoped. Every Railway command receives the target
 app directory as its working directory, including project creation. Therefore:
@@ -158,16 +154,16 @@ app directory as its working directory, including project creation. Therefore:
   a mismatch fails with `RAILWAY_PROJECT_MISMATCH` before variables, Postgres,
   or code can leak into the wrong project.
 
-The pipeline creates/adopts the application service, pushes environment
-variables, creates/adopts Postgres, captures the production domain, sets CORS,
-and updates Logto redirect URIs.
+The pipeline creates/adopts the application service, creates/adopts Postgres,
+sets the `DATABASE_URL` reference variable, captures the production domain,
+and sets CORS. It writes no sign-in secret to Railway.
 
-### 6. Render the application
+### 5. Render the application
 
 Copier renders the selected variant into the already-created app directory.
 For the `full` variant, Copier skips the web frontend when the CLI receives `--no-frontend`.
 
-### 7. Commit and push over HTTPS
+### 6. Commit and push over HTTPS
 
 The generated app is initialized as a Git repository, committed, and pushed to
 the HTTPS URL returned by GitHub. The Git wrapper:
@@ -179,7 +175,7 @@ the HTTPS URL returned by GitHub. The Git wrapper:
 
 A failed or timed-out push is never recorded as a successful checkpoint.
 
-### 8. Deploy and watch Railway
+### 7. Deploy and watch Railway
 
 The pipeline refreshes the app directory's explicit project/service/environment
 link, uploads with `railway up -d`, and then polls the latest deployment until
@@ -192,13 +188,11 @@ it reaches a terminal state.
 
 Upload acceptance is not treated as deployment success.
 
-### 9. Verify production
+### 8. Verify production
 
-After Railway reports `SUCCESS`, the verifier polls `/health`. On a fresh run,
-while the per-app M2M secret is still available in memory, it also mints a token
-and probes an authenticated route. A resumed run may perform health-only
-verification because secrets are intentionally absent from the state file; the
-result envelope reports whether authentication was checked.
+After Railway reports `SUCCESS`, the verifier polls `/health`. It does not
+check sign-in, because the person sets up Google sign-in after the deploy.
+The result envelope reports `auth_checked: false`.
 
 Only after verification passes does the CLI delete bootstrap state and print
 the final `Scaffolded ...` summary.

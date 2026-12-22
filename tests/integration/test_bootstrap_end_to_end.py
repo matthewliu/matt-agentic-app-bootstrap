@@ -1,10 +1,10 @@
 """End-to-end integration tests for the bootstrap orchestrator (U9 / SC1, SC3).
 
 These are the full-pipeline tests the reliability feature never had. They run
-entirely offline: every external provider (preflight, keystore, Logto, GitHub,
+entirely offline: every external provider (preflight, GitHub, Render,
 Railway, verify) is stubbed via the ``_patch_all`` monkeypatch harness reused
 from :mod:`tests.unit.test_bootstrap_orchestrator`. No real
-Logto/GitHub/Railway/Postgres call is ever made.
+GitHub/Railway/Postgres call is ever made.
 
 Coverage:
 
@@ -30,7 +30,7 @@ from tests.unit.test_bootstrap_orchestrator import _patch_all
 
 
 def test_clean_full_run_calls_each_provider_once_and_deletes_state(monkeypatch, tmp_path):
-    """SC1: a clean full run (auth + github + railway + postgres) drives every
+    """SC1: a clean full run (github + railway + postgres) drives every
     step exactly once and deletes the state file on success — no manual state
     edits, no double-creates."""
     mocks = _patch_all(monkeypatch, tmp_path)
@@ -38,16 +38,13 @@ def test_clean_full_run_calls_each_provider_once_and_deletes_state(monkeypatch, 
 
     result = orchestrator.orchestrate_create_app(
         slug="foo",
-        with_frontend=False,  # Logto: the Expo frontend needs Google sign-in.
+        with_frontend=False,  # Backend only: no Expo client to render.
         description="a full end-to-end app",
         variant="full",
-        with_auth=True,
         with_db=True,
         with_railway=True,
-        with_logto=True,
         with_github=True,
         railway_workspace="agent-sandbox",
-        keystore_path=tmp_path / "admin.keystore.json",
         output_dir=tmp_path / "out",
         state_path=state_path,
         scaffolded_by="agent",
@@ -57,31 +54,21 @@ def test_clean_full_run_calls_each_provider_once_and_deletes_state(monkeypatch, 
 
     # Preflight gated the run once, up front.
     mocks["preflight"].assert_called_once()
-    # Keystore decrypted exactly once (PERF-003).
-    assert mocks["decrypt"].call_count == 1
-
     # Every provider *create* fired exactly once — no double-creates.
-    assert mocks["logto"].call_count == 1
     assert mocks["github"].call_count == 1
-    assert mocks["github_secret"].call_count == 1
     assert mocks["railway"].call_count == 1  # create_railway_project (init)
     assert mocks["railway_linked"].call_count == 1  # the check() before init
     assert mocks["railway_has_db"].call_count == 1
     assert mocks["railway_add_db"].call_count == 1  # add_database (postgres)
     assert mocks["railway_prod_domain"].call_count == 1
-    assert mocks["logto_redirect"].call_count == 1
     assert mocks["render_template"].call_count == 1
     assert mocks["railway_deploy"].call_count == 1
     assert mocks["verify"].call_count == 1
 
     # Every hardened step is recorded as completed.
     for step in (
-        "keystore",
-        "logto",
         "github",
-        "github_secrets",
         "railway",
-        "railway_env",
         "postgres",
         "wiring",
         "template",
@@ -90,6 +77,10 @@ def test_clean_full_run_calls_each_provider_once_and_deletes_state(monkeypatch, 
         "verify",
     ):
         assert step in result["completed_steps"], f"{step} missing from completed_steps"
+    assert result["completed_steps"] == [
+        "github", "railway", "postgres", "wiring", "template", "git_commit",
+        "railway_deploy", "verify",
+    ]
 
     # Success path deletes the state file — no leftover partial state.
     assert not state_path.exists()
@@ -102,11 +93,10 @@ def test_clean_full_run_no_state_file_written_after_success(monkeypatch, tmp_pat
     state_path = tmp_path / ".bootstrap-state.json"
     orchestrator.orchestrate_create_app(
         slug="foo",
-        with_frontend=False,  # Logto: the Expo frontend needs Google sign-in.
+        with_frontend=False,  # Backend only: no Expo client to render.
         description="x",
         with_railway=True,
         with_github=True,
-        keystore_path=tmp_path / "admin.keystore.json",
         output_dir=tmp_path / "out",
         state_path=state_path,
         scaffolded_by="manual",
@@ -133,11 +123,10 @@ def test_verify_runs_after_deploy_and_is_the_final_success_gate(monkeypatch, tmp
 
     result = orchestrator.orchestrate_create_app(
         slug="foo",
-        with_frontend=False,  # Logto: the Expo frontend needs Google sign-in.
+        with_frontend=False,  # Backend only: no Expo client to render.
         description="x",
         with_railway=True,
         with_github=False,
-        keystore_path=tmp_path / "admin.keystore.json",
         output_dir=tmp_path / "out",
         state_path=state_path,
         scaffolded_by="manual",
@@ -180,11 +169,10 @@ def test_end_to_end_structural_verify_failure_leaves_state_and_is_non_retryable(
     state_path = tmp_path / ".bootstrap-state.json"
     envelope = orchestrator.orchestrate_create_app(
         slug="foo",
-        with_frontend=False,  # Logto: the Expo frontend needs Google sign-in.
+        with_frontend=False,  # Backend only: no Expo client to render.
         description="x",
         with_railway=True,
         with_github=False,
-        keystore_path=tmp_path / "admin.keystore.json",
         output_dir=tmp_path / "out",
         state_path=state_path,
         scaffolded_by="manual",
@@ -205,7 +193,7 @@ def test_end_to_end_structural_verify_failure_leaves_state_and_is_non_retryable(
 
 def test_clean_render_run_validates_before_github_and_deletes_state(monkeypatch, tmp_path):
     """A clean Render-target run validates the Blueprint before it creates the
-    GitHub repo, calls no Railway, keystore, or Logto function, and deletes
+    GitHub repo, calls no Railway function, and deletes
     the state file on success."""
     mocks = _patch_all(
         monkeypatch,
@@ -234,7 +222,7 @@ def test_clean_render_run_validates_before_github_and_deletes_state(monkeypatch,
     assert result["status"] == "success"
     names = [c[0] for c in manager.mock_calls]
     assert names.index("validate") < names.index("github")
-    for name in ("decrypt", "logto", "railway", "railway_deploy", "verify"):
+    for name in ("railway", "railway_deploy", "verify"):
         mocks[name].assert_not_called()
     assert result["render"]["status"] == "awaiting_blueprint_apply"
     assert result["auth"]["status"] == "not_configured"

@@ -14,10 +14,10 @@ that:
 Two envelopes are defined:
 
   - :class:`SuccessEnvelope` — emitted on a clean ``create-app`` run.
-    Mirrors §A2's success shape with ``schema_version: 1`` pinned and the
-    R10 variant-skip semantic (Logto/GitHub/Railway sub-blocks may be
-    ``None`` when the corresponding ``--no-*`` flag was passed or when
-    the variant doesn't need that provisioning step).
+    Mirrors §A2's success shape with ``schema_version: 2`` pinned and the
+    variant-skip semantic (the GitHub and Railway sub-blocks are ``None``
+    when the corresponding ``--no-*`` flag was passed or when the target
+    does not need that step).
 
   - :class:`FailureEnvelope` — emitted on any non-zero exit when
     ``--json`` is set. Mirrors §R3's shape and carries the R4-aligned
@@ -26,9 +26,10 @@ Two envelopes are defined:
 
 Schema versioning (R12):
 
-  - ``schema_version`` is the single source of truth. Today only ``1``
-    exists.
-  - The CLI takes ``--api-version N`` (default 1). When N != 1, the CLI
+  - ``schema_version`` is the single source of truth. Today only ``2``
+    exists. Version 2 removed the ``logto`` blocks (Logto sign-in was
+    removed); version 1 had them.
+  - The CLI takes ``--api-version N`` (default 2). When N != 2, the CLI
     rejects with a clear error pointing at the changelog — bumping the
     version requires agentic-app-bootstrap and its agent callers to
     coordinate. There is no "emit both shapes" mode (structurally
@@ -44,21 +45,20 @@ from pydantic import BaseModel, ConfigDict
 
 
 #: The only schema version that exists today. Bumping this breaks agent
-#: callers that parse v1 — see §R12.
-CURRENT_SCHEMA_VERSION: int = 1
+#: callers that parse an older version — see §R12. Version 2 removed the
+#: ``logto`` blocks from :class:`SuccessEnvelope` and :class:`ListAppsEntry`.
+CURRENT_SCHEMA_VERSION: int = 2
 
 
 class SuccessEnvelope(BaseModel):
     """§A2 / §R3 success shape — emitted on a clean ``create-app`` run.
 
-    Sub-blocks (``logto``, ``github``, ``railway``) are ``None`` when the
-    corresponding provisioning step was skipped via ``--no-auth``,
-    ``--no-github``, ``--no-railway``, or by the R10 variant matrix
-    (e.g. ``static-dashboard --no-auth`` short-circuits Logto entirely).
+    Sub-blocks (``github``, ``railway``) are ``None`` when the
+    corresponding step was skipped via ``--no-github`` or ``--no-railway``,
+    or when the deploy target does not use it.
 
     ``cli`` describes the per-app CLI shipped by the template (binary
-    name + env-var prefix); populated whenever the variant ships an
-    ``app/cli/`` subpackage (i.e. variant != ``static-dashboard --no-auth``).
+    name + env-var prefix).
 
     ``deploy_target`` is ``railway`` or ``render``. The ``railway`` block is
     ``None`` on Render. The following blocks describe manual setup:
@@ -67,13 +67,13 @@ class SuccessEnvelope(BaseModel):
       ``validated``, ``status`` (``awaiting_blueprint_apply``, or ``dry_run``),
       ``blueprint_url`` (``None`` when this run did not create the GitHub
       repo), and ``next_step``.
-    - ``auth`` (Google or manual Logto setup): ``provider``, ``status`` (not configured),
+    - ``auth`` (Google sign-in setup): ``provider``, ``status`` (not configured),
       ``required_settings`` (setting names the operator must set, never
       values), ``limitations`` (what the app does not support yet), and
       ``next_step``.
 
     The model uses ``extra="allow"`` so the orchestrator can add fields
-    over time (e.g. ``railway.url``, ``logto.scopes``) without forcing a
+    over time (e.g. ``railway.url``) without forcing a
     schema bump for additive changes. Removing or renaming a field is
     still a breaking change and requires a ``schema_version`` bump.
     """
@@ -85,7 +85,6 @@ class SuccessEnvelope(BaseModel):
     app_slug: str
     variant: str
     scaffolded_by: Literal["agent", "manual"]
-    logto: dict[str, Any] | None = None
     github: dict[str, Any] | None = None
     railway: dict[str, Any] | None = None
     deploy_target: Literal["railway", "render"] | None = None
@@ -106,7 +105,7 @@ class FailureEnvelope(BaseModel):
     cross-reference the JSON envelope with the process exit code.
 
     ``error_code`` is a short, stable, machine-readable token (e.g.
-    ``INVALID_SLUG``, ``LOGTO_429_RATE_LIMITED``, ``KEYSTORE_DECRYPT_FAILED``).
+    ``INVALID_SLUG``, ``RENDER_VALIDATE_FAILED``, ``LOGTO_REMOVED``).
     ``error_message`` is the human-readable explanation.
 
     ``completed_steps`` lets ``--resume`` callers know what was already
@@ -125,8 +124,7 @@ class FailureEnvelope(BaseModel):
 
     schema_version: int = CURRENT_SCHEMA_VERSION
     # ``failed`` is the canonical value every emitter writes
-    # (orchestrator._failure_envelope, github._fail, railway._fail, the
-    # admin CLI's output.emit_failure). Pinning the Literal to a single
+    # (orchestrator._failure_envelope, github._fail, railway._fail). Pinning the Literal to a single
     # value catches future drift at validation time rather than tolerating
     # the historic ``failure`` alias.
     status: Literal["failed"] = "failed"
@@ -145,9 +143,9 @@ class ListAppsEntry(BaseModel):
 
     Built purely from the on-disk ``.bootstrap-state.json`` file — §R18
     forbids live status checks (no HTTP, no shelling out to ``gh`` / ``railway``).
-    The ``logto`` / ``github`` / ``railway`` sub-blocks are ``None`` when no
-    corresponding resource IDs were ever persisted (e.g. ``--no-auth`` runs
-    leave ``logto`` empty).
+    The ``github`` / ``railway`` sub-blocks are ``None`` when no
+    corresponding resource IDs were ever persisted (e.g. ``--no-github``
+    runs leave ``github`` empty).
 
     ``state_file`` is the absolute path to the source state file — agents use
     this for `--resume` invocations or for cross-referencing the on-disk file.
@@ -158,7 +156,6 @@ class ListAppsEntry(BaseModel):
     slug: str
     variant: str
     scaffolded_by: Literal["agent", "manual"]
-    logto: dict[str, Any] | None = None
     railway: dict[str, Any] | None = None
     github: dict[str, Any] | None = None
     created_at: datetime

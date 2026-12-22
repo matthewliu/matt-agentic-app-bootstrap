@@ -16,7 +16,7 @@ This file is the project guide for every coding agent. `CLAUDE.md` imports it, s
 
 ## Tech Stack
 - **Backend:** Python 3.12 + FastAPI, SQLAlchemy 2.0 async, Alembic migrations
-- **Auth:** {% if auth_provider == 'google' %}Google sign-in (server-side OpenID Connect with Authlib) and a signed session cookie for people; agent keys for the CLI and MCP server{% else %}Logto JWT middleware (ES384, JWKS caching){% endif %}
+- **Auth:** {% if auth_provider == 'google' %}Google sign-in (server-side OpenID Connect with Authlib) and a signed session cookie for people; agent keys for the CLI and MCP server{% endif %}
 - **Database:** PostgreSQL (production), SQLite/aiosqlite (testing)
 {% if use_expo %}- **Client:** Expo universal app in `client/`: web, iOS, and Android from one React Native + React Native Web codebase. Expo Router, NativeWind, `@rn-primitives`. Read `DESIGN.md` before UI work; all design values live in `client/src/design/tokens.ts`.
 {% endif %}
@@ -39,7 +39,7 @@ cd client && pnpm ios               # iOS simulator dev build (needs Xcode)
 | `app/models/` | Pydantic request/response schemas |
 | `app/services/` | Business logic (DB session via DI) |
 | `app/db/` | SQLAlchemy engine, ORM models, Alembic |
-| `app/auth/` | {% if auth_provider == 'google' %}Session and agent key checks (`middleware.py`, `agent_keys.py`){% else %}JWT validation{% endif %}, `get_current_user_id`, `get_or_create_user_profile` |
+| `app/auth/` | {% if auth_provider == 'google' %}Session and agent key checks (`middleware.py`, `agent_keys.py`){% endif %}, `get_current_user_id`, `get_or_create_user_profile` |
 | `app/config.py` | {% if use_file_config %}App policy in TOML and credentials in environment settings{% else %}Pydantic Settings (env vars / .env){% endif %} |
 {% if include_cli %}| `app/cli/`{% if include_backend %}, `app/mcp_server/`{% endif %} | Per-app CLI{% if include_backend %} and stdio MCP server (`{{ app_name }}-mcp`){% endif %}. `cli/operations.py` holds the shared typed operations; `cli/client.py` is the only HTTP client |
 {% endif %}{% if use_expo %}| `client/` | Expo app; routes in `src/app/`. Web signs in through the backend cookie; iOS and Android use the system browser and a device credential (`src/session/`) |
@@ -102,29 +102,15 @@ See `.env.example`. Key ones:
 - `APP_BASE_URL` — public origin; on Render it defaults to `RENDER_EXTERNAL_URL`
 - `AGENT_CREDENTIALS` — break-glass agent key hashes; `CLI_KEY_TTL_DAYS` — login key life (default 365); `CLIENT_IP_HEADER` — client IP header for rate limits
 - All settings load only from this app's `.env` and the process environment. No file shared with other apps is read
-{% else %}- `LOGTO_ENDPOINT` / `LOGTO_APP_ID` / `LOGTO_APP_SECRET` — Auth credentials
-- `LOGTO_API_RESOURCE` — API resource identifier for token audience
 {% endif %}- `CORS_ORIGINS` — Comma-separated allowed origins{% if deploy_target == 'render' %}. Leave it unset on Render: the app then allows only `RENDER_EXTERNAL_URL`{% endif %}
 {% endif %}
 ## Agentic App Bootstrap (Sibling Repo)
 
 This app was bootstrapped from the `agentic-app-bootstrap` checkout that created it (by default the sibling folder `../agentic-app-bootstrap/`). That repo holds:
 - **Bootstrap CLI** (`agentic-app-bootstrap create-app`) — the tool that created this app
-{% if auth_provider == 'google' %}- **Resume** — re-run `agentic-app-bootstrap create-app <slug> --resume` from the `agentic-app-bootstrap` checkout (the folder with its `.env`) to pick up where a previous run left off
-{% else %}- **Logto Management API client** (`agentic_app_bootstrap/bootstrap/logto.py`) — can be invoked from Python to re-register or update this app's Logto config; or re-run `agentic-app-bootstrap create-app <slug> --resume` from the `agentic-app-bootstrap` checkout (the folder with its `.env`) to pick up where a previous run left off
+{% if auth_provider == 'google' %}- **Resume** — re-run `agentic-app-bootstrap create-app <slug> --resume` from the `agentic-app-bootstrap` checkout to pick up where a previous run left off
 {% endif %}{% if deploy_target == 'render' and auth_provider == 'google' %}- **No shared credentials** — {% if use_file_config %}the app reads credentials from its own `.env` and the process environment.{% else %}the app reads only its own `.env` and the process environment.{% endif %} Keep secrets in this app's `.env` or on the Render service.
-{% elif deploy_target == 'render' %}- **Platform credentials** — `LOGTO_ENDPOINT`, `LOGTO_M2M_APP_ID`, and `PLATFORM_DOMAIN` belong to `agentic-app-bootstrap`, not to this app: keep them in the `.env` of the `agentic-app-bootstrap` checkout and run it from there. The Logto admin secret lives only in the encrypted keystore. Do NOT copy any of them into this repo's `.env`. `app/config.py` reads only this app's `.env` and the process environment.
 {% elif auth_provider == 'google' %}- **No shared credentials** — {% if use_file_config %}the app reads credentials from its own `.env` and the process environment.{% else %}the app reads only its own `.env` and the process environment.{% endif %} Keep secrets in this app's `.env` or on the Railway service.
-{% else %}
-### Platform Credentials
-
-The Logto Management API credentials belong to `agentic-app-bootstrap`, not to this app. Keep them in the `.env` of the `agentic-app-bootstrap` checkout and run `agentic-app-bootstrap` from there, or export them in your shell. Do NOT copy them into this repo's `.env`.
-
-Credentials that `agentic-app-bootstrap` uses:
-- `LOGTO_ENDPOINT` / `LOGTO_M2M_APP_ID` / `PLATFORM_DOMAIN` — Logto Management API (create/delete apps, manage roles, scopes, API resources). `LOGTO_M2M_APP_SECRET` is needed only once, for `agentic-app-bootstrap admin init-keystore`; delete it from `.env` and the shell after that command
-- Railway — the `railway login` session of the person who runs `agentic-app-bootstrap`. No Railway token goes in any `.env`
-
-`app/config.py` reads this app's `.env` and the process environment via pydantic-settings. No manual `load_dotenv` needed for app code — just use `from app.config import settings`.
 {% endif %}
 ## Conventions
 - One resource = one route file + one model file + one service file

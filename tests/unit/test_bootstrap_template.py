@@ -1,16 +1,9 @@
 """Tests for ``agentic_app_bootstrap.bootstrap.template``.
 
 Covers PERF-004 (Copier invoked in-process — no subprocess shell-out), the
-three template variants (full, lightweight-api, static-dashboard once Task
-#15 adds them; ``full`` works today), and opt-out flag forwarding through
-the ``data`` dict.
-
-Note on variant coverage: today ``copier.yml`` only ships the ``full``
-variant. ``static-dashboard`` and ``lightweight-api`` are added by Task #15.
-The wrapper here MUST accept all three variant names (so #15 can plug in
-without changing the wrapper) but we only end-to-end render ``full`` until
-the other variants exist. The tests that need variant data dict forwarding
-use mocks so we don't depend on #15.
+two template variants (full, lightweight-api), and opt-out flag forwarding
+through the ``data`` dict. The ``static-dashboard`` variant was removed with
+Logto sign-in, so the wrapper rejects it.
 """
 
 from __future__ import annotations
@@ -73,11 +66,10 @@ class TestInProcessInvocation:
 
 class TestVariantDispatch:
     """Variant name must be forwarded to Copier's ``data`` dict (so the
-    template can render conditionally on it). We accept all three even when
-    only ``full`` ships today.
+    template can render conditionally on it).
     """
 
-    @pytest.mark.parametrize("variant", ["full", "lightweight-api", "static-dashboard"])
+    @pytest.mark.parametrize("variant", ["full", "lightweight-api"])
     def test_variant_passed_through_to_data(self, tmp_path: Path, variant: str):
         with patch("agentic_app_bootstrap.bootstrap.template.run_copy") as mock_run:
             template_mod.render_template(
@@ -105,6 +97,17 @@ class TestVariantDispatch:
             kwargs = mock_run.call_args.kwargs
             assert kwargs["data"].get("variant") == "full"
 
+    def test_rejects_the_removed_static_dashboard_variant(self, tmp_path: Path):
+        with patch("agentic_app_bootstrap.bootstrap.template.run_copy") as mock_run:
+            with pytest.raises(ValueError, match="static-dashboard"):
+                template_mod.render_template(
+                    template_dir=TEMPLATE_DIR,
+                    output_dir=tmp_path / "out",
+                    data={"app_name": "foo"},
+                    variant="static-dashboard",
+                )
+        mock_run.assert_not_called()
+
     def test_rejects_unknown_variant(self, tmp_path: Path):
         with pytest.raises(ValueError, match="variant"):
             template_mod.render_template(
@@ -116,7 +119,7 @@ class TestVariantDispatch:
 
 
 class TestDataForwarding:
-    """Opt-out flags (with_auth, with_db, with_frontend) must
+    """Opt-out flags (with_db, with_frontend) must
     flow through to Copier so the template can conditionally include
     sections.
     """
@@ -128,7 +131,6 @@ class TestDataForwarding:
                 output_dir=tmp_path / "out",
                 data={
                     "app_name": "foo",
-                    "with_auth": False,
                     "with_db": True,
                     "with_frontend": False,
                 },
@@ -136,7 +138,6 @@ class TestDataForwarding:
             )
             data = mock_run.call_args.kwargs["data"]
             assert data["app_name"] == "foo"
-            assert data["with_auth"] is False
             assert data["with_db"] is True
             assert data["with_frontend"] is False
 
@@ -192,7 +193,7 @@ class TestEndToEndRender:
                 "app_description": "smoke",
                 "include_frontend": False,
                 "github_user": "testuser",
-                "logto_endpoint": "https://logto.example.com",
+                "auth_provider": "google",
             },
             variant="full",
         )

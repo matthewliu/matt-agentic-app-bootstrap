@@ -1,11 +1,11 @@
-"""Example subcommand demonstrating the M2M-token → API → output pattern.
+"""Example subcommand demonstrating the agent-key → API → output pattern.
 
 Replace this with real subcommands as the app's API grows. Copy its shape
 for each new command.
 
 Two example commands:
 - ``{{ app_name }} example ping`` — calls ``GET /health`` and renders the result.
-- ``{{ app_name }} example whoami`` — echoes the actor sub from the {% if auth_provider == 'google' and include_backend %}env or the config file.{% else %}env.{% endif %}
+- ``{{ app_name }} example whoami`` — echoes the actor sub from the {% if auth_provider == 'google' and include_backend %}env or the config file.{% endif %}
 
 Both honour the global ``--json`` flag from the root callback (read via
 ``ctx.obj["json"]``), so calling either with ``--json`` emits a single JSON
@@ -14,9 +14,7 @@ line on stdout, exactly as agents and `jq` expect.
 
 from __future__ import annotations
 
-{% if not (auth_provider == 'google' and include_backend) %}import os
-
-{% endif %}import typer
+import typer
 
 from app.cli.client import get_client, {% if auth_provider == 'google' and include_backend %}resolve_actor_sub, {% endif %}{{ python_package_name.replace('_', ' ').title().replace(' ', '') }}ClientError
 from app.cli.output import console, render_json
@@ -80,12 +78,6 @@ def whoami(
     except {{ python_package_name.replace('_', ' ').title().replace(' ', '') }}ClientError as exc:
         console.print(f"[red]error:[/red] {exc.message}")
         raise typer.Exit(code=exc.exit_code) from exc
-{% else %}    Reads `{{ app_name.replace('-', '_').upper() }}_USER_SUB` from the
-    environment (no Logto round-trip), so this is a useful smoke test
-    before the server is reachable.
-    """
-    use_json = json_output or (ctx.obj or {}).get("json", False)
-    actor_sub = os.environ.get("{{ app_name.replace('-', '_').upper() }}_USER_SUB", "")
 {% endif %}    payload = {"actor_sub": actor_sub}
 
     if use_json:
