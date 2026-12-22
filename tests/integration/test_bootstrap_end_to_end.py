@@ -1,19 +1,19 @@
 """End-to-end integration tests for the bootstrap orchestrator (U9 / SC1, SC3).
 
-These are the full-pipeline tests the reliability feature never had. They run
-entirely offline: every external provider (preflight, GitHub, Render,
-Railway, verify) is stubbed via the ``_patch_all`` monkeypatch harness reused
-from :mod:`tests.unit.test_bootstrap_orchestrator`. No real
-GitHub/Railway/Postgres call is ever made.
+These are the full-pipeline tests. They run entirely offline: every external
+provider (preflight, GitHub, Render validation) is stubbed via the
+``_patch_all`` monkeypatch harness reused from
+:mod:`tests.unit.test_bootstrap_orchestrator`. No real GitHub or Render call is
+ever made.
 
 Coverage:
 
-- **SC1** — a clean full run drives every step once, ``verify()`` passes, and the
-  state file is deleted at the end. Each provider *create* is called exactly once
-  (no double-creates on the happy path).
-- **SC3** — ``verify()`` is the final gate: it runs *after* the deploy step is
-  marked done, receives the base URL derived from the persisted prod domain, and
-  only on its success does the run reach state deletion.
+- **SC1** — a clean full run drives every step once and deletes the state file
+  at the end. Each provider *create* is called exactly once (no double-creates
+  on the happy path).
+- **SC3** — Render Blueprint validation is the gate before GitHub: a run with an
+  invalid Blueprint creates no repo, fails non-retryable, and keeps the state
+  file for inspection.
 """
 
 from __future__ import annotations
@@ -25,14 +25,13 @@ from tests.unit.test_bootstrap_orchestrator import _patch_all
 
 
 # ---------------------------------------------------------------------------
-# SC1 — clean full run: every step once, verify passes, state deleted
+# SC1 — clean full run: every step once, state deleted
 # ---------------------------------------------------------------------------
 
 
 def test_clean_full_run_calls_each_provider_once_and_deletes_state(monkeypatch, tmp_path):
-    """SC1: a clean full run (github + railway + postgres) drives every
-    step exactly once and deletes the state file on success — no manual state
-    edits, no double-creates."""
+    """SC1: a clean full run drives every step exactly once and deletes the
+    state file on success — no manual state edits, no double-creates."""
     mocks = _patch_all(monkeypatch, tmp_path)
     state_path = tmp_path / ".bootstrap-state.json"
 
@@ -42,9 +41,7 @@ def test_clean_full_run_calls_each_provider_once_and_deletes_state(monkeypatch, 
         description="a full end-to-end app",
         variant="full",
         with_db=True,
-        with_railway=True,
         with_github=True,
-        railway_workspace="agent-sandbox",
         output_dir=tmp_path / "out",
         state_path=state_path,
         scaffolded_by="agent",
@@ -54,157 +51,26 @@ def test_clean_full_run_calls_each_provider_once_and_deletes_state(monkeypatch, 
 
     # Preflight gated the run once, up front.
     mocks["preflight"].assert_called_once()
-    # Every provider *create* fired exactly once — no double-creates.
-    assert mocks["github"].call_count == 1
-    assert mocks["railway"].call_count == 1  # create_railway_project (init)
-    assert mocks["railway_linked"].call_count == 1  # the check() before init
-    assert mocks["railway_has_db"].call_count == 1
-    assert mocks["railway_add_db"].call_count == 1  # add_database (postgres)
-    assert mocks["railway_prod_domain"].call_count == 1
+    # Every step fired exactly once — no double-creates.
     assert mocks["render_template"].call_count == 1
-    assert mocks["railway_deploy"].call_count == 1
-    assert mocks["verify"].call_count == 1
+    assert mocks["render_validate"].call_count == 1
+    assert mocks["github"].call_count == 1
+    assert mocks["github_push"].call_count == 1
 
-    # Every hardened step is recorded as completed.
-    for step in (
-        "github",
-        "railway",
-        "postgres",
-        "wiring",
-        "template",
-        "git_commit",
-        "railway_deploy",
-        "verify",
-    ):
-        assert step in result["completed_steps"], f"{step} missing from completed_steps"
     assert result["completed_steps"] == [
-        "github", "railway", "postgres", "wiring", "template", "git_commit",
-        "railway_deploy", "verify",
+        "template", "render_validate", "github", "git_commit",
     ]
+    assert result["deploy_target"] == "render"
+    assert result["railway"] is None
 
     # Success path deletes the state file — no leftover partial state.
     assert not state_path.exists()
 
 
-def test_clean_full_run_no_state_file_written_after_success(monkeypatch, tmp_path):
-    """SC1: after a clean full run the .bootstrap-state.json is gone; a
-    subsequent non-resume run would start fresh with no manual cleanup."""
-    _patch_all(monkeypatch, tmp_path)
-    state_path = tmp_path / ".bootstrap-state.json"
-    orchestrator.orchestrate_create_app(
-        slug="foo",
-        with_frontend=False,  # Backend only: no Expo client to render.
-        description="x",
-        with_railway=True,
-        with_github=True,
-        output_dir=tmp_path / "out",
-        state_path=state_path,
-        scaffolded_by="manual",
-    )
-    assert not state_path.exists()
-
-
-# ---------------------------------------------------------------------------
-# SC3 — verify() is the final gate: runs after deploy, gates state deletion
-# ---------------------------------------------------------------------------
-
-
-def test_verify_runs_after_deploy_and_is_the_final_success_gate(monkeypatch, tmp_path):
-    """SC3: the mocked pipeline drives through to verify() success. verify must
-    run AFTER the deploy step is marked done, and only its success reaches the
-    state-delete / success envelope."""
-    mocks = _patch_all(monkeypatch, tmp_path)
-    state_path = tmp_path / ".bootstrap-state.json"
-
-    # Attach deploy + verify to a manager so we can assert relative ordering.
-    manager = mock.Mock()
-    manager.attach_mock(mocks["railway_deploy"], "deploy")
-    manager.attach_mock(mocks["verify"], "verify")
-
-    result = orchestrator.orchestrate_create_app(
-        slug="foo",
-        with_frontend=False,  # Backend only: no Expo client to render.
-        description="x",
-        with_railway=True,
-        with_github=False,
-        output_dir=tmp_path / "out",
-        state_path=state_path,
-        scaffolded_by="manual",
-    )
-
-    assert result["status"] == "success"
-    mocks["railway_deploy"].assert_called_once()
-    mocks["verify"].assert_called_once()
-
-    # Ordering: deploy is invoked strictly before verify.
-    call_names = [c[0] for c in manager.mock_calls]
-    assert call_names.index("deploy") < call_names.index("verify")
-
-    # verify probes the URL derived from the persisted prod domain (STEP_WIRING).
-    base_url = mocks["verify"].call_args.args[0]
-    assert base_url == "https://foo-production.up.railway.app"
-
-    # Final gate passed → state deleted.
-    assert "verify" in result["completed_steps"]
-    assert not state_path.exists()
-
-
-def test_end_to_end_structural_verify_failure_leaves_state_and_is_non_retryable(
-    monkeypatch, tmp_path
-):
-    """SC3/R8 boundary: if the deployed app is structurally broken (verify auth
-    401), the pipeline does NOT declare success — it fails non-retryable and
-    leaves the state file for inspection (never deletes it)."""
-    from agentic_app_bootstrap.output_schema import FailureEnvelope
-
-    _patch_all(
-        monkeypatch,
-        tmp_path,
-        verify_result={
-            "status": "structural",
-            "error_code": "VERIFY_AUTH_REJECTED",
-            "message": "deployed app rejected a valid app token (401)",
-        },
-    )
-    state_path = tmp_path / ".bootstrap-state.json"
-    envelope = orchestrator.orchestrate_create_app(
-        slug="foo",
-        with_frontend=False,  # Backend only: no Expo client to render.
-        description="x",
-        with_railway=True,
-        with_github=False,
-        output_dir=tmp_path / "out",
-        state_path=state_path,
-        scaffolded_by="manual",
-        raise_on_failure=False,
-    )
-    model = FailureEnvelope.model_validate(envelope)
-    assert model.status == "failed"
-    assert model.checkpoint == "verify"
-    assert model.retryable is False
-    # State survives — the broken app must be inspectable, not silently cleaned.
-    assert state_path.exists()
-
-
-# ---------------------------------------------------------------------------
-# U7 — Render target: preflight, template, validate, GitHub; nothing else
-# ---------------------------------------------------------------------------
-
-
 def test_clean_render_run_validates_before_github_and_deletes_state(monkeypatch, tmp_path):
-    """A clean Render-target run validates the Blueprint before it creates the
-    GitHub repo, calls no Railway function, and deletes
-    the state file on success."""
-    mocks = _patch_all(
-        monkeypatch,
-        tmp_path,
-        preflight_result={
-            "status": "success",
-            "checkpoint": "preflight",
-            "render_workspace_id": "tea-abc123",
-            "render_workspace_name": "My Workspace",
-        },
-    )
+    """A clean run validates the Blueprint before it creates the GitHub repo
+    and deletes the state file on success."""
+    mocks = _patch_all(monkeypatch, tmp_path)
     state_path = tmp_path / ".bootstrap-state.json"
     manager = mock.Mock()
     manager.attach_mock(mocks["render_validate"], "validate")
@@ -213,7 +79,6 @@ def test_clean_render_run_validates_before_github_and_deletes_state(monkeypatch,
     result = orchestrator.orchestrate_create_app(
         slug="foo",
         description="a render app",
-        deploy_target="render",
         output_dir=tmp_path / "out",
         state_path=state_path,
         scaffolded_by="agent",
@@ -222,8 +87,50 @@ def test_clean_render_run_validates_before_github_and_deletes_state(monkeypatch,
     assert result["status"] == "success"
     names = [c[0] for c in manager.mock_calls]
     assert names.index("validate") < names.index("github")
-    for name in ("railway", "railway_deploy", "verify"):
-        mocks[name].assert_not_called()
     assert result["render"]["status"] == "awaiting_blueprint_apply"
     assert result["auth"]["status"] == "not_configured"
     assert not state_path.exists()
+
+
+# ---------------------------------------------------------------------------
+# SC3 — Blueprint validation gates GitHub; a structural failure keeps state
+# ---------------------------------------------------------------------------
+
+
+def test_end_to_end_invalid_blueprint_leaves_state_and_is_non_retryable(
+    monkeypatch, tmp_path
+):
+    """SC3/R8 boundary: if the rendered Blueprint is structurally invalid, the
+    pipeline does NOT declare success — it fails non-retryable, creates no
+    GitHub repo, and leaves the state file for inspection."""
+    from agentic_app_bootstrap.output_schema import FailureEnvelope
+
+    mocks = _patch_all(
+        monkeypatch,
+        tmp_path,
+        render_validate_result={
+            "status": "failed",
+            "error_code": "RENDER_BLUEPRINT_INVALID",
+            "exit_code": 1,
+            "error_message": "services[0].plan: unknown plan",
+            "retryable": False,
+        },
+    )
+    state_path = tmp_path / ".bootstrap-state.json"
+    envelope = orchestrator.orchestrate_create_app(
+        slug="foo",
+        with_frontend=False,  # Backend only: no Expo client to render.
+        description="x",
+        with_github=True,
+        output_dir=tmp_path / "out",
+        state_path=state_path,
+        scaffolded_by="manual",
+        raise_on_failure=False,
+    )
+    model = FailureEnvelope.model_validate(envelope)
+    assert model.status == "failed"
+    assert model.checkpoint == "render_validate"
+    assert model.retryable is False
+    mocks["github"].assert_not_called()
+    # State survives — the broken app must be inspectable, not silently cleaned.
+    assert state_path.exists()

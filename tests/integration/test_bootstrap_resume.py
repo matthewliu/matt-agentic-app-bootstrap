@@ -1,14 +1,14 @@
 """Resume / idempotency integration tests for the bootstrap orchestrator.
 
-U9 / SC2, SC4, R8. These prove the recovery contract the reliability feature
-never had test coverage for: a mid-pipeline kill resumes cleanly with no
-double-creates or orphaned resources, a bad-credential run is blocked before any
-external resource is created, and a *structural* (non-retryable) failure causes
-``--resume`` to refuse rather than loop.
+U9 / SC2, SC4, R8. These prove the recovery contract: a mid-pipeline kill
+resumes cleanly with no double-creates, a bad-credential run is blocked before
+any external resource is created, a *structural* (non-retryable) failure causes
+``--resume`` to refuse rather than loop, and a run that started on Railway
+(removed) is refused before anything runs.
 
 All external providers are stubbed via the ``_patch_all`` harness reused from
 :mod:`tests.unit.test_bootstrap_orchestrator`, so these run fully offline. A
-mid-pipeline kill is simulated by making a chosen stubbed step raise / return a
+mid-pipeline kill is simulated by making a chosen stubbed step return a
 failure envelope, then re-running ``orchestrate_create_app(resume=True, ...)``
 against the SAME state file and asserting the recovery contract.
 """
@@ -22,123 +22,61 @@ import pytest
 from agentic_app_bootstrap.bootstrap import orchestrator
 from agentic_app_bootstrap.bootstrap import state as state_mod
 from agentic_app_bootstrap.bootstrap.state import BootstrapState
-from tests.unit.test_bootstrap_orchestrator import _RW_UUID, _patch_all
+from tests.unit.test_bootstrap_orchestrator import _patch_all
 
 
 # ---------------------------------------------------------------------------
-# SC2 / R3 — kill after Railway init, resume does not re-init (no double create)
+# SC2 / R3 — kill after the GitHub repo exists, resume does not re-create it
 # ---------------------------------------------------------------------------
 
 
-def test_kill_after_railway_init_resume_does_not_reinit(monkeypatch, tmp_path):
-    """SC2/R3: a genuine mid-pipeline kill AFTER Railway init (STEP_RAILWAY
-    marked done) followed by ``--resume`` must NOT re-run ``railway init`` —
-    ``create_railway_project`` is called zero times on the resume run."""
+def test_kill_after_github_repo_resume_does_not_recreate(monkeypatch, tmp_path):
+    """SC2/R3: a mid-pipeline kill AFTER the GitHub repo was created (the push
+    failed) followed by ``--resume`` must NOT create the repo again. It
+    validates the Blueprint again (the push is not done) and pushes once."""
     state_path = tmp_path / ".bootstrap-state.json"
 
-    # --- Run 1: init succeeds, then the Postgres add fails (transient). ---
-    mocks1 = _patch_all(
-        monkeypatch,
-        tmp_path,
-        railway_result={
-            "status": "success",
-            "name": "foo",
-            "workspace": None,
-            "project_id": _RW_UUID,
-        },
-        railway_add_db_result={
-            "status": "failed",
-            "error_code": "RAILWAY_CLI_ERROR",
-            "exit_code": 1,
-            "error_message": "add boom",
-        },
-    )
+    # --- Run 1: repo created, then the push fails (transient). ---
+    mocks1 = _patch_all(monkeypatch, tmp_path)
+    mocks1["github_push"].return_value = {
+        "status": "failed",
+        "error_code": "GH_GIT_ERROR",
+        "exit_code": 128,
+        "error_message": "connection reset",
+    }
     with pytest.raises(SystemExit):
         orchestrator.orchestrate_create_app(
             slug="foo",
             with_frontend=False,  # Backend only: no Expo client to render.
             description="x",
-            with_railway=True,
-            with_github=False,
+            with_github=True,
             output_dir=tmp_path / "out",
             state_path=state_path,
             scaffolded_by="manual",
         )
-    # init ran once in run 1; STEP_RAILWAY is marked, STEP_POSTGRES is not.
-    assert mocks1["railway"].call_count == 1
-    raw = state_path.read_text()
-    assert '"railway":true' in raw or '"railway": true' in raw
-    assert '"postgres":true' not in raw and '"postgres": true' not in raw
+    assert mocks1["github"].call_count == 1
+    persisted = state_mod.read_state(state_path)
+    assert persisted.checkpoints.get("github") is True
+    assert not persisted.checkpoints.get("git_commit")
+    assert persisted.last_failure_retryable is True
 
-    # --- Run 2: resume; Postgres add now succeeds. ---
-    mocks2 = _patch_all(monkeypatch, tmp_path)  # add_database succeeds by default
+    # --- Run 2: resume; the push now succeeds. ---
+    mocks2 = _patch_all(monkeypatch, tmp_path)
     result = orchestrator.orchestrate_create_app(
         slug="foo",
         with_frontend=False,  # Backend only: no Expo client to render.
         description="x",
-        with_railway=True,
-        with_github=False,
+        with_github=True,
         output_dir=tmp_path / "out",
         state_path=state_path,
         scaffolded_by="manual",
         resume=True,
     )
     assert result["status"] == "success"
-    # STEP_RAILWAY was already done → the whole block is skipped: neither the
-    # check() (get_linked_project) nor init (create_railway_project) is called.
-    assert mocks2["railway"].call_count == 0
-    assert mocks2["railway_linked"].call_count == 0
-    # Postgres, the step that failed, is retried and completes once.
-    assert mocks2["railway_add_db"].call_count == 1
-    assert not state_path.exists()
-
-
-def test_resume_adopts_linked_project_when_checkpoint_not_marked(monkeypatch, tmp_path):
-    """SC2/R3 (crash-between-init-and-mark window): if a prior run created the
-    Railway project but crashed before STEP_RAILWAY was marked, resume sees the
-    project via ``get_linked_project`` and adopts it — ``railway init`` is NOT
-    re-run (init call count 0)."""
-    state_path = tmp_path / ".bootstrap-state.json"
-    # Pre-seed a state file where Railway is NOT marked, to model the
-    # crash-between-init-and-checkpoint window.
-    pre_state = BootstrapState(
-        app_slug="foo",
-        variant="full",
-        scaffolded_by="manual",
-        created_at=datetime.now(tz=UTC),
-        checkpoints={},
-        resource_ids={},
-        last_completed_step=None,
-        auth_provider="google",
-    )
-    state_mod.write_state(state_path, pre_state)
-
-    mocks = _patch_all(
-        monkeypatch,
-        tmp_path,
-        railway_linked_result={
-            "status": "success",
-            "linked": True,
-            "project_id": _RW_UUID,
-            "name": "foo",
-            "service_id": None,
-        },
-    )
-    result = orchestrator.orchestrate_create_app(
-        slug="foo",
-        with_frontend=False,  # Backend only: no Expo client to render.
-        description="x",
-        with_railway=True,
-        with_github=False,
-        output_dir=tmp_path / "out",
-        state_path=state_path,
-        scaffolded_by="manual",
-        resume=True,
-    )
-    assert result["status"] == "success"
-    # check() saw the linked project → init MUST NOT be called.
-    mocks["railway_linked"].assert_called_once()
-    assert mocks["railway"].call_count == 0
+    assert mocks2["github"].call_count == 0
+    assert mocks2["render_template"].call_count == 0
+    assert mocks2["render_validate"].call_count == 1
+    assert mocks2["github_push"].call_count == 1
     assert not state_path.exists()
 
 
@@ -159,16 +97,15 @@ def test_preflight_blocks_bad_creds_before_any_create(monkeypatch, tmp_path):
         preflight_result={
             "status": "failed",
             "checkpoint": "preflight",
-            "error_code": "PREFLIGHT_RAILWAY_MISSING",
-            "exit_code": 5,
-            "error_message": "`railway` binary not found on PATH.",
+            "error_code": "RENDER_AUTH_FAILED",
+            "exit_code": 2,
+            "error_message": "run `render login` to authenticate",
         },
     )
     envelope = orchestrator.orchestrate_create_app(
         slug="foo",
         with_frontend=False,  # Backend only: no Expo client to render.
         description="x",
-        with_railway=True,
         with_github=True,
         with_db=True,
         output_dir=tmp_path / "out",
@@ -179,18 +116,12 @@ def test_preflight_blocks_bad_creds_before_any_create(monkeypatch, tmp_path):
     mocks["preflight"].assert_called_once()
     # NOTHING downstream fired — no provider create of any kind.
     mocks["github"].assert_not_called()
-    mocks["railway"].assert_not_called()
-    mocks["railway_linked"].assert_not_called()
-    mocks["railway_env"].assert_not_called()
-    mocks["railway_has_db"].assert_not_called()
-    mocks["railway_add_db"].assert_not_called()
-    mocks["railway_prod_domain"].assert_not_called()
-    mocks["railway_deploy"].assert_not_called()
-    mocks["verify"].assert_not_called()
+    mocks["github_push"].assert_not_called()
+    mocks["render_validate"].assert_not_called()
     mocks["render_template"].assert_not_called()
 
     model = FailureEnvelope.model_validate(envelope)
-    assert model.error_code == "PREFLIGHT_RAILWAY_MISSING"
+    assert model.error_code == "RENDER_AUTH_FAILED"
     assert model.retryable is False
 
 
@@ -199,23 +130,24 @@ def test_preflight_blocks_bad_creds_before_any_create(monkeypatch, tmp_path):
 # ---------------------------------------------------------------------------
 
 
-def test_non_retryable_verify_failure_refuses_resume(monkeypatch, tmp_path):
-    """R8: a STRUCTURAL verify failure (a broken app) persists a non-retryable
+def test_non_retryable_validation_failure_refuses_resume(monkeypatch, tmp_path):
+    """R8: a STRUCTURAL failure (an invalid Blueprint) persists a non-retryable
     marker; on ``--resume`` the orchestrator REFUSES to re-run — it re-executes
-    no steps and reports the structural failure — instead of looping on a
-    genuinely broken app."""
+    no steps and reports the structural failure — instead of looping."""
     from agentic_app_bootstrap.output_schema import FailureEnvelope
 
     state_path = tmp_path / ".bootstrap-state.json"
 
-    # --- Run 1: deploy succeeds, verify structurally fails. ---
+    # --- Run 1: the template renders, the Blueprint validation fails. ---
     _patch_all(
         monkeypatch,
         tmp_path,
-        verify_result={
-            "status": "structural",
-            "error_code": "VERIFY_AUTH_REJECTED",
-            "message": "deployed app rejected a valid app token (401)",
+        render_validate_result={
+            "status": "failed",
+            "error_code": "RENDER_BLUEPRINT_INVALID",
+            "exit_code": 1,
+            "error_message": "services[0].plan: unknown plan",
+            "retryable": False,
         },
     )
     with pytest.raises(SystemExit):
@@ -223,8 +155,7 @@ def test_non_retryable_verify_failure_refuses_resume(monkeypatch, tmp_path):
             slug="foo",
             with_frontend=False,  # Backend only: no Expo client to render.
             description="x",
-            with_railway=True,
-            with_github=False,
+            with_github=True,
             output_dir=tmp_path / "out",
             state_path=state_path,
             scaffolded_by="manual",
@@ -232,17 +163,16 @@ def test_non_retryable_verify_failure_refuses_resume(monkeypatch, tmp_path):
     # The non-retryable marker is persisted so resume can honor it.
     persisted = state_mod.read_state(state_path)
     assert persisted.last_failure_retryable is False
-    assert persisted.last_failure_code == "VERIFY_AUTH_REJECTED"
+    assert persisted.last_failure_code == "RENDER_BLUEPRINT_INVALID"
 
-    # --- Run 2: resume. Even though verify would now succeed, resume must
+    # --- Run 2: resume. Even though validation would now pass, resume must
     # refuse to re-run a structurally-broken app. ---
-    mocks2 = _patch_all(monkeypatch, tmp_path)  # verify would PASS on this run
+    mocks2 = _patch_all(monkeypatch, tmp_path)
     envelope = orchestrator.orchestrate_create_app(
         slug="foo",
         with_frontend=False,  # Backend only: no Expo client to render.
         description="x",
-        with_railway=True,
-        with_github=False,
+        with_github=True,
         output_dir=tmp_path / "out",
         state_path=state_path,
         scaffolded_by="manual",
@@ -250,16 +180,15 @@ def test_non_retryable_verify_failure_refuses_resume(monkeypatch, tmp_path):
         raise_on_failure=False,
     )
     # It refused: NO steps were re-executed.
-    mocks2["railway"].assert_not_called()
-    mocks2["railway_deploy"].assert_not_called()
-    mocks2["verify"].assert_not_called()
+    mocks2["render_validate"].assert_not_called()
+    mocks2["github"].assert_not_called()
     mocks2["render_template"].assert_not_called()
 
     # And it reported the structural failure, non-retryable.
     model = FailureEnvelope.model_validate(envelope)
     assert model.status == "failed"
     assert model.checkpoint == "resume"
-    assert model.error_code == "VERIFY_AUTH_REJECTED"
+    assert model.error_code == "RENDER_BLUEPRINT_INVALID"
     assert model.retryable is False
 
 
@@ -269,15 +198,16 @@ def test_retryable_failure_still_allows_resume(monkeypatch, tmp_path):
     refuse logic against over-triggering on ordinary transient failures."""
     state_path = tmp_path / ".bootstrap-state.json"
 
-    # --- Run 1: deploy fails transiently (retryable). ---
+    # --- Run 1: the validation call fails transiently (Render 503). ---
     _patch_all(
         monkeypatch,
         tmp_path,
-        railway_deploy_result={
+        render_validate_result={
             "status": "failed",
-            "error_code": "RAILWAY_CLI_ERROR",
+            "error_code": "RENDER_VALIDATE_FAILED",
             "exit_code": 1,
-            "error_message": "deploy boom",
+            "error_message": "validation request failed with status 503",
+            "retryable": True,
         },
     )
     with pytest.raises(SystemExit):
@@ -285,8 +215,7 @@ def test_retryable_failure_still_allows_resume(monkeypatch, tmp_path):
             slug="foo",
             with_frontend=False,  # Backend only: no Expo client to render.
             description="x",
-            with_railway=True,
-            with_github=False,
+            with_github=True,
             output_dir=tmp_path / "out",
             state_path=state_path,
             scaffolded_by="manual",
@@ -295,22 +224,70 @@ def test_retryable_failure_still_allows_resume(monkeypatch, tmp_path):
     # Transient failure → marker is retryable-True, resume is allowed.
     assert persisted.last_failure_retryable is True
 
-    # --- Run 2: resume; deploy now succeeds → run completes. ---
+    # --- Run 2: resume; validation now passes → run completes. ---
     mocks2 = _patch_all(monkeypatch, tmp_path)
     result = orchestrator.orchestrate_create_app(
         slug="foo",
         with_frontend=False,  # Backend only: no Expo client to render.
         description="x",
-        with_railway=True,
-        with_github=False,
+        with_github=True,
         output_dir=tmp_path / "out",
         state_path=state_path,
         scaffolded_by="manual",
         resume=True,
     )
     assert result["status"] == "success"
-    # The deploy step (which failed) is retried and completes.
-    mocks2["railway_deploy"].assert_called_once()
-    # verify ran as the final gate after the successful redeploy.
-    mocks2["verify"].assert_called_once()
+    # The template step was done; the failed validation is retried, then the
+    # repo is created and pushed.
+    mocks2["render_template"].assert_not_called()
+    mocks2["render_validate"].assert_called_once()
+    mocks2["github"].assert_called_once()
+    mocks2["github_push"].assert_called_once()
     assert not state_path.exists()
+
+
+# ---------------------------------------------------------------------------
+# Railway support was removed: an old Railway run cannot resume
+# ---------------------------------------------------------------------------
+
+
+def test_resume_of_a_half_made_railway_run_is_refused(monkeypatch, tmp_path):
+    """A Railway run that stopped after creating its project is refused with
+    RAILWAY_REMOVED. No provider call runs and the state file keeps the IDs
+    the owner needs to delete the Railway resources by hand."""
+    state_path = tmp_path / ".bootstrap-state.json"
+    state_mod.write_state(
+        state_path,
+        BootstrapState(
+            app_slug="foo",
+            variant="full",
+            scaffolded_by="manual",
+            created_at=datetime.now(tz=UTC),
+            checkpoints={"github": True, "railway": True},
+            resource_ids={"railway_project_id": "6ba7b810-9dad-11d1-80b4-00c04fd430c8"},
+            last_completed_step="railway",
+            deploy_target="railway",
+            auth_provider="google",
+            railway_workspace="agent-sandbox",
+            frontend="none",
+        ),
+    )
+    before = state_path.read_text()
+    mocks = _patch_all(monkeypatch, tmp_path)
+
+    envelope = orchestrator.orchestrate_create_app(
+        slug="foo",
+        with_frontend=False,  # Backend only: no Expo client to render.
+        description="x",
+        output_dir=tmp_path / "out",
+        state_path=state_path,
+        resume=True,
+        raise_on_failure=False,
+    )
+
+    assert envelope["error_code"] == "RAILWAY_REMOVED"
+    assert envelope["retryable"] is False
+    assert "Delete a Railway app" in envelope["error_message"]
+    for name in ("preflight", "github", "github_push", "render_validate", "render_template"):
+        mocks[name].assert_not_called()
+    assert state_path.read_text() == before

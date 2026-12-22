@@ -1,7 +1,7 @@
 # Security Patterns
 
 ## Shell Injection via eval()
-Never use `eval "$output"` on external API output. Even "trusted" Python scripts ultimately carry data from external APIs (GitHub, Render, Railway). Parse with `read`, `cut`, or `grep` instead.
+Never use `eval "$output"` on external API output. Even "trusted" Python scripts ultimately carry data from external APIs (GitHub, Render). Parse with `read`, `cut`, or `grep` instead.
 Source: a past review record
 
 ## Secrets in CLI Arguments
@@ -17,9 +17,9 @@ Never hardcode live production URLs (e.g., a sign-in provider endpoint) as templ
 Source: a past review record
 
 ## CORS Environment Separation
-`localhost` CORS origins belong only in local `.env`, never in production Railway env vars. Bootstrap script correctly sets production CORS to domain-only. Multiple security reviewers flagged as defense-in-depth.
+`localhost` CORS origins belong only in local `.env`, never in the production host's env vars. Production CORS is domain-only. Multiple security reviewers flagged as defense-in-depth.
 Source: a past review record
 
-## RAILWAY_REGION Validation
-Environment variables interpolated into JSON GraphQL strings must be validated (e.g., `^[a-z0-9-]+$`) before use. Without validation, a malformed value corrupts the mutation payload.
+## Validate Values Interpolated Into Structured Payloads
+Environment variables interpolated into JSON or GraphQL strings must be validated (e.g., `^[a-z0-9-]+$`) before use. Without validation, a malformed value corrupts the payload. (First found on the removed Railway region setting.)
 Source: a past review record

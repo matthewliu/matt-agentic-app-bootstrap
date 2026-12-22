@@ -30,6 +30,13 @@ def enabled(monkeypatch):
     monkeypatch.setattr(llms_txt_settings, "llms_txt_public_url", ORIGIN)
 
 
+@pytest.fixture
+def no_pages(monkeypatch):
+    """Empty PUBLIC_PAGES, so a test that checks the whole file passes after
+    the app lists its own pages."""
+    monkeypatch.setattr(llms_txt, "PUBLIC_PAGES", [])
+
+
 def _operations(target: FastAPI, *, protected: bool) -> set[tuple[str, str]]:
     """(method, path) pairs of the routes that do, or do not, require sign-in."""
     return {
@@ -286,11 +293,11 @@ class TestNoProtectedRoute:
 
 
 class TestContent:
-    def test_minimal_file_has_title_and_summary(self):
+    def test_minimal_file_has_title_and_summary(self, no_pages):
         demo = FastAPI(title="demo", description="Line one.\n  Line two.")
         assert build_llms_txt(demo, ORIGIN) == "# demo\n\n> Line one. Line two.\n"
 
-    def test_blank_description_adds_no_blockquote(self):
+    def test_blank_description_adds_no_blockquote(self, no_pages):
         assert build_llms_txt(FastAPI(title="demo", description="  \n "), ORIGIN) == "# demo\n"
 
     def test_api_entries_link_to_the_public_schema(self):

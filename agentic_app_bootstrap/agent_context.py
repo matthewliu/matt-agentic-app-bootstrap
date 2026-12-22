@@ -78,8 +78,7 @@ SLUG_GLOSSARY: dict[str, str] = {
     "slug": (
         "Raw user-supplied identifier (e.g. ``my-dashboard``); lowercase, "
         "matches ``^[a-z0-9][a-z0-9-]{1,48}[a-z0-9]$``. Used as the directory "
-        "name, GitHub repo name, Render service name, and Railway project "
-        "name."
+        "name, GitHub repo name, and Render service name."
     ),
     "APP_UPPER": (
         "Underscored, uppercased form (e.g. ``MY_DASHBOARD``). Used as the "
@@ -101,8 +100,8 @@ SLUG_GLOSSARY: dict[str, str] = {
 AUTH_INFO: dict[str, Any] = {
     "description": (
         "Bootstrap CLI. ``agentic-app-bootstrap`` uses the official CLI logins of the "
-        "person who runs it: ``gh`` (GitHub), ``render`` (Render target), and "
-        "``railway`` (Railway target only). It stores no credential and reads "
+        "person who runs it: ``gh`` (GitHub) and ``render`` (Render). It "
+        "stores no credential and reads "
         "no settings file. No per-app actor-sub header applies — "
         "``agentic-app-bootstrap`` does not call generated apps' runtime APIs."
     ),
@@ -110,7 +109,6 @@ AUTH_INFO: dict[str, Any] = {
     "cli_logins": [
         "gh auth login",
         "render login",
-        "railway login  (only for --deploy-target railway)",
     ],
     "required_env_vars": [],
 }

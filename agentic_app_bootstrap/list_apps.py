@@ -5,7 +5,7 @@ Pure read-only scan of the app directory: finds each subdirectory containing a
 
 §R18 — NO live status checks
 ----------------------------
-This module deliberately does NOT call out to GitHub or Railway to
+This module deliberately does NOT call out to GitHub or Render to
 verify resources still exist. The state file is the registry of record;
 keeping ``list-apps`` offline-safe means:
 
@@ -49,11 +49,12 @@ def _build_block(
     """Pluck ``<prefix>_*`` resource IDs into a sub-block, stripping the prefix.
 
     Returns ``None`` when no keys match — preserves the schema contract
-    that an absent surface (``--no-github``, ``--no-railway``)
+    that an absent surface (for example ``--no-github``)
     shows up as ``null`` rather than an empty dict.
 
     Used identically for the ``github`` / ``railway`` sub-blocks;
-    factored to keep the projection rule in one place.
+    factored to keep the projection rule in one place. Only a state file
+    from before Railway support was removed has ``railway_*`` IDs.
     """
     needle = f"{prefix}_"
     block: dict[str, Any] = {

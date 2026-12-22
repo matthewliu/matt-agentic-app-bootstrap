@@ -8,7 +8,7 @@
 
 ## 1. Mental Model (one paragraph)
 
-`agentic-app-bootstrap` is the **factory**. It creates new sibling apps next to this repo. By default, each app gets its own GitHub repo, a `render.yaml` Blueprint for Render (web service plus its own Postgres), Google sign-in for people, and agent keys for agents. Each app also gets its own Typer CLI and MCP server. **Agent isolation is fully per-app:** an agent key for App A cannot authorize a call to App B. An app shares no sign-in state with other apps. Every app uses Google sign-in, on Render and on Railway. Logto sign-in was removed; the git tag `logto-final` keeps the last version with it. Read `AGENTS.md`, "Security boundaries", before you change anything that touches sign-in or agent credentials.
+`agentic-app-bootstrap` is the **factory**. It creates new sibling apps next to this repo. By default, each app gets its own GitHub repo, a `render.yaml` Blueprint for Render (web service plus its own Postgres), Google sign-in for people, and agent keys for agents. Each app also gets its own Typer CLI and MCP server. **Agent isolation is fully per-app:** an agent key for App A cannot authorize a call to App B. An app shares no sign-in state with other apps. Every app uses Google sign-in and deploys to Render. Logto sign-in was removed; the git tag `logto-final` keeps the last version with it. Read `AGENTS.md`, "Security boundaries", before you change anything that touches sign-in or agent credentials.
 
 ---
 
@@ -55,7 +55,7 @@ Both CLIs follow the **same conventions** (R2 stdout discipline, R3 envelope sha
   "scaffolded_by": "agent",
   "deploy_target": "render",
   "frontend": "expo",
-  "completed_steps": ["template","render_validate","github","git_commit"],
+  "completed_steps": ["template","lockfile","render_validate","github","git_commit"],
   "github": { "...": "..." },
   "railway": null,
   "render": { "status": "awaiting_blueprint_apply", "blueprint_url": "https://render.com/deploy?repo=...", "...": "..." },
@@ -73,11 +73,11 @@ Schema is **additive** (`extra="allow"` on the Pydantic model) — new top-level
 {
   "status": "failed",
   "app_slug": "notes",
-  "checkpoint": "railway",
+  "checkpoint": "github",
   "exit_code": 3,
-  "error_code": "RAILWAY_CLI_ERROR",
-  "error_message": "railway init failed",
-  "completed_steps": ["github"],
+  "error_code": "GH_CLI_ERROR",
+  "error_message": "gh repo create failed",
+  "completed_steps": ["template", "lockfile", "render_validate"],
   "retryable": true,
   "schema_version": 2
 }
@@ -86,7 +86,7 @@ Schema is **additive** (`extra="allow"` on the Pydantic model) — new top-level
 **`retryable` (the authoritative retry signal).** Every failure envelope carries a boolean `retryable`. It — not the exit code — is what you should branch on:
 
 - `retryable: true` → a transient failure (rate limit, network blip, an auth hiccup). Re-invoking the same command (with `--resume` for `create-app`) may succeed.
-- `retryable: false` → a **structural / deterministic** failure. Re-running the identical command cannot help. Fix the input or surface it to the human. Examples: bad flags, a removed flag (`REMOVED_FLAG`), invalid slug, unsupported `--api-version`, a failed `--preflight`, a `--resume` of a Logto run (`LOGTO_REMOVED`).
+- `retryable: false` → a **structural / deterministic** failure. Re-running the identical command cannot help. Fix the input or surface it to the human. Examples: bad flags, a removed flag (`REMOVED_FLAG`), invalid slug, unsupported `--api-version`, a failed `--preflight`, a `--resume` of a Logto run (`LOGTO_REMOVED`) or a Railway run (`RAILWAY_REMOVED`).
 
 Older callers keying off `exit_code` alone still work, but `retryable` is more precise (the same exit code can be retryable in one situation and not another).
 
@@ -95,11 +95,11 @@ Older callers keying off `exit_code` alone still work, but `retryable` is more p
 | Code | Meaning | Retry? (defer to `retryable`) |
 |---|---|---|
 | 0 | Success | n/a |
-| 1 | Validation / user error (bad slug, bad flag, removed flag or variant, Logto sign-in) | No — `retryable: false` |
-| 2 | Auth failure (a `gh`, `render`, or `railway` CLI is logged out) | Usually no — surface to human |
+| 1 | Validation / user error (bad slug, bad flag, removed flag or variant, Logto sign-in, Railway) | No — `retryable: false` |
+| 2 | Auth failure (a `gh` or `render` CLI is logged out) | Usually no — surface to human |
 | 3 | Provisioning-class error (a `create-app` step failed) | Sometimes — read `retryable` |
 | 4 | Network error (DNS, connection) | Yes, with backoff |
-| 5 | Railway/GitHub / misconfig failure | Sometimes — read `retryable` |
+| 5 | GitHub / misconfig failure | Sometimes — read `retryable` |
 | 6 | Rate limited | Yes, after `error_message`'s retry hint |
 
 On a failure with `retryable: true`, you can **resume**: re-invoke the same `create-app` command with `--resume`. The orchestrator reads `<app_dir>/.bootstrap-state.json` and skips completed steps. If `retryable: false`, `--resume` will refuse rather than loop on a genuinely broken app.
@@ -110,14 +110,14 @@ Read `error_code` (stable, machine-readable) alongside `retryable`:
 
 | `error_code` | Where | Meaning / action |
 |---|---|---|
-| `REMOVED_FLAG` | `create-app` | You passed a flag that was removed with Logto sign-in: `--admin-keystore`, `--passphrase-fd`, `--platform-domain`, `--no-logto`, `--no-auth`, or `--with-auth`. The message names the flag and the git tag `logto-final`. Remove the flag. Nothing was created. Exit 1, `retryable: false`. |
+| `REMOVED_FLAG` | `create-app` | You passed a removed flag. Removed with Logto sign-in: `--admin-keystore`, `--passphrase-fd`, `--platform-domain`, `--no-logto`, `--no-auth`, and `--with-auth`. Removed with Railway: `--no-railway` and `--railway-workspace`. The message names the flag and why it was removed. Remove the flag. For a local app without hosting, use `--no-deploy`. Nothing was created. Exit 1, `retryable: false`. |
+| `RAILWAY_REMOVED` | `create-app`, including `--resume` | `--deploy-target railway` was given, or `--resume` found a run that started on Railway. A state file with no `deploy_target` field counts as a Railway run. Every app deploys to Render now. The check runs before `--dry-run`, `--preflight`, or any write, and the state file does not change. For a new app, remove `--deploy-target railway`. For a resume, surface it to the human: delete the Railway project as "Delete a Railway app" in [choosing-options.md](choosing-options.md#delete-a-railway-app) describes, then the app folder, and start again. Exit 1, `retryable: false`. |
 | `LOGTO_REMOVED` | `create-app`, including `--resume` | `--auth-provider logto` was given, or `--resume` found a run that started with Logto sign-in. Old Railway state files with no `auth_provider` count as Logto runs. The check runs before `--dry-run`, `--preflight`, or any write, and the state file does not change. Surface it to the human: finish the run from the tag `logto-final`, or delete what the run created first, then the app folder and its `.bootstrap-state.json`, and start again. Exit 1, `retryable: false`. |
 | `VARIANT_REMOVED` | `create-app`, including `--resume` | `--variant static-dashboard` was removed. Use `--variant full` or `--variant lightweight-api`. `--resume` of a static-dashboard run stops with this code too, before `--dry-run`, `--preflight`, or any write, and the state file does not change. Surface that case to the human like `LOGTO_REMOVED`. Exit 1, `retryable: false`. |
 | `UNSUPPORTED_API_VERSION` | `create-app` | `--api-version` is not 2. Version 1 had the `logto` blocks. Remove the flag or pass `--api-version 2`. Exit 1, `retryable: false`. |
-| `PREFLIGHT_RAILWAY_WORKSPACE_REQUIRED` | `create-app` (Railway target) | Your Railway login has more than one workspace and no `--railway-workspace` was given. The message lists `name (id)` for each one. Re-run with `--railway-workspace <id>`. `retryable: false`. |
-| `RAILWAY_PROJECT_MISMATCH` | `create-app` | The resumed Railway project id doesn't match state — refuses rather than touch the wrong project. `retryable: false`. |
-| `VERIFY_NO_DOMAIN` | `create-app` (verify phase) | Post-deploy verification found no live domain to check. `retryable: false`. |
 | `FRONTEND_CONFLICT` | `create-app`, including `--preflight` and `--dry-run` | The frontend choice is not possible. `--frontend` with a value other than `expo` (the Vite frontend was removed), or a frontend with `--no-db`. Nothing was created. Follow the message: usually remove `--frontend` or add `--no-frontend`. `retryable: false`. |
+| `PREFLIGHT_PNPM_MISSING`, `PREFLIGHT_PNPM_VERSION` | `create-app`, including `--preflight` | The app has the Expo frontend (the default), and `pnpm` is missing or is not pnpm 10. create-app uses pnpm 10 to write `pnpm-lock.yaml`, the same major as the app's Dockerfile and CI. Nothing was created. Surface it to the human: install pnpm 10 as the message says, or pass `--no-frontend`. Exit 5, `retryable: false`. |
+| `PNPM_LOCKFILE_FAILED` | `create-app` | `pnpm install --lockfile-only` did not write `pnpm-lock.yaml`. The template is rendered, and no GitHub repo exists yet. The message ends with the pnpm error. Usually the network or the npm registry failed. Run the same command with `--resume`. `retryable: true`. |
 | `FRONTEND_MISMATCH` | `create-app --resume` | The resumed run started with another frontend choice, or with the removed Vite frontend. Nothing was changed. Follow the message. `retryable: false`. |
 
 ---
@@ -128,13 +128,13 @@ For a new app, start with the [local bootstrap steps in the README](../README.md
 
 For hosting, wait for the user's approval. Then follow [Create an app with GitHub and Render](../README.md#create-an-app-with-github-and-render). A default Render app uses Google sign-in for people and agent keys for agents. See the [Google sign-in setup guide](google-auth-setup-guide.md).
 
-### Railway
+### Hosted run: agent steps
 
-Use these steps when the user chose Railway. A Railway app uses Google sign-in and agent keys, the same as a Render app. It can have the Expo frontend.
+Every app deploys to Render. Railway was removed on 2026-12-22. Do not pass `--deploy-target railway`, `--no-railway`, or `--railway-workspace`: each one stops the run with an error.
 
 **Prerequisites the human has done for you:**
 - `agentic-app-bootstrap` is installed (CLI on PATH)
-- `gh` and `railway` CLIs are authenticated. The `railway login` session is the only Railway credential: the CLI removes `RAILWAY_TOKEN` and `RAILWAY_API_TOKEN` from every `railway` call. The CLI loads no `./.env` file.
+- `gh` and `render` CLIs are authenticated. The CLI loads no `./.env` file.
 
 **Step 1: Discover the surface.**
 
@@ -147,35 +147,32 @@ Output: full Typer tree (commands, args, options, exit codes). Cache this once p
 **Step 2: Dry-run first.** Always. Validates flags, checks slug, returns a synthetic envelope describing what *would* happen — without any external calls.
 
 ```bash
-agentic-app-bootstrap --json create-app notes --dry-run --description "Personal notes" \
-  --deploy-target railway --railway-workspace <workspace-id>
+agentic-app-bootstrap --json create-app notes --dry-run --description "Personal notes"
 ```
 
-**Step 3: Real run.** Get the user's approval first: this run creates paid Railway resources.
+**Step 3: Real run.** Get the user's approval first: this run creates a private GitHub repo. It creates no Render resource.
 
 ```bash
 agentic-app-bootstrap --json create-app notes \
   --description "Personal notes" \
-  --deploy-target railway \
-  --railway-workspace <workspace-id> \
   --variant full \
   --scaffolded-by agent
 ```
 
-**Step 4: Parse the success envelope.** Read `railway.project_id` for the Railway project. Read `auth.required_settings` and `auth.next_step`. The person sets the Google settings on the Railway service. The envelope never holds a secret.
+**Step 4: Parse the success envelope.** Read `render.blueprint_url` and `render.next_step`: the person applies the Blueprint in Render, which creates the paid resources. Read `auth.required_settings` and `auth.next_step`. The person sets the Google settings on the Render service. The envelope never holds a secret.
 
 **Step 5: Handle failure.** If `status: failed`:
 1. Read `exit_code`, `error_code`, and `retryable`
 2. If `retryable: true`: re-invoke the same command with `--resume`
 3. If `retryable: false`: surface the envelope to the human; do not retry
 
-Bootstrap has no command to delete an app. If a failed run leaves a Railway project behind, the human deletes it. See "Delete a Railway app" in [choosing-options.md](choosing-options.md#delete-a-railway-app).
+Bootstrap has no command to delete an app. If a failed run leaves a GitHub repo behind, the human decides whether to delete it.
 
 ---
 
 ## 5. Calling a scaffolded app's API — agent recipe
 
-A Render app is not live until a person applies its Blueprint. A Railway app is live after `create-app`. Every protected route returns 503 `auth_not_configured` until the person sets the Google settings.
+An app is not live until a person applies its Render Blueprint. Every protected route returns 503 `auth_not_configured` until the person sets the Google settings.
 
 Agents call the API with an agent key. The person gets the key with `<app-name> login` (section 6). **Prefer the app's CLI.** The CLI reads the key itself, so the key never enters your context.
 
@@ -225,7 +222,7 @@ The app's README, section "CLI and MCP Server", has the Claude Code setup. Every
 
 | App auth | CLI and MCP credential | Set where the CLI runs |
 |---|---|---|
-| Google (every app, Render and Railway) | App agent key `agk.<key_id>.<secret>`, bound to one actor, read-only by default | Nothing after `<app-name> login`. Break-glass: `<APP_UPPER>_AGENT_KEY_FILE` (preferred) or `<APP_UPPER>_AGENT_KEY` |
+| Google (every app) | App agent key `agk.<key_id>.<secret>`, bound to one actor, read-only by default | Nothing after `<app-name> login`. Break-glass: `<APP_UPPER>_AGENT_KEY_FILE` (preferred) or `<APP_UPPER>_AGENT_KEY` |
 
 A Google sign-in token is never a machine credential. Never print or read an agent key file into your context. The full agent-key contract is in `docs/agent-auth-contract.md`.
 
@@ -258,7 +255,7 @@ A Google sign-in token is never a machine credential. Never print or read an age
 agentic-app-bootstrap --json list-apps
 ```
 
-Returns a registry of all scaffolded apps with their GitHub and Railway resource IDs. Read-only — does not call any external API. Use this to discover what apps you have credentials for.
+Returns a registry of all scaffolded apps with their GitHub resource IDs. An app from an old Railway run can also show its Railway resource IDs. Read-only — does not call any external API. Use this to discover what apps you have credentials for.
 
 ---
 
@@ -271,9 +268,9 @@ agentic-app-bootstrap --json create-app <slug> --preflight
 ```
 
 - Exit `0` (`status: success`) → all checks pass; the real run won't fail on missing creds.
-- On failure you get a normal failure envelope with a `PREFLIGHT_*` `error_code` and `retryable: false` (a missing binary, a logged-out CLI, or a missing setting such as `--railway-workspace` can't be fixed by re-running the same command — fix the environment first). This matches the `retryable` value the full `create-app` path reports for the same failure.
+- On failure you get a normal failure envelope with a `PREFLIGHT_*` `error_code` and `retryable: false` (a missing binary or a logged-out CLI can't be fixed by re-running the same command — fix the environment first). This matches the `retryable` value the full `create-app` path reports for the same failure.
 
-Preflight honours the same provider opt-outs as `create-app` (`--no-railway`, `--no-github`, `--no-deploy`) — skipped providers don't demand their creds.
+Preflight honours the same provider opt-outs as `create-app` (`--no-github`, `--no-deploy`) — skipped providers don't demand their creds. For an app with the Expo frontend, preflight also checks for pnpm 10. `--no-frontend` skips that check.
 
 ---
 
@@ -282,9 +279,9 @@ Preflight honours the same provider opt-outs as `create-app` (`--no-railway`, `-
 Bootstrap has no `teardown` command. The `teardown` and `admin` commands were removed with Logto sign-in. The human deletes the hosted resources:
 
 - **Render:** the human deletes the web service and the database in the Render dashboard.
-- **Railway:** the human follows "Delete a Railway app" in [choosing-options.md](choosing-options.md#delete-a-railway-app). The steps find the exact project ID first, because a workspace can hold projects with similar names.
+- **Railway (old apps only):** the human follows "Delete a Railway app" in [choosing-options.md](choosing-options.md#delete-a-railway-app). The steps find the exact project ID first, because a workspace can hold projects with similar names.
 
-A `--resume` refusal of a Railway run can end with this hint (`LOGTO_REMOVED`, `VARIANT_REMOVED`, or `FRONTEND_MISMATCH`): `The Railway project can already exist. To delete it, follow "Delete a Railway app" in docs/choosing-options.md.` Show the hint to the human.
+A `--resume` refusal of a Railway run ends with a hint that points to "Delete a Railway app". Show the hint to the human.
 
 ---
 
@@ -296,8 +293,8 @@ A `--resume` refusal of a Railway run can end with this hint (`LOGTO_REMOVED`, `
 4. **Never share credentials across apps.** App A's agent key is for App A only. There is no scenario where reusing it against App B is correct.
 5. **Never bypass `--dry-run` for new commands.** First invocation of a new command always dry-runs.
 6. **Fail loudly on `status: failed`.** Do not transform a failure envelope into a success one for the caller.
-7. **Do not delete hosted resources yourself.** A human deletes a Railway project, a Render service, or a GitHub repo (section 9).
-8. **Do not invoke `/create-pr`, `/merge-pr`, or any branch-pushing skill on `feature/agent-author-support` without the human's go-ahead.** The bootstrap pipeline can create real GitHub repos and Railway services — irreversible.
+7. **Do not delete hosted resources yourself.** A human deletes a Render service, an old Railway project, or a GitHub repo (section 9).
+8. **Do not invoke `/create-pr`, `/merge-pr`, or any branch-pushing skill on `feature/agent-author-support` without the human's go-ahead.** The bootstrap pipeline can create real GitHub repos — irreversible.
 
 ---
 
@@ -313,17 +310,13 @@ agentic-app-bootstrap --json create-app <slug> --dry-run
 # Real scaffold, default target (Google sign-in on Render)
 agentic-app-bootstrap --json create-app <slug> --description "..." --scaffolded-by agent
 
-# Real scaffold on Railway (see docs/choosing-options.md for the risks)
-agentic-app-bootstrap --json create-app <slug> \
-  --description "..." \
-  --deploy-target railway \
-  --railway-workspace <workspace-id> \
-  --scaffolded-by agent
+# Local app only: no GitHub repo, no Render calls (render.yaml is still written)
+agentic-app-bootstrap --json create-app <slug> --no-github --no-deploy --scaffolded-by agent
 
 # Validate CLIs and logins only — create nothing
 agentic-app-bootstrap --json create-app <slug> --preflight
 
-# Resume a partial scaffold (reuses the recorded deploy target and Railway workspace)
+# Resume a partial scaffold
 agentic-app-bootstrap --json create-app <slug> --resume
 
 # List existing apps + their resource IDs
@@ -346,5 +339,5 @@ agentic-app-bootstrap --json list-apps
 - `AGENTS.md` — project-level context for every coding agent (`CLAUDE.md` imports it), including the "Security boundaries" section that explains the per-app isolation of sign-in and agent credentials
 - `docs/SECURITY.md` — threat model and the 8 per-app isolation invariants
 - `docs/agent-auth-contract.md` — the agent key contract for the generated CLI and MCP server
-- `docs/choosing-options.md` — Render or Railway, and "Delete a Railway app"
+- `docs/choosing-options.md` — app options, removed options (Railway, Logto, Vite), and "Delete a Railway app"
 - `docs/bootstrap-process-flow.md` — step-by-step bootstrap walkthrough (what each phase does)

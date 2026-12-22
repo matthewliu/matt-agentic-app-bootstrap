@@ -13,15 +13,27 @@ RUN npm i -g pnpm@10
 
 # Google sign-in needs no build-time values: the browser asks the backend.
 
-# Copy workspace config first (for layer caching). No committed pnpm-lock.yaml
-# is shipped by the scaffold, so the lockfile is generated at build time.
-COPY package.json pnpm-workspace.yaml .npmrc ./
+# Copy workspace config first (for layer caching). The pattern
+# `pnpm-lock.yaml*` copies the lockfile when the repo has one. create-app
+# puts pnpm-lock.yaml in the first commit. An app made without create-app can
+# have no lockfile until its first local `pnpm install`; the copy still works.
+COPY package.json pnpm-workspace.yaml .npmrc pnpm-lock.yaml* ./
 COPY {{ web_dir }}/package.json {{ web_dir }}/
 COPY shared/package.json shared/
 
-# Install dependencies. Keep this flag identical in .github/workflows/ci.yml
-# for CI: no committed pnpm-lock.yaml, and pnpm turns --frozen-lockfile ON by default when CI=true, so it must be disabled explicitly or the install dies with ERR_PNPM_NO_LOCKFILE. Commit a lockfile and flip these to --frozen-lockfile together.
-RUN pnpm install --no-frozen-lockfile
+# Install dependencies. Keep this command identical in .github/workflows/ci.yml.
+# With pnpm-lock.yaml: install the exact locked versions. --frozen-lockfile
+# stops the build when the lockfile does not match package.json.
+# Without pnpm-lock.yaml: pnpm picks versions now, and they can differ from the
+# versions you tested. pnpm turns --frozen-lockfile ON by default when CI=true,
+# so this path turns it off explicitly, or the install stops with
+# ERR_PNPM_NO_LOCKFILE. Commit pnpm-lock.yaml to use the first path.
+RUN if [ -f pnpm-lock.yaml ]; then \
+      pnpm install --frozen-lockfile; \
+    else \
+      echo "WARNING: no pnpm-lock.yaml. Commit it so builds use the versions you tested." >&2; \
+      pnpm install --no-frozen-lockfile; \
+    fi
 
 # Copy source files
 COPY {{ web_dir }}/ {{ web_dir }}/

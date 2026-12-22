@@ -129,18 +129,22 @@ github_user:
   default: ""
   help: "GitHub username (auto-detected from gh CLI if empty)"
 
-# Where the app deploys. `railway` renders railway.json; `render` renders a
-# render.yaml Blueprint instead. The default stays `railway` because apps
-# generated before this question have no recorded answer, and `copier update`
-# must keep rendering railway.json for them. The create-app CLI resolves the
-# target and always passes it explicitly.
+# Where the app deploys. `render` renders a render.yaml Blueprint. Railway
+# support was removed on 2026-12-22; the git tag railway-final keeps the last
+# version with it. The default stays `railway` because apps generated before
+# this question have no recorded answer, and those apps were Railway apps.
+# The validator refuses `railway`, and the default fails it too, so
+# `copier update`, `recopy`, and `copy --data-file` on an old Railway app
+# stop with the message instead of changing the app. The create-app CLI
+# always passes `render`.
 deploy_target:
   type: str
   default: "railway"
   choices:
     - "render"
     - "railway"
-  help: "Deploy target — render (render.yaml Blueprint) or railway (railway.json)."
+  help: "Deploy target — render (render.yaml Blueprint). Railway support was removed."
+  validator: "{% if deploy_target == 'railway' %}Railway support was removed. Every app deploys to Render with render.yaml. This template cannot update or re-render a Railway app. The git tag railway-final keeps the last version with Railway.{% endif %}"
 
 # ---------------------------------------------------------------------------
 # Variant (added by agent-author-support / task #11 + #15).

@@ -57,13 +57,13 @@ FastAPI auto-generates interactive API docs:
 
 The app writes one JSON log line for each HTTP response. It records the method, route template, status, duration, and a server-generated request ID. A route template looks like `/api/notes/{note_id}`. This log does not include the actual ID, query string, request body, or credentials.
 
-Copy `X-Request-ID` from a response. Search for that ID in the {% if deploy_target == 'render' %}Render service's **Logs** page{% else %}Railway service logs{% endif %} or the local terminal. The error log includes the exception type and up to four file names and line numbers. The app returns a generic error message to the caller. Use `--no-access-log` when you start Uvicorn so its separate access log does not print raw URLs.
+Copy `X-Request-ID` from a response. Search for that ID in the {% if deploy_target == 'render' %}Render service's **Logs** page{% endif %} or the local terminal. The error log includes the exception type and up to four file names and line numbers. The app returns a generic error message to the caller. Use `--no-access-log` when you start Uvicorn so its separate access log does not print raw URLs.
 {% if auth_provider == 'google' %}
 Optional analytics and error reporting can read the current request's ID, opaque account ID, and caller label through `app.telemetry.get_request_context()`. The account ID is empty when the app has no `TELEMETRY_ID_SECRET`.
 
 A recipe can read the signed-in person's email through `app.telemetry.current_actor_email()`. The app sets it only after the request's credential passes its check. It is empty for an agent key from `AGENT_CREDENTIALS`. The app never writes this value to its logs, analytics, or error reports. An integration that sends it needs its own opt-in setting.
 
-{% if deploy_target == 'render' %}The Blueprint tells Render to generate `TELEMETRY_ID_SECRET` for the service if the variable is missing. Render keeps an existing value. For local development, set the secret in `.env`.{% else %}Set `TELEMETRY_ID_SECRET` in the server environment or the local `.env`.{% endif %} Use a separate random secret for each app and stage. Changing the secret changes the account IDs.
+{% if deploy_target == 'render' %}The Blueprint tells Render to generate `TELEMETRY_ID_SECRET` for the service if the variable is missing. Render keeps an existing value. For local development, set the secret in `.env`.{% endif %} Use a separate random secret for each app and stage. Changing the secret changes the account IDs.
 
 An authenticated agent can report either the CLI or MCP label. The label is for telemetry only. Access depends on the key and its scopes.
 {% if use_expo %}
@@ -77,7 +77,7 @@ Umami is the default receiver. Set {% if use_file_config %}`provider = "off"` in
 
 {% if use_file_config %}The app sends no analytics until you set `[app].umami_website_id`.{% else %}The app sends no analytics until you set `UMAMI_WEBSITE_ID`.{% endif %} For a new Umami instance, we recommend self-hosting it on Render. The [Umami setup guide](https://github.com/matthewliu/matt-agentic-app-bootstrap/blob/main/docs/umami-setup.md) explains how to host it, connect an existing instance, or use Umami Cloud. Create one website for this app in Umami. Copy its public website ID.
 
-{% if use_file_config %}1. Set `umami_website_id` in the `[app]` table of `config/{{ deploy_target }}.toml`. For a local test, edit `config/app.toml`.{% else %}1. Set `UMAMI_WEBSITE_ID` {% if deploy_target == 'render' %}on the Render service's **Environment** page{% else %}in the Railway service's **Variables** tab{% endif %}. For local development, use the app's `.env`.{% endif %}
+{% if use_file_config %}1. Set `umami_website_id` in the `[app]` table of `config/{{ deploy_target }}.toml`. For a local test, edit `config/app.toml`.{% else %}1. Set `UMAMI_WEBSITE_ID` {% if deploy_target == 'render' %}on the Render service's **Environment** page{% endif %}. For local development, use the app's `.env`.{% endif %}
 {% if use_file_config %}2. For self-hosted Umami, set `umami_send_url` in the same table to your HTTPS `/api/send` URL.{% else %}2. For self-hosted Umami, set `UMAMI_SEND_URL` to your instance's HTTPS `/api/send` URL.{% endif %} Umami Cloud uses `https://gateway.umami.is/api/send` by default.
 3. Restart the local backend or redeploy the hosted service with the new settings.
 4. Finish configuring sign-in for the web app.
@@ -89,7 +89,7 @@ The web app tracks the landing page, the sign-in page, and the signed-in home pa
 
 Install the SDK for the model your app uses. Call the SDK from the FastAPI backend. Add the provider's environment variable name to `.env.example` with an empty value.
 
-Set the real key in the backend process environment. Use this app's gitignored `.env` for local development. {% if deploy_target == 'render' %}Use **Environment** on the Render service in production.{% else %}Use **Variables** on the Railway service in production.{% endif %} To read the key through `settings`, add a `SecretStr` field to `app/config.py`.{% if use_file_config %} Add its field name to `Settings.env_fields`. Put the provider and model choices in TOML.{% endif %} If the SDK reads the process environment directly during local development, add `--env-file .env` to the Uvicorn command.
+Set the real key in the backend process environment. Use this app's gitignored `.env` for local development. {% if deploy_target == 'render' %}Use **Environment** on the Render service in production.{% endif %} To read the key through `settings`, add a `SecretStr` field to `app/config.py`.{% if use_file_config %} Add its field name to `Settings.env_fields`. Put the provider and model choices in TOML.{% endif %} If the SDK reads the process environment directly during local development, add `--env-file .env` to the Uvicorn command.
 
 Keep AI keys out of Git, frontend and mobile bundles, logs, and agent chat. The agent can prepare the code and setting name. The operator adds the real value.
 
@@ -120,7 +120,9 @@ alembic -c app/db/migrations/alembic.ini revision --autogenerate -m "description
 `client/` is one Expo app. It builds the website, the iOS app, and the Android app from the same code. Run these commands from the app folder.
 
 ```bash
-# Install dependencies
+# Install dependencies. Commit pnpm-lock.yaml when this changes it:
+# CI and the Docker build install the locked versions, and they stop
+# with ERR_PNPM_OUTDATED_LOCKFILE when it does not match package.json.
 pnpm install
 
 # Web dev server on http://localhost:8081 (sends /api and /auth to FastAPI on :8000)
@@ -172,7 +174,7 @@ Every `EXPO_PUBLIC_*` value is copied into the app bundle, and anyone with the a
 - **To update an existing app** that has its own migration after `003`: before the first deploy, set `down_revision` in `004_mobile_subject_kind.py` to the app's current head (`alembic heads`). Otherwise the app has two heads, and the deploy's `alembic upgrade head` fails. Change the file only while no database has applied `004`.
 - **To roll back to a release from before migration `004`,** do these steps in order. Do not skip the downgrade: without it, the previous release checks a customer session against the Google allowlist and ignores the app's customer check. That release also cannot start new phone sign-ins while the column stays. Run each command from a shell that has the current release's files and the production database settings{% if deploy_target == 'render' %}: the web service's **Shell** tab or `render ssh`. Render gives a shell only to a paid web service{% endif %}.
   1. Run `alembic -c app/db/migrations/alembic.ini current`. If it prints `004 (head)`, continue. If it prints the revision before `004`, the database never got `004`: go to step 4. If it prints anything else, stop. A downgrade would also reverse the later migrations and can drop their tables, such as customer accounts. That app needs a reviewed plan.
-  2. {% if deploy_target == 'render' %}Turn on maintenance mode in the web service's **Settings**. Render then refuses public requests, so no request can issue a phone code or session during the downgrade. The shell still works.{% else %}Stop all public traffic to the current release, so that no request can issue a phone code or session during the downgrade. Keep a shell that can reach the database.{% endif %}
+  2. {% if deploy_target == 'render' %}Turn on maintenance mode in the web service's **Settings**. Render then refuses public requests, so no request can issue a phone code or session during the downgrade. The shell still works.{% endif %}
   3. Run `alembic -c app/db/migrations/alembic.ini downgrade 004-1`. This reverses `004` only, and it does nothing if the database is already before `004`. It deletes every customer phone code and session. Google phone sessions stay.
   4. Roll back to the previous release{% if deploy_target == 'render' %}, then turn off maintenance mode{% endif %}. Customers cannot sign in on the phone until a release with customer sign-in serves again.
 
@@ -202,11 +204,11 @@ The server stops at startup if the selected file is missing, its TOML cannot be 
 | `GOOGLE_CLIENT_SECRET` | Yes | Client secret of that client. Keep it on the server only. |
 | `SESSION_SECRET` | Yes | At least 32 random characters. Render generates it. Changing it signs everybody out. |
 {% if use_file_config %}| `[auth].auth_allowed_emails` | Yes |{% else %}| `AUTH_ALLOWED_EMAILS` | Yes |{% endif %} Comma-separated emails that may sign in. Empty means nobody. |
-{% if use_file_config %}| `[auth].app_base_url` |{% else %}| `APP_BASE_URL` |{% endif %} {% if use_file_config %}Optional{% elif deploy_target == "render" %}Local and custom domains{% else %}Yes{% endif %} | The address people open, for example `http://localhost:8000`. {% if use_file_config %}The host supplies the default deployed address. Use `https` for a deployed app. Local development can use `http` on `localhost` or `127.0.0.1`.{% else %}On Render it defaults to `RENDER_EXTERNAL_URL`. It must be `https`, except `http` on `localhost` or `127.0.0.1`.{% endif %} |
+{% if use_file_config %}| `[auth].app_base_url` |{% else %}| `APP_BASE_URL` |{% endif %} {% if use_file_config %}Optional{% elif deploy_target == "render" %}Local and custom domains{% endif %} | The address people open, for example `http://localhost:8000`. {% if use_file_config %}The host supplies the default deployed address. Use `https` for a deployed app. Local development can use `http` on `localhost` or `127.0.0.1`.{% else %}On Render it defaults to `RENDER_EXTERNAL_URL`. It must be `https`, except `http` on `localhost` or `127.0.0.1`.{% endif %} |
 | {% if use_file_config %}`[auth].session_max_age_seconds`{% else %}`SESSION_MAX_AGE_SECONDS`{% endif %} | No | Session length. Default `28800` (8 hours). |
 | `AGENT_CREDENTIALS` | No | Hashes of break-glass agent keys. Keys from `login` do not need it. See "Break-glass keys". |
 | {% if use_file_config %}`[auth].cli_key_ttl_days`{% else %}`CLI_KEY_TTL_DAYS`{% endif %} | No | Days until a key from `login` expires. 1 to 3650. Default `365`. |
-| {% if use_file_config %}`[auth].client_ip_header`{% else %}`CLIENT_IP_HEADER`{% endif %} | No | The header that holds the real client IP, for the `login`{% if use_expo %} and phone sign-in{% endif %} rate limits. Empty means the socket address. {% if deploy_target == "render" %}{% if use_file_config %}`config/render.toml` sets `cf-connecting-ip`.{% else %}`render.yaml` sets `cf-connecting-ip`.{% endif %}{% else %}Set it only to a header that your proxy always sets and callers cannot set.{% endif %} |
+| {% if use_file_config %}`[auth].client_ip_header`{% else %}`CLIENT_IP_HEADER`{% endif %} | No | The header that holds the real client IP, for the `login`{% if use_expo %} and phone sign-in{% endif %} rate limits. Empty means the socket address. {% if deploy_target == "render" %}{% if use_file_config %}`config/render.toml` sets `cf-connecting-ip`.{% else %}`render.yaml` sets `cf-connecting-ip`.{% endif %}{% endif %} |
 
 {% if use_file_config %}The public client ID goes next to its client secret. The host supplies the default origin. Set a custom origin in the deployed TOML file.{% else %}These settings load only from this app's `.env` and the process environment.{% endif %}
 
@@ -229,15 +231,6 @@ Do these steps in this order. Render assigns the service URL when you apply the 
 10. Open the service URL and sign in.{% endif %}
 
 If you add a custom domain later, {% if use_file_config %}set `[auth].app_base_url` to it in the deployed TOML file{% else %}set `APP_BASE_URL` to it{% endif %} and add `<custom domain>/auth/callback` to the Google client.
-
-{% else %}### Set up on Railway
-
-1. Copy the public URL of the app service from Railway.
-2. In [Google Cloud Console](https://console.cloud.google.com/), set up the app under **Google Auth Platform**. Publish the app or add your allowed accounts as test users.
-3. Create a **Web application** OAuth client. Add `<public URL>/auth/callback` under **Authorized redirect URIs**.
-{% if use_file_config %}4. Set `GOOGLE_CLIENT_ID` and `GOOGLE_CLIENT_SECRET` in the Railway service variables. Add your emails to `[auth].auth_allowed_emails` in `config/railway.toml`.{% else %}4. In the Railway app service variables, set `APP_BASE_URL` to the public URL. Set `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, and `AUTH_ALLOWED_EMAILS`.{% endif %}
-5. Set `SESSION_SECRET` to at least 32 random characters. Keep the secret out of Git and chat.
-6. Deploy with these variables. Open the public URL and sign in.
 
 {% endif %}### Set up locally
 
@@ -364,12 +357,6 @@ Sign in to your [Render account](https://dashboard.render.com/). If an agent hel
 {% endif %}{% if include_backend %}{% if auth_provider == 'google' %}- Sign-in uses Google. Protected API routes return 503 `auth_not_configured` until the Google settings are set. `/health` returns 200. See "Google sign-in" for the setup order.
 {% endif %}- {% if use_file_config %}Leave `[app].cors_origins` unset on Render to allow only the service URL.{% else %}Leave `CORS_ORIGINS` unset on Render. The app then allows only its own `RENDER_EXTERNAL_URL`.{% endif %}
 {% endif %}- Do not add CLI-only secrets to `render.yaml`. Render passes every service env var to the Docker build.
-{% else %}
-This app is configured for [Railway](https://railway.app) deployment:
-- Auto-deploys from `main` branch via GitHub integration
-- PostgreSQL provisioned as a Railway service
-- Environment variables configured in Railway dashboard
-- Start command defined in `railway.json`
 {% endif %}
 {% if include_db or (include_backend and (auth_provider == 'google' or (include_frontend and include_cli))) %}## How this app works
 
@@ -467,8 +454,8 @@ below match the canonical spec; grep for "Invariant N" to cross-reference.
 {% if auth_provider == 'google' %}- **Invariant 1 — Per-app agent credentials.** Agent keys exist only in this app: in its own database (keys from `login`) and in its `AGENT_CREDENTIALS` (break-glass keys). Both hold hashes only. Each key acts for one person, and a key from another app never matches.
 - **Invariant 2 — Per-app audience.** This app has its own Google OAuth client. The backend accepts an ID token only when its `aud` is exactly this app's `GOOGLE_CLIENT_ID`, and it never accepts a Google token as an API credential.
 - **Invariant 3 — Per-app session.** The session cookie is signed with this app's own `SESSION_SECRET` and is bound to this app's host, so it cannot sign in to a sibling app.
-{% endif %}- **Invariant 4 — No bootstrap credentials at runtime.** The logins that `agentic-app-bootstrap` uses (GitHub, {% if deploy_target == 'render' %}Render{% else %}Railway{% endif %}) stay with the person who runs it. They are never written into this app's `.env`, {% if deploy_target == 'render' %}Render env vars, `render.yaml`{% else %}Railway env vars{% endif %}, `Dockerfile`, or `.bootstrap-state.json`.
-- **Invariant 5 — One secret store per app.** {% if deploy_target == 'render' %}Secrets live only in the env vars of this app's own Render service. No Render environment group is shared with another app.{% else %}Secrets live exclusively in this app's own Railway project; no Railway "shared variables" span projects. An agent platform can add a per-project allowlist on top.{% endif %}
+{% endif %}- **Invariant 4 — No bootstrap credentials at runtime.** The logins that `agentic-app-bootstrap` uses (GitHub, Render) stay with the person who runs it. They are never written into this app's `.env`, Render env vars, `render.yaml`, `Dockerfile`, or `.bootstrap-state.json`.
+- **Invariant 5 — One secret store per app.** Secrets live only in the env vars of this app's own Render service. No Render environment group is shared with another app.
 {% if auth_provider == 'google' %}- **Invariant 6 — Per-app rotation.** Rotating this app's Google client secret, session secret, or agent keys touches no other app.
 - **Invariant 7 — Audit-friendly use.** The auth middleware logs the app slug, the auth method, the user ID, the agent key ID, and the decision for every request. It never logs an email, a token, or a key.
 {% endif %}- **Invariant 8 — No long-lived secrets in source.** The shipped `.gitignore` covers `.env`, `*.keystore.json`, {% if auth_provider == 'google' %}`*.agent-key`, {% endif %}`*.bak*`, `*.last-good`, and `.bootstrap-state.json`. The `.env.example` carries only {% if auth_provider == 'google' %}empty values for secrets and local URL defaults{% endif %}; an entropy gate test rejects any real secret pasted in by mistake.

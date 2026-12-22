@@ -112,6 +112,31 @@ def test_generated_expo_app_tests_pass_with_a_web_build(google_app):
     assert result.returncode == 0, f"{result.stdout}\n{result.stderr}"
 
 
+def test_generated_app_tests_pass_after_the_app_lists_a_public_page(google_app):
+    """The app README and the page recipes tell a builder to add entries to
+    PUBLIC_PAGES. The app's own tests must still pass after that edit."""
+    route = google_app / "app" / "routes" / "llms_txt.py"
+    original = route.read_text()
+    empty = "PUBLIC_PAGES: list[PublicPage] = []\n"
+    assert original.count(empty) == 1
+    listed = 'PUBLIC_PAGES: list[PublicPage] = [PublicPage("/pricing", "Pricing", "Plans.")]\n'
+    route.write_text(original.replace(empty, listed))
+    suites = ["tests/integration/test_llms_txt.py"]
+    if (google_app / "client").is_dir():
+        suites.append("tests/integration/test_web_client.py")
+    try:
+        result = subprocess.run(
+            [str(google_app / ".venv" / "bin" / "pytest"), *suites, "-q", "--tb=short"],
+            capture_output=True,
+            text=True,
+            cwd=str(google_app),
+            timeout=180,
+        )
+    finally:
+        route.write_text(original)
+    assert result.returncode == 0, f"{result.stdout}\n{result.stderr}"
+
+
 def test_generated_google_app_passes_ruff(google_app):
     result = subprocess.run(
         [str(google_app / ".venv" / "bin" / "ruff"), "check", "."],

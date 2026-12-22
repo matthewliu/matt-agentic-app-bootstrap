@@ -33,7 +33,7 @@ def _render(
     variant: str = "full",
     app_name: str = "demo-app",
     include_frontend: bool = False,
-    deploy_target: str = "railway",
+    deploy_target: str = "render",
 ) -> Path:
     """Render the template and return the path to the rendered app dir."""
     out = tmp_path / "out"
@@ -172,12 +172,6 @@ class TestAgentContextDeployTarget:
         assert "Railway" not in content
         assert "Render service name" in content
         py_compile.compile(str(path), doraise=True)
-
-    def test_railway_target_names_railway(self, tmp_path: Path):
-        rendered = _render(tmp_path, variant="full", deploy_target="railway")
-        content = (rendered / "app" / "cli" / "agent_context.py").read_text()
-        assert "Railway project name" in content
-        assert "Render" not in content
 
 
 class TestExampleCommandShape:

@@ -31,6 +31,7 @@ def generated_app(tmp_path_factory):
         "--data", "include_frontend=false",
         "--data", "github_user=testuser",
         "--data", "auth_provider=google",
+        "--data", "deploy_target=render",
     ]
     result = subprocess.run(cmd, capture_output=True, text=True, timeout=60)
     assert result.returncode == 0, f"copier copy failed: {result.stderr}"

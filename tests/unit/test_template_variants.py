@@ -58,6 +58,7 @@ def _render(
             "include_frontend": include_frontend,
             "github_user": "testuser",
             "auth_provider": "google",
+            "deploy_target": "render",
             # Every frontend is the Expo app.
             **({"frontend_framework": "expo"} if include_frontend else {}),
         },

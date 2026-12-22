@@ -48,10 +48,16 @@ from agentic_app_bootstrap.output_schema import (
 
 
 class DeployTarget(StrEnum):
-    """``--deploy-target`` choices (KTD11)."""
+    """``--deploy-target`` choices. The flag is hidden: Render is the only
+    target, and ``railway`` exits with ``RAILWAY_REMOVED``."""
 
     render = "render"
     railway = "railway"
+
+
+#: Shown when a command asks for Railway. Railway support was removed on
+#: 2026-12-22; the git tag ``railway-final`` keeps the last version with it.
+RAILWAY_REMOVED_MESSAGE = orchestrator.RAILWAY_REMOVED_MESSAGE
 
 
 class AuthProvider(StrEnum):
@@ -74,6 +80,13 @@ REMOVED_FLAG_MESSAGES: dict[str, str] = {
     "--with-auth": "the static-dashboard variant was removed with Logto sign-in.",
 }
 
+#: Flags removed with Railway. Each exits 1 with ``REMOVED_FLAG``, so an old
+#: script fails loudly instead of creating an app for another host.
+REMOVED_RAILWAY_FLAGS: tuple[tuple[str, str], ...] = (
+    ("--no-railway", "no_railway"),
+    ("--railway-workspace", "railway_workspace"),
+)
+
 #: Shown for a removed choice. The same tag name is in the Copier validators
 #: (templates/mini-app/copier.yml); keep them equal.
 LAST_LOGTO_HINT = orchestrator.LAST_LOGTO_HINT
@@ -82,8 +95,8 @@ LAST_LOGTO_HINT = orchestrator.LAST_LOGTO_HINT
 def _from_command_line(ctx: typer.Context, name: str) -> bool:
     """True when parameter ``name`` was given on the command line.
 
-    KTD11: an env-sourced value must never select or block a deploy target,
-    so target resolution reads Click's parameter source, not the value.
+    A removed flag fails only when a person or script passes it, so the
+    check reads Click's parameter source, not the value.
     """
     source = ctx.get_parameter_source(name)
     return source is not None and source.name == "COMMANDLINE"
@@ -92,7 +105,7 @@ def _from_command_line(ctx: typer.Context, name: str) -> bool:
 app = typer.Typer(
     name="agentic-app-bootstrap",
     help=(
-        "Scaffold new apps with Google sign-in and Render by default. "
+        "Scaffold new apps with Google sign-in that deploy to Render. "
         "Use --json for machine-readable output."
     ),
     no_args_is_help=True,
@@ -250,15 +263,14 @@ def create_app_cmd(  # noqa: PLR0913 — Typer params, not internal kwargs
         "--variant",
         help="Template variant: full | lightweight-api.",
     ),
+    # Hidden. Render is the only target; `render` changes nothing, and
+    # `railway` exits RAILWAY_REMOVED.
     deploy_target: DeployTarget | None = typer.Option(
         None,
         "--deploy-target",
         case_sensitive=False,
-        help=(
-            "Where the app deploys: render (Blueprint in render.yaml) or "
-            "railway. Default: railway when --no-railway or "
-            "--railway-workspace is given on the command line, else render."
-        ),
+        hidden=True,
+        help="Removed. Every app deploys to Render with render.yaml.",
     ),
     # Hidden: every frontend is the Expo app. Older scripts and the recipe
     # runner still pass `--frontend expo`, which changes nothing. Any other
@@ -268,8 +280,8 @@ def create_app_cmd(  # noqa: PLR0913 — Typer params, not internal kwargs
         False,
         "--no-deploy",
         help=(
-            "Skip the deploy provider. Render target: no Render CLI calls; "
-            "render.yaml is still rendered. Railway target: same as --no-railway."
+            "Skip the deploy provider: no Render CLI calls. "
+            "render.yaml is still rendered."
         ),
     ),
     output_dir: Path | None = typer.Option(
@@ -278,16 +290,6 @@ def create_app_cmd(  # noqa: PLR0913 — Typer params, not internal kwargs
         help=(
             "Parent directory for the generated app. Defaults to the checkout's parent "
             "for an editable install or the current directory for a wheel."
-        ),
-    ),
-    railway_workspace: str | None = typer.Option(
-        None,
-        "--railway-workspace",
-        help=(
-            "Railway workspace ID or name; forwarded to `railway init -w`. "
-            "It selects the Railway target. Only this flag sets it: a "
-            "RAILWAY_WORKSPACE env var or .env value is ignored. Without it, "
-            "preflight fails if your Railway login has more than one workspace."
         ),
     ),
     no_db: bool = typer.Option(
@@ -303,9 +305,6 @@ def create_app_cmd(  # noqa: PLR0913 — Typer params, not internal kwargs
     ),
     # Older scripts can still pass this flag. It changes nothing.
     _no_mobile: bool = typer.Option(False, "--no-mobile", hidden=True),
-    no_railway: bool = typer.Option(
-        False, "--no-railway", help="Skip Railway provisioning (local dev) (R11)."
-    ),
     no_github: bool = typer.Option(
         False, "--no-github", help="Skip GitHub repo creation (local dev) (R11)."
     ),
@@ -367,6 +366,11 @@ def create_app_cmd(  # noqa: PLR0913 — Typer params, not internal kwargs
     no_logto: bool = typer.Option(False, "--no-logto", hidden=True, help="Removed."),
     no_auth: bool = typer.Option(False, "--no-auth", hidden=True, help="Removed."),
     with_auth: bool = typer.Option(False, "--with-auth", hidden=True, help="Removed."),
+    # Removed with Railway: hidden, each exits REMOVED_FLAG.
+    no_railway: bool = typer.Option(False, "--no-railway", hidden=True, help="Removed."),
+    railway_workspace: str | None = typer.Option(
+        None, "--railway-workspace", hidden=True, help="Removed."
+    ),
 ) -> None:
     """Scaffold + provision + deploy a new mini-app end-to-end.
 
@@ -412,6 +416,16 @@ def create_app_cmd(  # noqa: PLR0913 — Typer params, not internal kwargs
             f"{removed[0]} was removed: {REMOVED_FLAG_MESSAGES[removed[0]]} "
             f"{LAST_LOGTO_HINT}",
         )
+    removed_railway = [
+        flag for flag, name in REMOVED_RAILWAY_FLAGS if _from_command_line(ctx, name)
+    ]
+    if removed_railway:
+        _flag_error(
+            "REMOVED_FLAG",
+            f"{removed_railway[0]} was removed: {RAILWAY_REMOVED_MESSAGE}",
+        )
+    if deploy_target is DeployTarget.railway:
+        _flag_error("RAILWAY_REMOVED", RAILWAY_REMOVED_MESSAGE)
     if auth_provider is AuthProvider.logto:
         _flag_error(
             "LOGTO_REMOVED",
@@ -455,19 +469,12 @@ def create_app_cmd(  # noqa: PLR0913 — Typer params, not internal kwargs
             f"--scaffolded-by must be 'agent' or 'manual' (got {scaffolded_by!r}).",
         )
 
-    # ------------------------------------------------------------------
-    # KTD11: resolve the deploy target. An explicit --deploy-target wins; a
-    # command-line --no-railway or --railway-workspace selects railway; a
-    # --resume uses the target in the existing state file (KTD8), so the same
-    # command line resumes a run that started on Railway; else render.
-    # Conflicts with the Render target are bad-flag user errors (exit 1, R4).
-    # ------------------------------------------------------------------
-    railway_workspace_given = _from_command_line(ctx, "railway_workspace")
     recorded = orchestrator.recorded_bootstrap_state(slug, output_dir) if resume else None
-    # A run that started with Logto or static-dashboard cannot resume: the
-    # steps it needs are gone. An old Railway state file with no auth_provider
-    # was a Logto run. Refuse here, before --dry-run, --preflight, or any
-    # write (the state file stays), with the same envelope as the orchestrator.
+    # A run that started with Logto, static-dashboard, or Railway cannot
+    # resume: the steps it needs are gone. An old Railway state file with no
+    # auth_provider was a Logto run. Refuse here, before --dry-run,
+    # --preflight, or any write (the state file stays), with the same
+    # envelope as the orchestrator.
     refusal = (
         orchestrator.resume_refusal(
             recorded, orchestrator.default_state_path(slug, output_dir)
@@ -488,39 +495,12 @@ def create_app_cmd(  # noqa: PLR0913 — Typer params, not internal kwargs
             retryable=False,
         )
         raise typer.Exit(code=1)
-    recorded_target = recorded.deploy_target if recorded else None
-    if deploy_target is not None:
-        resolved_target = deploy_target.value
-    elif no_railway or railway_workspace_given:
-        resolved_target = DeployTarget.railway.value
-    elif recorded_target is not None:
-        resolved_target = recorded_target
-    else:
-        resolved_target = DeployTarget.render.value
-
-    if resolved_target == DeployTarget.render.value:
-        conflicts = [
-            flag
-            for flag, given in (
-                ("--no-railway", no_railway),
-                ("--railway-workspace", railway_workspace_given),
-            )
-            if given
-        ]
-        if conflicts:
-            _flag_error(
-                "DEPLOY_TARGET_CONFLICT",
-                f"{', '.join(conflicts)} cannot be used with the Render "
-                "deploy target. Use --deploy-target railway for these flags.",
-            )
-    is_render = resolved_target == DeployTarget.render.value
 
     # ------------------------------------------------------------------
     # Translate R11 flags → orchestrator booleans
     # ------------------------------------------------------------------
     resolved_with_db = not no_db
     resolved_with_frontend = not no_frontend
-    resolved_with_railway = not no_railway and not no_deploy and not is_render
     resolved_with_deploy = not no_deploy
     resolved_with_github = not no_github
 
@@ -558,18 +538,10 @@ def create_app_cmd(  # noqa: PLR0913 — Typer params, not internal kwargs
                 retryable=False,
             )
             raise typer.Exit(code=1)
-        # Same workspace rules as a real run, so `--resume --preflight` agrees
-        # with `--resume`.
-        pf_workspace, pf_project_known = orchestrator.resolve_railway_workspace(
-            railway_workspace, recorded
-        )
         pf = preflight.run_preflight(
-            deploy_target=resolved_target,
             with_deploy=resolved_with_deploy,
-            with_railway=resolved_with_railway,
-            railway_workspace=pf_workspace,
-            railway_project_known=pf_project_known,
             with_github=resolved_with_github,
+            with_frontend=pf_has_frontend,
         )
         if pf.get("status") == "failed":
             # Fix 10: a preflight failure is STRUCTURAL — a missing binary or
@@ -603,16 +575,13 @@ def create_app_cmd(  # noqa: PLR0913 — Typer params, not internal kwargs
             description=description,
             with_db=resolved_with_db,
             with_frontend=resolved_with_frontend,
-            with_railway=resolved_with_railway,
             with_github=resolved_with_github,
-            railway_workspace=railway_workspace,
             resume=resume,
             dry_run=dry_run,
             scaffolded_by=scaffolded_by,  # type: ignore[arg-type]
             output_dir=output_dir,
             raise_on_failure=True,
             progress=(None if json_mode else output.console.print),
-            deploy_target=resolved_target,  # type: ignore[arg-type]
             with_deploy=resolved_with_deploy,
             frontend=frontend.lower() if frontend is not None else None,  # type: ignore[arg-type]
         )

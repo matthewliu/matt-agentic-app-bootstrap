@@ -126,7 +126,9 @@ async def test_nothing_is_indexed_without_a_public_url(site):
     assert (await _get(site, "/")).headers["x-robots-tag"] == "noindex"
 
 
-async def test_public_host_indexes_public_pages_only(site, public):
+async def test_public_host_indexes_public_pages_only(site, public, monkeypatch):
+    # Empty PUBLIC_PAGES, so this test passes after the app lists its own pages.
+    monkeypatch.setattr(llms_txt, "PUBLIC_PAGES", [])
     robots = await _get(site, "/robots.txt")
     assert "Allow: /\n" in robots.text
     assert "Disallow: /api/\n" in robots.text

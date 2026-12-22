@@ -13,7 +13,7 @@ Shell+Python communication via `KEY=VALUE` stdout is brittle — if a key name c
 Source: a past review record
 
 ## Resume State Validation
-Resume logic must record active flags (for example --no-railway, --no-frontend) at bootstrap time and validate on resume. Without this, `--resume` without the original flags silently changes behavior.
+Resume logic must record active flags (for example --no-github, --no-frontend) at bootstrap time and validate on resume. Without this, `--resume` without the original flags silently changes behavior.
 Source: a past review record
 
 ## Module-Level Side Effects

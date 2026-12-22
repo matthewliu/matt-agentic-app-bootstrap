@@ -25,7 +25,7 @@ This is the main reason the project exists. Each app has one typed FastAPI API. 
 
 | Choice | Default | Other option |
 | --- | --- | --- |
-| Hosting | Render | Railway (`--deploy-target railway`). Risky: see `docs/choosing-options.md`. |
+| Hosting | Render | None. Railway was removed. The git tag `railway-final` keeps it. |
 | Sign-in | Google | None. Logto sign-in was removed. The git tag `logto-final` keeps it. |
 | Backend | Python 3.12 and FastAPI | None |
 | Frontend | Expo: one `client/` app for the web, iOS, and Android (React Native, React Native Web, TypeScript, NativeWind). Needs a database. | Backend only (`--no-frontend`). A `--no-db` app needs it. |
@@ -34,7 +34,7 @@ This is the main reason the project exists. Each app has one typed FastAPI API. 
 
 - Creating Google OAuth clients. Each app owner creates their own in Google Cloud Console.
 - Applying the Render Blueprint or paying for resources.
-- Deleting an app. Bootstrap has no teardown command. The person deletes the hosted resources in the Render or Railway dashboard. See "Delete a Railway app" in `docs/choosing-options.md`.
+- Deleting an app. Bootstrap has no teardown command. The person deletes the hosted resources in the Render dashboard. For an old Railway app, see "Railway (removed)" in `docs/choosing-options.md`.
 - A visual brand. The tokens are a neutral start. Use `/impeccable` for a real direction.
 - App store builds, signing, and store review. An Expo app runs as a website and as iOS and Android development builds. Its owner adds store builds.
 - A web-only Vite frontend. It was removed. An app made with it keeps working, but `copier update` stops on it. There is no move from Vite to Expo for an existing app.

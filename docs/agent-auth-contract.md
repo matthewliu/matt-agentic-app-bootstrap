@@ -13,7 +13,7 @@ Google sign-in is for people in a browser only. The API never accepts a Google I
 ## Template answer
 
 - Copier answer: `auth_provider`. Values: `google` or `logto`. Default: `logto`.
-- `create-app` always passes `google`. Every target uses it, Render and Railway.
+- `create-app` always passes `google`.
 - Logto mode was removed in December 2026. The template no longer renders Logto sign-in. The validator stops Copier on an app whose answer is `logto`. An app made before the question has no recorded answer, so it gets the default `logto` and Copier also stops. The default stays `logto` for this reason. The git tag `logto-final` keeps the last Logto template.
 
 ## Google mode (`auth_provider == google`): agent key

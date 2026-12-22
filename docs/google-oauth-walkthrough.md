@@ -1,6 +1,6 @@
 # Google sign-in walkthrough: create the client ID and secret
 
-New Google apps use `config/app.toml` locally. A deployed app reads only `config/render.toml` or `config/railway.toml`. If your app has no `config/app.toml`, use the legacy environment names in this guide.
+New Google apps use `config/app.toml` locally. A deployed app reads only `config/render.toml`. If your app has no `config/app.toml`, use the legacy environment names in this guide.
 
 ### Migrate a legacy Google app
 
@@ -119,7 +119,6 @@ The starter asks for `openid email`. These basic sign-in scopes do not require s
 | Render with a custom domain | `https://app.example.com/auth/callback` | `[auth].app_base_url` in `config/render.toml` |
 | Your computer, backend only | `http://localhost:8000/auth/callback` | Local default in `config/app.toml` |
 | Your computer, with the Expo dev server | `http://localhost:8081/auth/callback` | `[auth].app_base_url` in `config/app.toml` |
-| Railway | `https://<public URL>/auth/callback` | Assigned by Railway, or `[auth].app_base_url` in `config/railway.toml` |
 
 The redirect URI must match exactly: `http` or `https`, the host, the port, and the path. A missing port or an extra `/` at the end gives the Google error `redirect_uri_mismatch`. Google can take a few minutes to apply a change.
 

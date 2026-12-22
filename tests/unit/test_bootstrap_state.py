@@ -102,7 +102,9 @@ class TestSchema:
 
 
 class TestDeployTarget:
-    """KTD8: the state file records the deploy target."""
+    """KTD8: the state file records the deploy target. ``railway`` stays
+    readable (and is the default for files from before the field) so that a
+    ``--resume`` of an old Railway run is refused with RAILWAY_REMOVED."""
 
     def test_defaults_to_railway(self):
         assert _sample_state().deploy_target == "railway"

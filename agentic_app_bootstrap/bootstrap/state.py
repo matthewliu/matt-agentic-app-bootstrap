@@ -1,8 +1,8 @@
 """Bootstrap state file (``.bootstrap-state.json``) read/write.
 
 This module is **security-critical** (spec §R8). It persists checkpoint
-markers and resource IDs (GitHub repo URLs, Railway project IDs; older
-files can also hold Logto app IDs) so that ``agentic-app-bootstrap create-app
+markers and resource IDs (GitHub repo URLs; older files can also hold
+Railway project IDs and Logto app IDs) so that ``agentic-app-bootstrap create-app
 --resume`` can pick up where a previous run left off. It MUST NOT persist
 secrets:
 
@@ -112,25 +112,26 @@ class BootstrapState(BaseModel):
         created_at: Timestamp of state-file creation.
         checkpoints: Step-name → completed bool. The orchestrator consults
             this on ``--resume`` to skip steps already done.
-        resource_ids: External resource IDs (GitHub repo
-            URLs, Railway project IDs). NEVER secrets — only IDs.
+        resource_ids: External resource IDs (GitHub repo URLs; old
+            Railway runs also hold Railway project IDs). NEVER secrets — only IDs.
         last_completed_step: Human-readable last successful checkpoint name.
             Used in the failure JSON envelope (spec §R3).
         last_failure_retryable: R8 resume gate. Records the ``retryable``
             classification of the *most recent* terminal failure. ``None`` on
             a state file that has only ever recorded successful checkpoints.
             When ``False``, the previous run failed with a *structural* error
-            (verify auth 401, a redirect-URI PATCH that silently no-oped, an
-            un-renderable template) that re-running cannot fix — so ``--resume``
+            (an invalid slug, a frontend mismatch, an un-renderable
+            template) that re-running cannot fix — so ``--resume``
             refuses rather than looping. A bool never trips the entropy gate.
         last_failure_code: The ``error_code`` of that most-recent failure
-            (e.g. ``VERIFY_AUTH_REJECTED``), surfaced in the refuse message so
+            (e.g. ``TEMPLATE_RENDER_FAILED``), surfaced in the refuse message so
             the operator knows *why* resume declined. Short, hyphen-free-safe
             codes never approach the 32-char entropy threshold.
-        deploy_target: KTD8. The deploy target this run started with
-            (``railway`` or ``render``). State files written before this field
-            existed load as ``railway``. A ``--resume`` with a different target
-            fails non-retryable.
+        deploy_target: KTD8. The deploy target this run started with. New
+            runs always write ``render``. ``railway`` stays readable: State
+            files written before this field existed load as ``railway``, and a
+            ``--resume`` of a Railway run fails with ``RAILWAY_REMOVED``
+            (Railway support was removed).
         frontend: ``expo``, ``vite``, or ``none`` for a run without a
             frontend. ``None`` only in state files from before the Expo
             option. A ``--resume`` with a different choice (including adding
@@ -155,8 +156,9 @@ class BootstrapState(BaseModel):
     #: ``logto`` is still read so a resume of an old Logto run can be refused
     #: with LOGTO_REMOVED. New runs always write ``google``.
     auth_provider: Literal["google", "logto"] | None = None
-    #: The ``--railway-workspace`` of the first run, so a ``--resume`` without
-    #: the flag uses the same workspace. Older state files load as ``None``.
+    #: Legacy: the ``--railway-workspace`` of an old Railway run. Kept so
+    #: those state files still load (``extra="forbid"``) and their resume can
+    #: be refused with RAILWAY_REMOVED. New runs never set it.
     railway_workspace: str | None = None
     #: The frontend this run renders: ``expo``, ``vite``, or ``none`` (no
     #: frontend). ``None`` means a state file written before the Expo option
@@ -190,7 +192,7 @@ def write_state(path: Path, state: BootstrapState) -> None:
     #
     # We scan the ``resource_ids`` VALUES individually rather than the whole
     # serialized payload: that dict is the only sink for externally-derived
-    # values (GitHub/Railway API responses) and thus the only realistic
+    # values (GitHub API responses) and thus the only realistic
     # secret-injection vector. The other fields are internal, controlled, and
     # bool/short-code shaped (never secret-carrying).
     #

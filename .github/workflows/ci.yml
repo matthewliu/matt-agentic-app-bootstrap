@@ -52,6 +52,13 @@ jobs:
           python -m venv "$RUNNER_TEMP/bootstrap-venv"
           "$RUNNER_TEMP/bootstrap-venv/bin/pip" install "$RUNNER_TEMP"/bootstrap-dist/*.whl
 
+      # create-app needs pnpm 10 for an Expo app: it writes pnpm-lock.yaml
+      # before the first push. Same major as the generated Dockerfile and CI.
+      - name: Install pnpm
+        uses: pnpm/action-setup@v4
+        with:
+          version: 10
+
       - name: Generate an app outside the checkout
         run: |
           mkdir "$RUNNER_TEMP/bootstrap-apps"
@@ -66,6 +73,11 @@ jobs:
           test -f wheel-smoke/render.yaml
           test -f wheel-smoke/.github/workflows/ci.yml
           test -f wheel-smoke/.copier-answers.yml
+          # The lockfile step writes pnpm-lock.yaml and installs nothing. The
+          # app's own frozen install (Dockerfile, CI) must accept it.
+          test -f wheel-smoke/pnpm-lock.yaml
+          test ! -e wheel-smoke/node_modules
+          (cd wheel-smoke && pnpm install --frozen-lockfile --lockfile-only)
           # The Vite frontend was removed: --frontend vite fails before it writes a file.
           if "$RUNNER_TEMP/bootstrap-venv/bin/agentic-app-bootstrap" --json create-app wheel-vite \
             --frontend vite --no-github --no-deploy > wheel-vite.json; then

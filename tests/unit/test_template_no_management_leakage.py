@@ -74,6 +74,7 @@ def _render_with_canary(
         "include_frontend": False,
         "github_user": "testuser",
         "auth_provider": "google",
+        "deploy_target": "render",
     }
     # Inject canary under every suspicious name. Copier ignores unknowns.
     for name in SUSPICIOUS_VAR_NAMES:

@@ -2,11 +2,11 @@
 
 The template's ``.env.example.jinja`` MUST contain no high-entropy strings.
 Any such string is presumed-secret (real API keys, hashes, JWTs all match
-the pattern). Placeholders like ``__SET_IN_RAILWAY__`` and
+the pattern). Placeholders like ``<set-in-host>`` and
 ``__GENERATED_BY_SCAFFOLD__`` are short enough to stay under the threshold.
 
 Regex per spec §A1.7 (tightened in Task #6 retry — hyphen removed so real
-Railway UUIDs and ISO dates segment naturally into <32-char runs):
+UUIDs and ISO dates segment naturally into <32-char runs):
 
     /[A-Za-z0-9+/=_]{32,}/
 
@@ -38,6 +38,7 @@ def _render(tmp_path: Path, *, app_name: str, **overrides) -> Path:
         "include_frontend": False,
         "github_user": "testuser",
         "auth_provider": "google",
+        "deploy_target": "render",
         **overrides,
     }
     run_copy(
@@ -84,7 +85,7 @@ class TestEnvExampleEntropy:
         assert matches == [], (
             f"variant {variant_name!r}: .env.example contains "
             f"{len(matches)} high-entropy string(s) — presumed secrets. "
-            f"Use placeholders (__SET_IN_RAILWAY__, "
+            f"Use placeholders (<set-in-host>, "
             f"__GENERATED_BY_SCAFFOLD__, __YOUR_VALUE_HERE__, or empty "
             f"`KEY=`). Matches: {matches!r}\n\n"
             f"Full file:\n{text}"

@@ -72,7 +72,7 @@ SLUG_GLOSSARY: dict[str, str] = {
     "slug": (
         "Raw user-supplied identifier (e.g. ``{{ app_name }}``); lowercase, "
         "matches ``^[a-z0-9][a-z0-9-]{1,48}[a-z0-9]$``. Used as the directory "
-        "name, GitHub repo name, and {{ 'Render service name' if deploy_target == 'render' else 'Railway project name' }}."
+        "name, GitHub repo name, and Render service name."
     ),
     "APP_UPPER": (
         "Underscored, uppercased form (e.g. ``{{ app_name.replace('-', '_').upper() }}``). "

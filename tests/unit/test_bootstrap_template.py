@@ -194,6 +194,7 @@ class TestEndToEndRender:
                 "include_frontend": False,
                 "github_user": "testuser",
                 "auth_provider": "google",
+                "deploy_target": "render",
             },
             variant="full",
         )

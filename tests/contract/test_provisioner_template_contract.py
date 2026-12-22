@@ -79,14 +79,23 @@ class TestPnpmInstallConsistency:
         dockerfile = _read(app_dir, "Dockerfile")
         ci = _read(app_dir, ".github/workflows/ci.yml")
 
-        def install_flag(text: str) -> str | None:
-            m = re.search(r"pnpm install(?: (--(?:no-)?frozen-lockfile))?", text)
-            return (m.group(1) or "bare") if m else None
+        def installs(text: str) -> list[str]:
+            """Each `pnpm install` command and the lockfile test, comments left out."""
+            code = "\n".join(
+                line for line in text.splitlines() if not line.lstrip().startswith("#")
+            )
+            return re.findall(
+                r"\[ -f pnpm-lock\.yaml \]|pnpm install(?: --(?:no-)?frozen-lockfile)?", code
+            )
 
-        assert install_flag(dockerfile) == install_flag(ci), (
-            f"Dockerfile uses {install_flag(dockerfile)!r} but CI uses "
-            f"{install_flag(ci)!r}"
+        assert installs(dockerfile) == installs(ci), (
+            f"Dockerfile runs {installs(dockerfile)!r} but CI runs {installs(ci)!r}"
         )
+        assert installs(ci) == [
+            "[ -f pnpm-lock.yaml ]",
+            "pnpm install --frozen-lockfile",
+            "pnpm install --no-frozen-lockfile",
+        ]
 
     def test_setup_node_cache_only_if_a_lockfile_ships(self, app_dir):
         """`cache: "pnpm"` makes setup-node derive a key from a lockfile and
@@ -97,15 +106,19 @@ class TestPnpmInstallConsistency:
             "CI enables setup-node's pnpm cache but no pnpm-lock.yaml ships"
         )
 
-    def test_frozen_lockfile_only_if_a_lockfile_ships(self, app_dir):
-        """--frozen-lockfile with no committed lockfile is ERR_PNPM_NO_LOCKFILE."""
-        ships_lockfile = (app_dir / "pnpm-lock.yaml").exists()
-        dockerfile = _read(app_dir, "Dockerfile")
-        uses_frozen = re.search(r"pnpm install --frozen-lockfile", dockerfile) is not None
-        assert uses_frozen == ships_lockfile, (
-            "the template must either commit a pnpm-lock.yaml and use "
-            "--frozen-lockfile, or ship neither"
-        )
+    def test_frozen_lockfile_only_when_the_app_has_a_lockfile(self, app_dir):
+        """--frozen-lockfile with no lockfile is ERR_PNPM_NO_LOCKFILE.
+
+        The template ships no pnpm-lock.yaml. The builder's first local
+        `pnpm install` writes one. So the Dockerfile and CI must check for the
+        file before they use --frozen-lockfile.
+        """
+        assert not (app_dir / "pnpm-lock.yaml").exists()
+        for rel in ("Dockerfile", ".github/workflows/ci.yml"):
+            text = _read(app_dir, rel)
+            assert text.index("[ -f pnpm-lock.yaml ]") < text.index(
+                "pnpm install --frozen-lockfile"
+            ), rel
 
 
 # ---------------------------------------------------------------------------

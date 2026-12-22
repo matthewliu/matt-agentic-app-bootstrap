@@ -144,7 +144,7 @@ class TestDockerfile:
         content = (result_dir / "Dockerfile").read_text()
         assert "node:" in content
         assert "frontend-build" in content
-        assert "pnpm install --no-frozen-lockfile" in content
+        assert "pnpm install --frozen-lockfile" in content
         assert "cd client && pnpm run export:web" in content
         assert "COPY --from=frontend-build /build/client/dist client/dist" in content
         # Google sign-in needs no build-time values, so the image has no ARG.
@@ -163,10 +163,11 @@ class TestDockerfile:
             assert pattern in lines, f".dockerignore must exclude {pattern}"
         assert "!.env.example" in lines
 
-    def test_railway_json_exists(self, copier_copy):
-        """railway.json is generated for Railway config-as-code deployment."""
+    def test_render_yaml_exists_and_railway_json_does_not(self, copier_copy):
+        """render.yaml is the only deploy definition; Railway was removed."""
         result_dir = copier_copy(include_frontend=False)
-        assert (result_dir / "railway.json").exists()
+        assert (result_dir / "render.yaml").exists()
+        assert not (result_dir / "railway.json").exists()
 
 
 class TestEnvExample:

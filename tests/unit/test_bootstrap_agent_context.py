@@ -71,9 +71,10 @@ class TestAgentContextEnvelope:
         for flag in (
             "--auth-provider", "--admin-keystore", "--passphrase-fd",
             "--platform-domain", "--no-logto", "--no-auth", "--with-auth", "--with-db",
+            "--no-railway", "--railway-workspace", "--deploy-target",
         ):
             assert flag not in create_app["options"]
-        assert "--railway-workspace" in create_app["options"]
+        assert "--no-deploy" in create_app["options"]
 
     def test_commands_count_at_least_three(self):
         """AC: jq '.commands | length' returns >= 3."""
@@ -97,7 +98,7 @@ class TestAgentContextEnvelope:
         env = agent_context.generate(cli.app, version=__version__)
         auth = env["auth"]
         assert auth["required_env_vars"] == []
-        assert [line.split()[0] for line in auth["cli_logins"]] == ["gh", "render", "railway"]
+        assert [line.split()[0] for line in auth["cli_logins"]] == ["gh", "render"]
         assert not {"passphrase_transport", "keystore_path_resolution"} & set(auth)
         assert "logto" not in json.dumps(auth).lower()
 

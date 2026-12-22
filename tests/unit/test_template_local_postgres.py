@@ -7,7 +7,6 @@ with the Render database version.
 
 import re
 
-import pytest
 import yaml
 
 DEFAULT_URL = "postgresql://postgres:postgres@localhost:5432/{name}"
@@ -20,9 +19,8 @@ def _env_value(app_dir, key):
     raise AssertionError(f"{key} missing from .env.example")
 
 
-@pytest.mark.parametrize("deploy_target", ["render", "railway"])
-def test_db_app_gets_local_postgres_that_matches_env_example(copier_copy, deploy_target):
-    app = copier_copy(app_name="pg-app", deploy_target=deploy_target)
+def test_db_app_gets_local_postgres_that_matches_env_example(copier_copy):
+    app = copier_copy(app_name="pg-app")
     compose = yaml.safe_load((app / "compose.yaml").read_text())
     db = compose["services"]["db"]
 

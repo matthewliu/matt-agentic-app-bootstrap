@@ -1,10 +1,11 @@
-"""Bootstrap orchestrator — wires preflight → github → render/railway → template.
+"""Bootstrap orchestrator — wires preflight → template → Render validation → github.
 
 This module is the single integration seam for ``agentic-app-bootstrap create-app``.
+Every app deploys to Render with ``render.yaml``. Railway support was removed:
+a ``--resume`` of a run that started on Railway fails with ``RAILWAY_REMOVED``.
 Each external concern lives in its own sibling module
 (:mod:`agentic_app_bootstrap.bootstrap.github`,
 :mod:`agentic_app_bootstrap.bootstrap.render`,
-:mod:`agentic_app_bootstrap.bootstrap.railway`,
 :mod:`agentic_app_bootstrap.bootstrap.template`,
 :mod:`agentic_app_bootstrap.bootstrap.state`); the orchestrator owns sequencing,
 checkpoint persistence, resume logic, and the success/failure envelopes
@@ -22,9 +23,8 @@ Spec invariants enforced here:
 - **§R14 idempotency + resume:** ``resume=True`` reads the on-disk
   ``BootstrapState`` and skips every step whose checkpoint is ``True``.
   Each external module is already idempotent (``gh repo create`` returns the
-  existing URL on duplicate; Railway adopts a linked project); the
-  orchestrator just avoids re-issuing API calls unnecessarily by consulting
-  the checkpoint.
+  existing URL on duplicate); the orchestrator just avoids re-issuing API
+  calls unnecessarily by consulting the checkpoint.
 
 - **Sign-in:** every app uses Google sign-in. The orchestrator provisions no
   identity resource: the operator creates the Google OAuth client and sets
@@ -65,12 +65,11 @@ import yaml
 
 from agentic_app_bootstrap.bootstrap import (
     github,
+    pnpm,
     preflight,
-    railway,
     render,
     state,
     template,
-    verify,
 )
 from agentic_app_bootstrap.bootstrap.state import BootstrapState
 from agentic_app_bootstrap.output_schema import CURRENT_SCHEMA_VERSION
@@ -94,24 +93,16 @@ SLUG_RULE = (
 #: state file's ``checkpoints`` dict after each successful step so ``--resume``
 #: knows what to skip.
 STEP_GITHUB = "github"
-STEP_RAILWAY = "railway"
-STEP_POSTGRES = "postgres"
-STEP_WIRING = "wiring"
 STEP_TEMPLATE = "template"
+STEP_LOCKFILE = "lockfile"
 STEP_GIT_COMMIT = "git_commit"
-STEP_RAILWAY_DEPLOY = "railway_deploy"
-STEP_VERIFY = "verify"
 STEP_RENDER_VALIDATE = "render_validate"
 
 STEP_LABELS = {
     STEP_GITHUB: "GitHub repository ready",
-    STEP_RAILWAY: "Railway project and service ready",
-    STEP_POSTGRES: "Railway Postgres provisioned",
-    STEP_WIRING: "Production domain and CORS configured",
     STEP_TEMPLATE: "Application template rendered",
+    STEP_LOCKFILE: "pnpm-lock.yaml written",
     STEP_GIT_COMMIT: "Initial Git commit prepared",
-    STEP_RAILWAY_DEPLOY: "Railway deployment succeeded",
-    STEP_VERIFY: "Deployment verification passed",
     STEP_RENDER_VALIDATE: "Render Blueprint validated (no Render resources created)",
 }
 
@@ -180,6 +171,22 @@ RAILWAY_MANUAL_DELETE_HINT = (
     "The Railway project can already exist. To delete it, follow "
     '"Delete a Railway app" in docs/choosing-options.md.'
 )
+#: The last release with Railway support. The Copier validator in
+#: ``templates/mini-app/copier.yml`` names the same tag: keep them equal.
+FINAL_RAILWAY_TAG = "railway-final"
+#: Shown for every Railway refusal (CLI flags and ``--resume``).
+RAILWAY_REMOVED_MESSAGE = (
+    "Railway support was removed. Every app deploys to Render with render.yaml. "
+    f"The git tag {FINAL_RAILWAY_TAG} keeps the last version with Railway."
+)
+#: A ``--resume`` of a run that started on Railway (refused like a Logto run).
+RAILWAY_RESUME_MESSAGE = (
+    "--resume refused: this run started with the Railway deploy target. "
+    + RAILWAY_REMOVED_MESSAGE
+    + f" Finish the run from the git tag {FINAL_RAILWAY_TAG}. Or stop it: first "
+    "delete what it created, then delete the app folder and its "
+    ".bootstrap-state.json, and start a new run."
+)
 
 
 def resume_refusal(
@@ -190,13 +197,17 @@ def resume_refusal(
     A run that started with Logto sign-in (recorded, or an old Railway state
     file with no ``auth_provider``) gets ``LOGTO_REMOVED``. A static-dashboard
     run gets ``VARIANT_REMOVED``: resuming it as ``full`` would render a
-    backend over a folder that has none. The CLI and the orchestrator call
-    this before preflight, a dry run, or any write, so the state file stays.
+    backend over a folder that has none. A run that started on Railway
+    (recorded, or a state file from before the ``deploy_target`` field) gets
+    ``RAILWAY_REMOVED``. The CLI and the orchestrator call this before
+    preflight, a dry run, or any write, so the state file stays.
     """
     if recorded.resolved_auth_provider != "google":
         code, message = "LOGTO_REMOVED", LOGTO_RESUME_MESSAGE
     elif recorded.variant == "static-dashboard":
         code, message = "VARIANT_REMOVED", STATIC_DASHBOARD_RESUME_MESSAGE
+    elif recorded.deploy_target == "railway":
+        code, message = "RAILWAY_REMOVED", RAILWAY_RESUME_MESSAGE
     else:
         return None
     if recorded.deploy_target == "railway":
@@ -244,12 +255,8 @@ def _success_envelope(
     variant: str,
     scaffolded_by: str,
     github_result: dict | None,
-    railway_result: dict | None,
-    railway_workspace: str | None,
     completed_steps: list[str],
     dry_run: bool = False,
-    verify_summary: dict[str, Any] | None = None,
-    deploy_target: Literal["railway", "render"] = "railway",
     render_block: dict[str, Any] | None = None,
     planned_steps: list[str] | None = None,
     file_config: bool = False,
@@ -261,12 +268,10 @@ def _success_envelope(
     treat absence vs null as equivalent; staying with explicit nulls keeps
     the shape stable across variants).
 
-    ``verify_summary``, when present, records that verify checked health
-    only (``auth_checked`` is always False).
-
-    For Render, ``railway`` is ``None`` and ``render`` contains Blueprint details.
-    The ``auth`` block lists the manual Google sign-in setup. The Render dry
-    run includes the planned steps.
+    ``deploy_target`` is always ``render``. The ``railway`` key stays in
+    schema version 2 and is always ``None``: Railway support was removed.
+    ``render`` contains Blueprint details. The ``auth`` block lists the
+    manual Google sign-in setup. The dry run includes the planned steps.
     """
     envelope: dict[str, Any] = {
         "schema_version": CURRENT_SCHEMA_VERSION,
@@ -274,22 +279,15 @@ def _success_envelope(
         "app_slug": app_slug,
         "variant": variant,
         "scaffolded_by": scaffolded_by,
-        "deploy_target": deploy_target,
+        "deploy_target": "render",
         # ``expo`` (universal client in client/), or None when the app has
         # no frontend.
         "frontend": frontend,
         "completed_steps": completed_steps,
         "github": github_result,
-        "railway": {
-            "workspace": railway_workspace,
-            **(railway_result or {}),
-        }
-        if railway_result
-        else {"workspace": railway_workspace},
+        "railway": None,
+        "render": render_block,
     }
-    if deploy_target == "render":
-        envelope["railway"] = None
-        envelope["render"] = render_block
     envelope["auth"] = {
         "provider": "google_oidc",
         "status": "not_configured",
@@ -303,25 +301,11 @@ def _success_envelope(
     }
     if file_config:
         envelope["auth"]["setting_locations"] = {
-            "AUTH_ALLOWED_EMAILS": f"config/{deploy_target}.toml:[auth].auth_allowed_emails",
-            "APP_BASE_URL": f"config/{deploy_target}.toml:[auth].app_base_url",
+            "AUTH_ALLOWED_EMAILS": "config/render.toml:[auth].auth_allowed_emails",
+            "APP_BASE_URL": "config/render.toml:[auth].app_base_url",
         }
-    if deploy_target == "railway":
-        envelope["auth"]["required_settings"].append("SESSION_SECRET")
-        if file_config:
-            envelope["auth"]["next_step"] = (
-                "Set the Google credentials and SESSION_SECRET in Railway. "
-                "Set the allowlist in config/railway.toml. See the app README."
-            )
-        else:
-            envelope["auth"]["required_settings"].append("APP_BASE_URL")
-            envelope["auth"]["next_step"] = (
-                "Set up Google sign-in in the Railway service. See the app README."
-            )
     if planned_steps is not None:
         envelope["planned_steps"] = planned_steps
-    if verify_summary is not None:
-        envelope["verify"] = verify_summary
     if dry_run:
         envelope["dry_run"] = True
     return envelope
@@ -452,28 +436,6 @@ def _fail(
 # ---------------------------------------------------------------------------
 
 
-def resolve_railway_workspace(
-    workspace: str | None, recorded: BootstrapState | None
-) -> tuple[str | None, bool]:
-    """Return ``(workspace, railway_project_known)`` for a run.
-
-    The flag value is stripped, and blank means ``None``. A resume without the
-    flag reuses the recorded workspace. ``railway_project_known`` is True when
-    the recorded state already has the Railway project, so no ``railway init``
-    runs and preflight needs no workspace (this also covers state files older
-    than the workspace field). The CLI ``--preflight`` path and
-    :func:`orchestrate_create_app` both call this, so they agree.
-    """
-    resolved = (workspace or "").strip() or None
-    if resolved is None and recorded is not None:
-        resolved = recorded.railway_workspace
-    known = recorded is not None and bool(
-        recorded.checkpoints.get(STEP_RAILWAY)
-        or recorded.resource_ids.get("railway_project_id")
-    )
-    return resolved, known
-
-
 def orchestrate_create_app(
     slug: str,
     *,
@@ -481,9 +443,7 @@ def orchestrate_create_app(
     description: str = "",
     with_db: bool = True,
     with_frontend: bool = True,
-    with_railway: bool = True,
     with_github: bool = True,
-    railway_workspace: str | None = None,
     resume: bool = False,
     dry_run: bool = False,
     scaffolded_by: Literal["agent", "manual"] = "manual",
@@ -493,15 +453,18 @@ def orchestrate_create_app(
     raise_on_failure: bool = True,
     github_owner: str | None = None,
     progress: Callable[[str], None] | None = None,
-    deploy_target: Literal["railway", "render"] = "railway",
     with_deploy: bool = True,
     frontend: Literal["expo"] | None = None,
 ) -> dict[str, Any]:
-    """Scaffold + provision + deploy a new mini-app end-to-end.
+    """Scaffold a new mini-app and prepare its Render deploy.
 
     The function is UI-free: it returns a dict (the §R3 envelope) and lets
     the Typer command layer handle JSON-vs-Rich rendering. Every app uses
-    Google sign-in; no identity resource is provisioned.
+    Google sign-in; no identity resource is provisioned. Every app deploys
+    to Render: the order is preflight, template, Blueprint validation, then
+    GitHub repo creation and push, so a failed validation leaves no GitHub
+    repo behind (KTD2). The person applies the Blueprint; this function
+    creates no Render resource.
 
     Args:
       slug: Lowercase app slug. Validated against §R5 regex at function
@@ -512,10 +475,7 @@ def orchestrate_create_app(
         gives ``DEFAULT_APP_DESCRIPTION``.
       with_db: Skip Postgres provisioning if False (template-level).
       with_frontend: Render the web frontend for the ``full`` variant.
-      with_railway: ``--no-railway`` opt-out for local dev only.
       with_github: ``--no-github`` opt-out for local dev only.
-      railway_workspace: Forwarded to ``railway init -w <workspace>``;
-        ``None`` ⇒ Railway CLI default (preserves the manual path).
       resume: Read the existing state file at ``state_path`` and skip
         already-done steps.
       dry_run: Short-circuit BEFORE any external call. Returns a synthetic
@@ -536,14 +496,9 @@ def orchestrate_create_app(
         unknown, the repo name has no owner and ``gh`` uses the logged-in
         account.
       progress: Optional callback for human-readable progress messages.
-      deploy_target: KTD12. ``railway`` (default, so direct Python callers
-        keep the Railway pipeline) or ``render``. The Render target skips
-        every Railway step whatever ``with_railway`` says. Its order is
-        preflight, template, Blueprint validation, then GitHub repo creation
-        and push, so a failed validation leaves no GitHub repo behind (KTD2).
-      with_deploy: Render target only. False skips the Render preflight
+      with_deploy: False (``--no-deploy``) skips the Render preflight
         checks and the Blueprint validation. ``render.yaml`` is still
-        rendered. The Railway target ignores it and uses ``with_railway``.
+        rendered.
       frontend: ``expo`` (universal client in ``client/``) or ``None``.
         Every frontend is the Expo app, so ``None`` gives the same result.
         Any other value fails: the Vite frontend was removed. Only the
@@ -591,11 +546,6 @@ def orchestrate_create_app(
     # the template default, so GitHub and the app get the same description.
     description = " ".join(description.split()) or DEFAULT_APP_DESCRIPTION
 
-    is_render = deploy_target == "render"
-    # Normalized once: any value other than "render" takes the Railway path.
-    target: Literal["railway", "render"] = "render" if is_render else "railway"
-    if is_render:
-        with_railway = False
     recorded_state = None
     if resume:
         resume_path = Path(state_path) if state_path is not None else default_state_path(
@@ -605,11 +555,12 @@ def orchestrate_create_app(
             recorded_state = state.read_state(resume_path)
         except (FileNotFoundError, state.StateFileCorrupt):
             pass  # The normal resume path reports these errors.
-    # LOGTO_REMOVED / VARIANT_REMOVED: a run that started with Logto sign-in
-    # or the static-dashboard variant cannot continue. This version has no
-    # code for either, and switching the half-made app would leave old
-    # resources and files behind. Refuse before the dry-run preview,
-    # preflight, or any write, so the state file stays.
+    # LOGTO_REMOVED / VARIANT_REMOVED / RAILWAY_REMOVED: a run that started
+    # with Logto sign-in, the static-dashboard variant, or the Railway deploy
+    # target cannot continue. This version has no code for any of them, and
+    # switching the half-made app would leave old resources and files behind.
+    # Refuse before the dry-run preview, preflight, or any write, so the
+    # state file stays.
     refusal = resume_refusal(recorded_state, resume_path) if recorded_state else None
     if refusal is not None:
         return _fail(
@@ -674,8 +625,6 @@ def orchestrate_create_app(
                 else "a frontend (the Expo app)"
             )
             refusal = f"--resume refused: this run started with {started_with}."
-        if target == "railway" and recorded_state.frontend in (None, "vite"):
-            refusal += " " + RAILWAY_MANUAL_DELETE_HINT
         return _fail(
             app_slug=slug,
             checkpoint="resume",
@@ -706,7 +655,7 @@ def orchestrate_create_app(
             raise_on_failure=raise_on_failure,
             retryable=False,
         )
-    # New apps keep their non-secret settings in config/<target>.toml. A
+    # New apps keep their non-secret settings in config/render.toml. A
     # resume of an app rendered before that option keeps env-var config.
     file_config = True
     if recorded_state and recorded_state.checkpoints.get(STEP_TEMPLATE):
@@ -716,12 +665,6 @@ def orchestrate_create_app(
         except (OSError, yaml.YAMLError):
             answers = None
         file_config = isinstance(answers, dict) and answers.get("file_config") is True
-    # A blank or padded --railway-workspace is normalized once, so preflight
-    # and `railway init -w` see the same value. A resume that names no
-    # workspace reuses the recorded one.
-    railway_workspace, railway_project_known = resolve_railway_workspace(
-        railway_workspace, recorded_state
-    )
 
     # ------------------------------------------------------------------
     # Reject an unknown variant before the dry-run preview and preflight,
@@ -748,33 +691,29 @@ def orchestrate_create_app(
     # Step 0: dry-run short-circuit (before ANY external call)
     # ------------------------------------------------------------------
     if dry_run:
-        planned: list[str] | None = None
-        dry_render_block: dict[str, Any] | None = None
-        if is_render:
-            planned = ["preflight", STEP_TEMPLATE]
-            if with_deploy:
-                planned.append(STEP_RENDER_VALIDATE)
-            if with_github:
-                planned.extend([STEP_GITHUB, STEP_GIT_COMMIT])
-            dry_render_block = {
-                "workspace": None,
-                "workspace_id": None,
-                "blueprint_path": None,
-                "validated": False,
-                "status": "dry_run",
-                "blueprint_url": None,
-                "next_step": None,
-            }
+        planned = ["preflight", STEP_TEMPLATE]
+        if selected_frontend is not None:
+            planned.append(STEP_LOCKFILE)
+        if with_deploy:
+            planned.append(STEP_RENDER_VALIDATE)
+        if with_github:
+            planned.extend([STEP_GITHUB, STEP_GIT_COMMIT])
+        dry_render_block = {
+            "workspace": None,
+            "workspace_id": None,
+            "blueprint_path": None,
+            "validated": False,
+            "status": "dry_run",
+            "blueprint_url": None,
+            "next_step": None,
+        }
         return _success_envelope(
             app_slug=slug,
             variant=variant,
             scaffolded_by=scaffolded_by,
             github_result=None,
-            railway_result=None,
-            railway_workspace=railway_workspace,
             completed_steps=[],
             dry_run=True,
-            deploy_target=target,
             render_block=dry_render_block,
             frontend=selected_frontend,
             planned_steps=planned,
@@ -789,47 +728,14 @@ def orchestrate_create_app(
         # Sibling to the agentic-app-bootstrap checkout: <checkout parent>/<slug>
         output_dir = _default_output_dir()
     output_dir = Path(output_dir)
-    # Railway links are directory-scoped. Provision from the target app
-    # directory from the first Railway command onward so `railway init` never
-    # links the agentic-app-bootstrap repo (or whichever directory invoked this CLI).
     app_dir = output_dir / slug
 
     if state_path is None:
         state_path = default_state_path(slug, output_dir)
     state_path = Path(state_path)
 
-    # ------------------------------------------------------------------
-    # Resume checks that run BEFORE preflight. Pass no state object so a
-    # refusal does not rewrite the state file. (LOGTO_REMOVED is checked
-    # earlier, before the dry-run preview.)
-    #
-    # KTD8: a resume must keep the target the run started with. The
-    # checkpoints of one target mean nothing to the other. Check this BEFORE
-    # preflight, which checks only the requested target's CLIs and would
-    # otherwise hide this error behind an unrelated one.
-    # ------------------------------------------------------------------
-    if recorded_state is not None:
-        if recorded_state.deploy_target != target:
-            return _fail(
-                app_slug=slug,
-                checkpoint="resume",
-                exit_code=1,
-                error_code="DEPLOY_TARGET_MISMATCH",
-                error_message=(
-                    f"--resume refused: the state file at {state_path} is "
-                    f"for deploy target '{recorded_state.deploy_target}', but this "
-                    f"run asked for '{target}'. Resume with "
-                    f"--deploy-target {recorded_state.deploy_target}, or delete "
-                    "the state file and start a fresh run."
-                ),
-                completed_steps=[
-                    k for k, v in recorded_state.checkpoints.items() if v
-                ],
-                state_path=None,
-                state_obj=None,
-                raise_on_failure=raise_on_failure,
-                retryable=False,
-            )
+    # A resume of a Railway run (the only other target a state file can
+    # record) was refused above with RAILWAY_REMOVED, before the dry run.
 
     # ------------------------------------------------------------------
     # Preflight: validate every CLI login this run needs BEFORE any external
@@ -838,12 +744,9 @@ def orchestrate_create_app(
     # above (no live logins needed for a plan preview).
     # ------------------------------------------------------------------
     pf = preflight.run_preflight(
-        deploy_target=target,
         with_deploy=with_deploy,
-        with_railway=with_railway,
-        railway_workspace=railway_workspace,
-        railway_project_known=railway_project_known,
         with_github=with_github,
+        with_frontend=selected_frontend is not None,
     )
     if pf.get("status") == "failed":
         return _fail(
@@ -896,7 +799,7 @@ def orchestrate_create_app(
         try:
             state_obj = state.read_state(state_path)
             completed_steps = [k for k, v in state_obj.checkpoints.items() if v]
-            # The KTD8 deploy-target check ran before preflight.
+            # A Railway run was refused before the dry run (RAILWAY_REMOVED).
             # R8 resume gate: if the previous run ended in a STRUCTURAL
             # (non-retryable) failure, --resume must NOT re-attempt — a template
             # bug / broken app config / silent-no-op PATCH can never be fixed by
@@ -946,9 +849,8 @@ def orchestrate_create_app(
             checkpoints={},
             resource_ids={},
             last_completed_step=None,
-            deploy_target=target,
+            deploy_target="render",
             auth_provider="google",
-            railway_workspace=railway_workspace if target == "railway" else None,
             frontend=selected_frontend or "none",
         )
 
@@ -977,10 +879,9 @@ def orchestrate_create_app(
         return state_obj.checkpoints.get(step, False)
 
     # ------------------------------------------------------------------
-    # Step 4: Create GitHub repo
+    # Step 4: Create GitHub repo (defined here, run after the Blueprint
+    # validation step, KTD2)
     # ------------------------------------------------------------------
-    # The Railway target creates the repo here. The Render target creates it
-    # after the Blueprint validation step (KTD2), so the same helper runs there.
     github_result: dict | None = None
 
     def _create_github_repo_step() -> dict[str, Any] | None:
@@ -1007,260 +908,6 @@ def orchestrate_create_app(
         _mark(STEP_GITHUB)
         return None
 
-    if not is_render:
-        github_failure = _create_github_repo_step()
-        if github_failure is not None:
-            return github_failure
-
-    # ------------------------------------------------------------------
-    # Step 6: Create Railway project
-    # ------------------------------------------------------------------
-    railway_result: dict | None = None
-    if with_railway and not _done(STEP_RAILWAY):
-        # check(): if a Railway project is already linked (e.g. a prior run
-        # ran `railway init` but crashed before marking the checkpoint), ADOPT
-        # it instead of re-running init — which is not idempotent and errors on
-        # re-run (R3 / SC2). `get_linked_project` is non-fatal: it degrades to
-        # "not linked" on any ambiguity, so we fall through to init.
-        linked = railway.get_linked_project(cwd=str(app_dir))
-        if linked.get("linked"):
-            # Finding 1 (P0): only ADOPT when the linked project's NAME matches
-            # the app slug. If the cwd is linked to a DIFFERENT project (a prior
-            # app's dir, a stale link, the wrong cwd), adopting it on faith would
-            # silently provision env vars / Postgres / deploys against the WRONG
-            # project. A None name means the link can't be verified — treat that
-            # as a non-match too (an unverifiable adopt is as dangerous as a
-            # wrong one). Fail loud + non-retryable: the operator must unlink or
-            # run from the app directory (a loud stop is recoverable; a silent
-            # wrong-project provision is not).
-            linked_name = linked.get("name")
-            if linked_name != slug:
-                return _fail(
-                    app_slug=slug,
-                    checkpoint=STEP_RAILWAY,
-                    exit_code=3,
-                    error_code="RAILWAY_PROJECT_MISMATCH",
-                    error_message=(
-                        "refusing to adopt the currently-linked Railway "
-                        f"project: this directory is linked to project "
-                        f"'{linked_name if linked_name is not None else '<unknown>'}' "
-                        f"but this run expected '{slug}'. Provisioning against "
-                        "the wrong project would leak env vars / Postgres / a "
-                        "deploy into it. Unlink it (`railway unlink`) or run the "
-                        f"pipeline from the '{slug}' app directory, then retry."
-                    ),
-                    completed_steps=completed_steps,
-                    state_path=state_path,
-                    state_obj=state_obj,
-                    raise_on_failure=raise_on_failure,
-                    retryable=False,
-                )
-            railway_result = {
-                "status": "success",
-                "name": slug,
-                "workspace": railway_workspace,
-                "project_id": linked.get("project_id"),
-                "service_id": linked.get("service_id"),
-                "adopted": True,
-            }
-            project_id = linked.get("project_id")
-            if project_id:
-                # Persist IDs only (never secrets) — a UUID is entropy-gate
-                # safe (hyphens segment it below the 32-char threshold).
-                state_obj.resource_ids["railway_project_id"] = str(project_id)
-        else:
-            rw_res = railway.create_railway_project(
-                name=slug, workspace=railway_workspace, cwd=str(app_dir)
-            )
-            railway_result = rw_res
-            if rw_res.get("status") == "failed":
-                # Transient Railway failures stay retryable (default) so
-                # --resume can re-attempt; only structural failures opt out.
-                return _fail(
-                    app_slug=slug,
-                    checkpoint=STEP_RAILWAY,
-                    exit_code=3,
-                    error_code=rw_res.get("error_code", "RAILWAY_CLI_ERROR"),
-                    error_message=rw_res.get(
-                        "error_message", "railway init failed"
-                    ),
-                    completed_steps=completed_steps,
-                    state_path=state_path,
-                    state_obj=state_obj,
-                    raise_on_failure=raise_on_failure,
-                )
-            project_id = rw_res.get("project_id")
-            if project_id:
-                state_obj.resource_ids["railway_project_id"] = str(project_id)
-
-        # `railway init` creates an EMPTY project with NO service — the next
-        # `railway variables --set` would fail "Project has no services". Create
-        # a service (named for the slug, same as the project) so env-set /
-        # domain / deploy have a target. Idempotent: an already-present service
-        # (adopt path / resume) is a tolerated adopt, so it is safe to call on
-        # BOTH the fresh-init and adopt branches. A failure is transient →
-        # retryable so --resume re-attempts.
-        svc_res = railway.create_railway_service(service=slug, cwd=str(app_dir))
-        if svc_res.get("status") == "failed":
-            return _fail(
-                app_slug=slug,
-                checkpoint=STEP_RAILWAY,
-                exit_code=3,
-                error_code=svc_res.get("error_code", "RAILWAY_CLI_ERROR"),
-                error_message=svc_res.get(
-                    "error_message", "railway add --service failed"
-                ),
-                completed_steps=completed_steps,
-                state_path=state_path,
-                state_obj=state_obj,
-                raise_on_failure=raise_on_failure,
-            )
-        service_id = svc_res.get("service_id")
-        if service_id:
-            # IDs only (never secrets) — entropy-gate safe.
-            state_obj.resource_ids["railway_service_id"] = str(service_id)
-        _mark(STEP_RAILWAY)
-
-    # ------------------------------------------------------------------
-    # Step 7.5: Provision Postgres (R4 / SC3)
-    # ------------------------------------------------------------------
-    # The orchestrator owns runtime wiring: it provisions Postgres so the
-    # template's ``preDeployCommand: alembic upgrade head`` has a reachable DB
-    # on first deploy (the Python rewrite dropped this, so apps crashed on
-    # first request). Gated on ``with_db``; ``with_railway`` is implied because
-    # Postgres is a Railway service attached to the linked project.
-    if with_railway and with_db and not _done(STEP_POSTGRES):
-        # check(): a resume must ADOPT an already-provisioned DB rather than
-        # provision a second one (KTD4 / Risk R-c). ``has_database`` is
-        # non-fatal — it degrades to "no DB" on any ambiguity, so we fall
-        # through to ``add_database``.
-        existing_db = railway.has_database(cwd=str(app_dir))
-        if not existing_db.get("has_database"):
-            db_res = railway.add_database(kind="postgres", cwd=str(app_dir))
-            if db_res.get("status") == "failed":
-                # A failed ``railway add`` is transient (auth blip, CLI/network
-                # error) — stay retryable (default) so --resume re-attempts.
-                return _fail(
-                    app_slug=slug,
-                    checkpoint=STEP_POSTGRES,
-                    exit_code=3,
-                    error_code=db_res.get("error_code", "RAILWAY_CLI_ERROR"),
-                    error_message=db_res.get(
-                        "error_message", "railway add --database postgres failed"
-                    ),
-                    completed_steps=completed_steps,
-                    state_path=state_path,
-                    state_obj=state_obj,
-                    raise_on_failure=raise_on_failure,
-                )
-        # Link the DB to the APP service. Railway does NOT auto-inject
-        # DATABASE_URL into the app service — the connection string lives on the
-        # "Postgres" service, and the app service only receives it via an
-        # explicit reference variable. Without this the app + the alembic
-        # preDeployCommand boot with no DATABASE_URL and the container crashes on
-        # startup (live-surfaced). The reference token itself is not a secret
-        # (Railway resolves it server-side), so passing it on argv is safe.
-        # Risk R-a: assumes the default DB service name "Postgres".
-        db_ref_res = railway.set_env_var(
-            "DATABASE_URL",
-            "${{Postgres.DATABASE_URL}}",
-            service=slug,
-            cwd=str(app_dir),
-        )
-        if db_ref_res.get("status") == "failed":
-            return _fail(
-                app_slug=slug,
-                checkpoint=STEP_POSTGRES,
-                exit_code=3,
-                error_code=db_ref_res.get("error_code", "RAILWAY_CLI_ERROR"),
-                error_message=db_ref_res.get(
-                    "error_message", "failed to set DATABASE_URL reference"
-                ),
-                completed_steps=completed_steps,
-                state_path=state_path,
-                state_obj=state_obj,
-                raise_on_failure=raise_on_failure,
-            )
-        # Record only a non-secret marker that Postgres was provisioned/adopted.
-        # The DATABASE_URL VALUE is never written to state (R8 entropy gate); we
-        # only set a Railway reference variable above.
-        state_obj.resource_ids["railway_postgres"] = "provisioned"
-        _mark(STEP_POSTGRES)
-
-    # ------------------------------------------------------------------
-    # Step 7.75: Prod CORS wiring (R4 / SC3)
-    # ------------------------------------------------------------------
-    # Ordering decision: STEP_WIRING sits AFTER STEP_POSTGRES and BEFORE
-    # STEP_TEMPLATE / git-commit / STEP_RAILWAY_DEPLOY. Two constraints pin it
-    # here:
-    #   1. The Railway service must already exist so it HAS a domain to capture
-    #      — `railway domain` returns (generating on first call) the service
-    #      domain once `railway init` (STEP_RAILWAY) has run. So wiring must be
-    #      AFTER STEP_RAILWAY.
-    #   2. CORS must be correct BEFORE the app is
-    #      deployed and takes its first request — so wiring must be BEFORE
-    #      STEP_RAILWAY_DEPLOY (the last step). Placing it before STEP_TEMPLATE
-    #      keeps it comfortably ahead of commit + deploy.
-    # The Python rewrite dropped the old shell steps that did this, so CORS
-    # was unset. The Google redirect URI is set by the operator in Google Cloud
-    # Console (see the app README), not here.
-    # Gated on `with_railway`: no Railway ⇒ no prod domain ⇒ nothing to wire.
-    if with_railway and not _done(STEP_WIRING):
-        # act() — capture the assigned prod domain via `railway domain --json`
-        # (NEVER decorated stdout — that parsing is the early live-run
-        # failure class this unit kills). A capture failure is transient
-        # (domain not ready yet / CLI blip) → retryable so --resume re-attempts.
-        domain_res = railway.get_prod_domain(service=slug, cwd=str(app_dir))
-        if domain_res.get("status") == "failed":
-            return _fail(
-                app_slug=slug,
-                checkpoint=STEP_WIRING,
-                exit_code=3,
-                error_code=domain_res.get("error_code", "RAILWAY_CLI_ERROR"),
-                error_message=domain_res.get(
-                    "error_message", "railway domain capture failed"
-                ),
-                completed_steps=completed_steps,
-                state_path=state_path,
-                state_obj=state_obj,
-                raise_on_failure=raise_on_failure,
-            )
-        domain = str(domain_res.get("domain"))
-        prod_origin = f"https://{domain}"
-
-        # New Google apps derive CORS from Railway's public domain. A
-        # resumed legacy app still needs the old service variable.
-        if not file_config:
-            # act() — set CORS_ORIGINS on Railway to the prod origin so the deployed
-            # app accepts cross-origin requests from its own frontend. set_env_var
-            # returns a structured failure (no decorated-stdout parsing) — a CLI
-            # error here is transient → retryable.
-            cors_res = railway.set_env_var(
-                name="CORS_ORIGINS",
-                value=prod_origin,
-                service=slug,
-                cwd=str(app_dir),
-            )
-            if cors_res.get("status") == "failed":
-                return _fail(
-                    app_slug=slug,
-                    checkpoint=STEP_WIRING,
-                    exit_code=3,
-                    error_code=cors_res.get("error_code", "RAILWAY_CLI_ERROR"),
-                    error_message=cors_res.get(
-                        "error_message", "railway variables --set CORS_ORIGINS failed"
-                    ),
-                    completed_steps=completed_steps,
-                    state_path=state_path,
-                    state_obj=state_obj,
-                    raise_on_failure=raise_on_failure,
-                )
-
-        # Record the (non-secret) hostname — entropy-gate safe (dots/hyphens
-        # split it below the 32-char high-entropy threshold).
-        state_obj.resource_ids["railway_domain"] = domain
-        _mark(STEP_WIRING)
-
     # ------------------------------------------------------------------
     # Step 8: Render Copier template
     # ------------------------------------------------------------------
@@ -1275,7 +922,9 @@ def orchestrate_create_app(
             # validator refuses "vite".
             "frontend_framework": "expo",
             "with_db": with_db,
-            "deploy_target": target,
+            # Recorded explicitly: the Copier default stays "railway" (and is
+            # refused) so `copier update` never changes an old Railway app.
+            "deploy_target": "render",
             # Recorded explicitly: the Copier default stays "logto" (and is
             # refused) so `copier update` never changes an old Logto app.
             "auth_provider": "google",
@@ -1304,7 +953,32 @@ def orchestrate_create_app(
         _mark(STEP_TEMPLATE)
 
     # ------------------------------------------------------------------
-    # Step 8.5 (Render target): live Blueprint validation, then GitHub repo
+    # Step 8.2: write pnpm-lock.yaml (Expo frontend only)
+    # ------------------------------------------------------------------
+    # The generated Dockerfile and CI use --frozen-lockfile when the repo has
+    # a lockfile. Writing it here puts it in the initial commit, so the first
+    # Render build installs locked versions. It runs before the GitHub repo
+    # is created, so a failure leaves no repo behind; --resume retries it.
+    if selected_frontend is not None and not _done(STEP_LOCKFILE):
+        _progress("[cyan]→[/cyan] Writing pnpm-lock.yaml (pnpm install --lockfile-only)...")
+        lock_res = pnpm.write_lockfile(app_dir)
+        if lock_res.get("status") != "success":
+            return _fail(
+                app_slug=slug,
+                checkpoint=STEP_LOCKFILE,
+                exit_code=lock_res.get("exit_code", 3),
+                error_code=lock_res.get("error_code", "PNPM_LOCKFILE_FAILED"),
+                error_message=lock_res.get("error_message", "pnpm lockfile step failed"),
+                completed_steps=completed_steps,
+                state_path=state_path,
+                state_obj=state_obj,
+                raise_on_failure=raise_on_failure,
+                retryable=bool(lock_res.get("retryable", True)),
+            )
+        _mark(STEP_LOCKFILE)
+
+    # ------------------------------------------------------------------
+    # Step 8.5: live Blueprint validation, then GitHub repo
     # ------------------------------------------------------------------
     # KTD2: `render blueprints validate` is a live, read-only API call against
     # the active workspace that preflight resolved. It creates nothing. It runs
@@ -1316,35 +990,34 @@ def orchestrate_create_app(
     blueprint_path = app_dir / "render.yaml"
     render_workspace_id = pf.get("render_workspace_id")
     render_workspace_name = pf.get("render_workspace_name")
-    if is_render:
-        if with_deploy and not _done(STEP_GIT_COMMIT):
-            _progress(
-                "[cyan]→[/cyan] Validating render.yaml with Render "
-                f"(workspace {render_workspace_name or render_workspace_id}, read-only)..."
+    if with_deploy and not _done(STEP_GIT_COMMIT):
+        _progress(
+            "[cyan]→[/cyan] Validating render.yaml with Render "
+            f"(workspace {render_workspace_name or render_workspace_id}, read-only)..."
+        )
+        validate_res = render.validate_blueprint(
+            str(blueprint_path), str(render_workspace_id), cwd=str(app_dir)
+        )
+        if validate_res.get("status") != "success":
+            return _fail(
+                app_slug=slug,
+                checkpoint=STEP_RENDER_VALIDATE,
+                exit_code=3,
+                error_code=validate_res.get("error_code", "RENDER_VALIDATE_FAILED"),
+                error_message=validate_res.get(
+                    "error_message", "render blueprints validate failed"
+                ),
+                completed_steps=completed_steps,
+                state_path=state_path,
+                state_obj=state_obj,
+                raise_on_failure=raise_on_failure,
+                retryable=bool(validate_res.get("retryable", False)),
             )
-            validate_res = render.validate_blueprint(
-                str(blueprint_path), str(render_workspace_id), cwd=str(app_dir)
-            )
-            if validate_res.get("status") != "success":
-                return _fail(
-                    app_slug=slug,
-                    checkpoint=STEP_RENDER_VALIDATE,
-                    exit_code=3,
-                    error_code=validate_res.get("error_code", "RENDER_VALIDATE_FAILED"),
-                    error_message=validate_res.get(
-                        "error_message", "render blueprints validate failed"
-                    ),
-                    completed_steps=completed_steps,
-                    state_path=state_path,
-                    state_obj=state_obj,
-                    raise_on_failure=raise_on_failure,
-                    retryable=bool(validate_res.get("retryable", False)),
-                )
-            if not _done(STEP_RENDER_VALIDATE):
-                _mark(STEP_RENDER_VALIDATE)
-        github_failure = _create_github_repo_step()
-        if github_failure is not None:
-            return github_failure
+        if not _done(STEP_RENDER_VALIDATE):
+            _mark(STEP_RENDER_VALIDATE)
+    github_failure = _create_github_repo_step()
+    if github_failure is not None:
+        return github_failure
 
     # ------------------------------------------------------------------
     # Step 9: Push initial commit (if github)
@@ -1379,211 +1052,39 @@ def orchestrate_create_app(
         _mark(STEP_GIT_COMMIT)
 
     # ------------------------------------------------------------------
-    # Step 10: Deploy Railway
-    # ------------------------------------------------------------------
-    if with_railway and not _done(STEP_RAILWAY_DEPLOY):
-        # `railway up` deploys the CURRENT DIRECTORY's code and resolves the
-        # project from that directory's link. Provisioning now runs from the app
-        # directory too, but we still explicitly refresh the project, service,
-        # and environment link before `railway up -d`. This makes resumes and
-        # manually moved directories deterministic.
-        project_id = state_obj.resource_ids.get("railway_project_id")
-        if not project_id:
-            return _fail(
-                app_slug=slug,
-                checkpoint=STEP_RAILWAY_DEPLOY,
-                exit_code=3,
-                error_code="RAILWAY_PROJECT_ID_MISSING",
-                error_message=(
-                    "cannot link the app dir for deploy: no railway_project_id "
-                    "in state (railway init did not capture it)."
-                ),
-                completed_steps=completed_steps,
-                state_path=state_path,
-                state_obj=state_obj,
-                raise_on_failure=raise_on_failure,
-                retryable=False,
-            )
-        _progress("[cyan]→[/cyan] Linking the app directory to Railway...")
-        link_res = railway.link_project(
-            project_id=project_id, service=slug, cwd=str(app_dir)
-        )
-        if link_res.get("status") == "failed":
-            return _fail(
-                app_slug=slug,
-                checkpoint=STEP_RAILWAY_DEPLOY,
-                exit_code=3,
-                error_code=link_res.get("error_code", "RAILWAY_CLI_ERROR"),
-                error_message=link_res.get("error_message", "railway link failed"),
-                completed_steps=completed_steps,
-                state_path=state_path,
-                state_obj=state_obj,
-                raise_on_failure=raise_on_failure,
-            )
-        _progress("[cyan]→[/cyan] Uploading the application to Railway...")
-        deploy_res = railway.deploy(detached=True, service=slug, cwd=str(app_dir))
-        if deploy_res.get("status") == "failed":
-            return _fail(
-                app_slug=slug,
-                checkpoint=STEP_RAILWAY_DEPLOY,
-                exit_code=3,
-                error_code=deploy_res.get("error_code", "RAILWAY_CLI_ERROR"),
-                error_message=deploy_res.get(
-                    "error_message", "railway up failed"
-                ),
-                completed_steps=completed_steps,
-                state_path=state_path,
-                state_obj=state_obj,
-                raise_on_failure=raise_on_failure,
-            )
-        _progress("[cyan]→[/cyan] Waiting for Railway to build and deploy...")
-        wait_res = railway.wait_for_deployment(
-            service=slug,
-            cwd=str(app_dir),
-            on_status=lambda status: _progress(
-                f"    Railway deployment status: [bold]{status}[/bold]"
-            ),
-        )
-        if wait_res.get("status") == "failed":
-            return _fail(
-                app_slug=slug,
-                checkpoint=STEP_RAILWAY_DEPLOY,
-                exit_code=3,
-                error_code=wait_res.get("error_code", "RAILWAY_DEPLOY_FAILED"),
-                error_message=wait_res.get(
-                    "error_message", "Railway deployment failed"
-                ),
-                completed_steps=completed_steps,
-                state_path=state_path,
-                state_obj=state_obj,
-                raise_on_failure=raise_on_failure,
-            )
-        _mark(STEP_RAILWAY_DEPLOY)
-
-    # ------------------------------------------------------------------
-    # Step 10.5: Final verify() gate — health only (R5 / R8 / KTD6)
-    # ------------------------------------------------------------------
-    # "Success" must mean the deployed app actually responds — not that the
-    # pipeline printed a summary. Sign-in is not checked: the operator sets
-    # the Google settings after the deploy. This runs AFTER the deploy is
-    # marked done and BEFORE the success/state-delete below, so the state file
-    # only vanishes once verify passes. Gated on `with_railway` (nothing was
-    # deployed otherwise, so there is nothing to probe).
-    #
-    # Retryable choice (health-exhausted): a `/health` that never returns 200
-    # within the poll bound is TRANSIENT → retryable. The Railway deployment
-    # has already reached SUCCESS here, but a slow application startup / cold
-    # start can still outlast a bounded health poll; the correct recovery is to
-    # `--resume` once it settles (STEP_RAILWAY_DEPLOY is already marked, so
-    # resume jumps straight back to verify — cheap). `--resume` is
-    # operator-invoked, not automatic, so a genuinely-dead app cannot
-    # infinite-loop on its own.
-    verify_summary: dict[str, Any] | None = None
-    if with_railway and not _done(STEP_VERIFY):
-        _progress("[cyan]→[/cyan] Verifying the production deployment...")
-        base_domain = state_obj.resource_ids.get("railway_domain")
-        if not base_domain:
-            # Fix 4 (P2): `with_railway` means an app was deployed, so STEP_WIRING
-            # MUST have persisted a prod domain to probe. If it is missing we
-            # would otherwise fall through and mark verify "done" WITHOUT any
-            # health check — the silent-success class R5 exists to kill.
-            # Fail loud, non-retryable (re-running can't conjure a domain that
-            # wiring never recorded — the run is structurally broken).
-            return _fail(
-                app_slug=slug,
-                checkpoint=STEP_VERIFY,
-                exit_code=3,
-                error_code="VERIFY_NO_DOMAIN",
-                error_message=(
-                    "no prod domain recorded in state to verify against, but "
-                    "--railway implies a deployed app — refusing to mark verify "
-                    "done without a health check (that would be silent "
-                    "success). Delete the state file and re-run from scratch."
-                ),
-                completed_steps=completed_steps,
-                state_path=state_path,
-                state_obj=state_obj,
-                raise_on_failure=raise_on_failure,
-                retryable=False,
-            )
-        base_url = f"https://{base_domain}"
-        verify_result = verify.verify_deployment(base_url)
-        v_status = verify_result.get("status")
-        if v_status == verify.STRUCTURAL:
-            # Broken app — re-running won't fix it.
-            return _fail(
-                app_slug=slug,
-                checkpoint=STEP_VERIFY,
-                exit_code=3,
-                error_code=verify_result.get("error_code", "VERIFY_FAILED"),
-                error_message=verify_result.get(
-                    "error_message",
-                    verify_result.get("message", "verify structural failure"),
-                ),
-                completed_steps=completed_steps,
-                state_path=state_path,
-                state_obj=state_obj,
-                raise_on_failure=raise_on_failure,
-                retryable=False,
-            )
-        if v_status == verify.TRANSIENT:
-            # Health not up in bound — retry once it settles.
-            return _fail(
-                app_slug=slug,
-                checkpoint=STEP_VERIFY,
-                exit_code=3,
-                error_code=verify_result.get("error_code", "VERIFY_FAILED"),
-                error_message=verify_result.get(
-                    "error_message",
-                    verify_result.get("message", "verify transient failure"),
-                ),
-                completed_steps=completed_steps,
-                state_path=state_path,
-                state_obj=state_obj,
-                raise_on_failure=raise_on_failure,
-                retryable=True,
-            )
-        # Only reached on verify success (the no-domain case fails loud above).
-        # auth_checked is always False: verify checks health only.
-        verify_summary = {"auth_checked": bool(verify_result.get("auth_checked", False))}
-        _mark(STEP_VERIFY)
-
-    # ------------------------------------------------------------------
     # Step 11: Success — clean up state, return envelope
     # ------------------------------------------------------------------
-    render_block: dict[str, Any] | None = None
-    if is_render:
-        validated = _done(STEP_RENDER_VALIDATE)
-        blueprint_url: str | None = None
-        if with_github:
-            # The repo exists and holds the pushed scaffold (Steps 4 and 9).
-            repo_url = _repo_url()
-            blueprint_url = f"https://render.com/deploy?repo={repo_url}"
-            next_step = (
-                "Open blueprint_url and apply the Blueprint in the Render "
-                "dashboard. Applying it creates paid Render resources."
-            )
-        else:
-            next_step = (
-                "Push this app to a GitHub repo, then open "
-                "https://render.com/deploy?repo=<github-repo-url> or use "
-                f"{RENDER_DASHBOARD_PATH} in the Render dashboard to apply "
-                "render.yaml."
-            )
-        if not validated:
-            next_step = (
-                "Validate the Blueprint first with `render blueprints validate "
-                "render.yaml`. " + next_step
-            )
-        render_block = {
-            "workspace": render_workspace_name,
-            "workspace_id": render_workspace_id,
-            "blueprint_path": str(blueprint_path),
-            "validated": validated,
-            "status": "awaiting_blueprint_apply",
-            "blueprint_url": blueprint_url,
-            "next_step": next_step,
-        }
+    validated = _done(STEP_RENDER_VALIDATE)
+    blueprint_url: str | None = None
+    if with_github:
+        # The repo exists and holds the pushed scaffold (Steps 4 and 9).
+        repo_url = _repo_url()
+        blueprint_url = f"https://render.com/deploy?repo={repo_url}"
+        next_step = (
+            "Open blueprint_url and apply the Blueprint in the Render "
+            "dashboard. Applying it creates paid Render resources."
+        )
+    else:
+        next_step = (
+            "Push this app to a GitHub repo, then open "
+            "https://render.com/deploy?repo=<github-repo-url> or use "
+            f"{RENDER_DASHBOARD_PATH} in the Render dashboard to apply "
+            "render.yaml."
+        )
+    if not validated:
+        next_step = (
+            "Validate the Blueprint first with `render blueprints validate "
+            "render.yaml`. " + next_step
+        )
+    render_block = {
+        "workspace": render_workspace_name,
+        "workspace_id": render_workspace_id,
+        "blueprint_path": str(blueprint_path),
+        "validated": validated,
+        "status": "awaiting_blueprint_apply",
+        "blueprint_url": blueprint_url,
+        "next_step": next_step,
+    }
 
     try:
         state.delete_state(state_path)
@@ -1595,12 +1096,8 @@ def orchestrate_create_app(
         variant=variant,
         scaffolded_by=scaffolded_by,
         github_result=github_result,
-        railway_result=railway_result,
-        railway_workspace=railway_workspace,
         completed_steps=completed_steps,
         dry_run=False,
-        verify_summary=verify_summary,
-        deploy_target=target,
         render_block=render_block,
         frontend=selected_frontend,
         file_config=file_config,
