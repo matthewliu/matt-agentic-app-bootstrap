@@ -40,7 +40,7 @@ def _render(
     variant: str = "full",
     app_name: str = "demo-app",
     include_frontend: bool = False,
-    deploy_target: str = "railway",
+    deploy_target: str = "render",
 ) -> Path:
     """Render the template and return the path to the rendered app dir."""
     out = tmp_path / "out"
@@ -197,11 +197,10 @@ class TestReadmePerAppIsolationSection:
         content = (rendered / "README.md").read_text()
         assert f"Invariant {n}" in content
 
-    @pytest.mark.parametrize("target", ["render", "railway"])
-    def test_invariant_4_names_no_admin_keystore(self, tmp_path: Path, target: str):
+    def test_invariant_4_names_no_admin_keystore(self, tmp_path: Path):
         # The admin keystore was removed with Logto. Invariant 4 now covers the
         # CLI's own logins, and names only this app's host.
-        content = (_render(tmp_path, deploy_target=target) / "README.md").read_text()
+        content = (_render(tmp_path) / "README.md").read_text()
         line = next(x for x in content.splitlines() if "Invariant 4" in x)
         assert "No bootstrap credentials at runtime" in line
         assert "keystore" not in line and "agentic-core-admin" not in line
@@ -222,11 +221,11 @@ class TestReadmeStillHasOriginalContent:
         rendered = _render(tmp_path, variant="full")
         content = (rendered / "README.md").read_text()
         assert "Deployment" in content
-        assert "Railway" in content
+        assert "Render" in content
 
 
 # ---------------------------------------------------------------------------
-# Docs follow the deploy target (render-deploy-target U3, R2 + R7).
+# Docs describe Render, the only deploy target. Railway was removed.
 # ---------------------------------------------------------------------------
 
 DOC_FILES = [
@@ -240,19 +239,24 @@ DOC_FILES = [
 ]
 
 
-def _render_target(tmp_path: Path, target: str) -> Path:
-    # Full variant, Google sign-in, no frontend.
+def _render_target(tmp_path: Path, target: str, *, include_frontend: bool = False) -> Path:
+    # Full variant, Google sign-in, no frontend unless asked.
     return _render(
-        tmp_path, variant="full", include_frontend=False, deploy_target=target
+        tmp_path,
+        variant="full",
+        include_frontend=include_frontend,
+        deploy_target=target,
     )
 
 
 class TestRenderTargetDocs:
     """A Render app's docs describe Render and never Railway."""
 
+    @pytest.mark.parametrize("include_frontend", [False, True])
     @pytest.mark.parametrize("doc", DOC_FILES)
-    def test_no_railway_mention(self, tmp_path: Path, doc: str):
-        content = (_render_target(tmp_path, "render") / doc).read_text()
+    def test_no_railway_mention(self, tmp_path: Path, doc: str, include_frontend: bool):
+        rendered = _render_target(tmp_path, "render", include_frontend=include_frontend)
+        content = (rendered / doc).read_text()
         assert "railway" not in content.lower(), (
             f"{doc} of a Render app must not mention Railway"
         )
@@ -280,8 +284,7 @@ class TestRenderTargetDocs:
         assert "render ssh" in content
 
     def test_backend_only_agents_md_describes_blueprint(self, tmp_path: Path):
-        # The Railway deploy notes render only with a frontend. The Render
-        # notes cover the Blueprint, so they render for every shape.
+        # The Render notes cover the Blueprint, so they render for every shape.
         rendered = _render(tmp_path, variant="full", deploy_target="render")
         content = (rendered / "AGENTS.md").read_text()
         assert "## Deployment (Render)" in content
@@ -292,27 +295,7 @@ class TestRenderTargetDocs:
         assert "Render passes every service env var to the Docker build" in content
 
 
-class TestRailwayTargetDocs:
-    """A Railway app keeps its Railway docs (R7)."""
-
-    def test_readme_mentions_railway(self, tmp_path: Path):
-        content = (_render_target(tmp_path, "railway") / "README.md").read_text()
-        assert "Railway" in content
-        assert "railway.json" in content
-        assert "render.yaml" not in content
-
-    def test_agents_md_keeps_railway_section(self, tmp_path: Path):
-        # The Railway section renders only with a frontend (Google + Expo).
-        rendered = _render(
-            tmp_path, variant="full", include_frontend=True, deploy_target="railway"
-        )
-        content = (rendered / "AGENTS.md").read_text()
-        assert "## Deployment (Railway)" in content
-        assert "### Railway CVE scanner" in content
-        assert "Deployment (Render)" not in content
-
-
-@pytest.mark.parametrize("target", ["render", "railway"])
+@pytest.mark.parametrize("target", ["render"])
 class TestPlaceholderMarkers:
     """``.env.example`` markers are the tokens the docs describe."""
 

@@ -1,7 +1,6 @@
 """Tests for ``agentic_app_bootstrap.bootstrap.render`` — Render CLI wrapper (U4 / KTD2).
 
-Same stub strategy as :mod:`tests.unit.test_bootstrap_railway`: patch
-``subprocess.run`` at the import site and assert on argv + the structured
+Patch ``subprocess.run`` at the import site and assert on argv + the structured
 return dict.
 
 The fixtures below are the REAL output shapes of Render CLI v2.31.0,

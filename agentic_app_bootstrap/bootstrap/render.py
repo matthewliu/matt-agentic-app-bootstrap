@@ -2,7 +2,7 @@
 
 Three read-only operations the Render deploy target needs: ``whoami``,
 ``workspace_current``, and ``validate_blueprint``. None of them creates a
-Render resource. The interface mirrors :mod:`agentic_app_bootstrap.bootstrap.railway`:
+Render resource. The interface mirrors :mod:`agentic_app_bootstrap.bootstrap.github`:
 structured ``dict`` returns, no escaping tracebacks, JSON parsing only
 (``-o json``), and argv logging under ``AGENTIC_CORE_DEBUG``.
 
@@ -35,8 +35,7 @@ from pathlib import Path
 from typing import Any
 
 #: When AGENTIC_CORE_DEBUG is truthy, every `render` invocation logs its exact
-#: argv, cwd, exit code, and full stdout/stderr to stderr (same escape hatch as
-#: the railway wrapper).
+#: argv, cwd, exit code, and full stdout/stderr to stderr.
 _DEBUG = os.environ.get("AGENTIC_CORE_DEBUG", "").strip().lower() in (
     "1",
     "true",

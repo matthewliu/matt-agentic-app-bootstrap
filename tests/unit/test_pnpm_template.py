@@ -1,8 +1,22 @@
 """Tests for pnpm workspace and root config template rendering."""
 
 import json
+import subprocess
 
+import pytest
 import yaml
+
+
+def _dockerfile_install_script(dockerfile: str) -> str:
+    """The shell command of the Dockerfile RUN step that runs `pnpm install`."""
+    joined = dockerfile.replace("\\\n", " ")
+    runs = [
+        line.removeprefix("RUN ")
+        for line in joined.splitlines()
+        if line.startswith("RUN ") and "pnpm install" in line
+    ]
+    assert len(runs) == 1, runs
+    return runs[0]
 
 
 class TestRootPackageJson:
@@ -83,10 +97,59 @@ class TestDockerfile:
     """Test Dockerfile pnpm integration."""
 
     def test_dockerfile_uses_pnpm(self, copier_copy):
-        """Dockerfile contains pnpm install --no-frozen-lockfile."""
+        """Dockerfile installs with pnpm, frozen when the app has a lockfile."""
         result_dir = copier_copy(include_frontend=True)
         content = (result_dir / "Dockerfile").read_text()
+        assert "pnpm install --frozen-lockfile" in content
         assert "pnpm install --no-frozen-lockfile" in content
+
+    def test_dockerfile_copies_the_lockfile_before_install(self, copier_copy):
+        """The glob copies pnpm-lock.yaml when it exists and allows a new app without one."""
+        result_dir = copier_copy(include_frontend=True)
+        content = (result_dir / "Dockerfile").read_text()
+        copy = "COPY package.json pnpm-workspace.yaml .npmrc pnpm-lock.yaml* ./"
+        assert copy in content
+        assert content.index(copy) < content.index("pnpm install --frozen-lockfile")
+
+    @pytest.mark.parametrize(
+        ("has_lockfile", "expected"),
+        [(True, "install --frozen-lockfile"), (False, "install --no-frozen-lockfile")],
+    )
+    @pytest.mark.parametrize("source", ["Dockerfile", "ci"])
+    def test_install_is_frozen_only_with_a_lockfile(
+        self, copier_copy, tmp_path, source, has_lockfile, expected
+    ):
+        """Run the real install command with a stub pnpm, with and without pnpm-lock.yaml."""
+        result_dir = copier_copy(include_frontend=True)
+        if source == "Dockerfile":
+            script = _dockerfile_install_script((result_dir / "Dockerfile").read_text())
+        else:
+            ci = yaml.safe_load((result_dir / ".github" / "workflows" / "ci.yml").read_text())
+            steps = ci["jobs"]["client"]["steps"]
+            script = next(s["run"] for s in steps if s.get("name") == "Install dependencies")
+        stub_dir = tmp_path / "bin"
+        stub_dir.mkdir()
+        stub = stub_dir / "pnpm"
+        stub.write_text('#!/bin/sh\necho "$@"\n')
+        stub.chmod(0o755)
+        work = tmp_path / "work"
+        work.mkdir()
+        if has_lockfile:
+            (work / "pnpm-lock.yaml").write_text("lockfileVersion: '9.0'\n")
+        result = subprocess.run(
+            ["sh", "-c", script],
+            cwd=work,
+            capture_output=True,
+            text=True,
+            env={"PATH": f"{stub_dir}:/usr/bin:/bin"},
+            timeout=30,
+        )
+        assert result.returncode == 0, result.stderr
+        # The stub prints each pnpm call; pnpm must run exactly once.
+        calls = [line for line in result.stdout.splitlines() if line.startswith("install")]
+        assert calls == [expected]
+        # The no-lockfile path tells the builder to commit one.
+        assert ("pnpm-lock.yaml" in result.stdout + result.stderr) is not has_lockfile
 
     def test_dockerfile_no_npm(self, copier_copy):
         """Dockerfile does NOT contain npm ci or npm install."""

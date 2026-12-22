@@ -45,7 +45,7 @@ The local command skips GitHub and hosting. The preview works before Google sign
 
 ## Quick start on your computer
 
-Use Git and Python 3.12 or newer to create the scaffold. Start Docker to run Postgres. Install Node.js 26 LTS and pnpm if you want the frontend. On Windows, run these commands in [WSL](https://learn.microsoft.com/windows/wsl/install). The [beginner guide](docs/beginner-guide.md#install-the-tools) has setup steps.
+Use Git and Python 3.12 or newer to create the scaffold. Start Docker to run Postgres. Install Node.js 26 LTS and pnpm 10 if you want the frontend. `create-app` uses pnpm 10 to write the app's `pnpm-lock.yaml`, so an app with the frontend needs it when you create the app. On Windows, run these commands in [WSL](https://learn.microsoft.com/windows/wsl/install). The [beginner guide](docs/beginner-guide.md#install-the-tools) has setup steps.
 
 New apps use Python 3.15 in Docker and CI, FastAPI 0.168.3 or newer, and Postgres 19 for local development and new Render databases. Use Python 3.15 for the local app if available. The package still accepts Python 3.12 or newer.
 
@@ -243,15 +243,11 @@ The "CLI and MCP Server" section of the generated README has the command to add 
 
 ## Sign-in and hosting options
 
-Every app uses Google sign-in. Render is the default host.
-
-| Choice | Default | Other option | When to use the other option |
-| --- | --- | --- | --- |
-| Hosting | Render | Railway (`--deploy-target railway`) | You already use Railway. The CLI can create paid Railway resources without asking for confirmation. See the [hosting trade-offs](docs/choosing-options.md#hosting-render-or-railway). |
+Every app uses Google sign-in. Every app deploys to Render.
 
 Logto sign-in was removed in December 2026. The git tag `logto-final` keeps the last version with Logto.
 
-Read [choosing-options.md](docs/choosing-options.md) before you choose Railway. The setup steps are in [Other option: Railway](#other-option-railway).
+Railway hosting was removed on 2026-12-22. The git tag `railway-final` keeps the last version with Railway. If you have a Railway app, read [Railway (removed)](docs/choosing-options.md#railway-removed).
 
 ## Useful options
 
@@ -263,7 +259,6 @@ Read [choosing-options.md](docs/choosing-options.md) before you choose Railway. 
 | `--output-dir PATH` | Choose the parent folder for the generated app. The default is the folder that holds `agentic-app-bootstrap`. |
 | `--no-frontend` | Backend only. No frontend and no `DESIGN.md`. A `--no-db` app needs it. |
 | `--variant lightweight-api` | Generate FastAPI, Postgres, the app CLI, and MCP without a frontend. |
-| `--deploy-target railway` | Deploy on Railway. See the risks in [choosing-options.md](docs/choosing-options.md). |
 | `--dry-run` | Show the plan. Make no changes. |
 | `--preflight` | Check your logins and tools. Make no changes. |
 | `--resume` | Continue a partial run from `.bootstrap-state.json`. |
@@ -283,7 +278,7 @@ Run `.venv/bin/agentic-app-bootstrap create-app --help` for every option.
 | `agentic-app-bootstrap list-apps` | Read the local bootstrap registry and print JSON. |
 | `agentic-app-bootstrap agent-context` | Print the bootstrap CLI's commands and options as JSON. |
 
-Bootstrap has no command to delete an app. Delete Render resources in the Render dashboard. For a Railway app, follow [Delete a Railway app](docs/choosing-options.md#delete-a-railway-app).
+Bootstrap has no command to delete an app. Delete Render resources in the Render dashboard. For an old Railway app, follow [Delete a Railway app](docs/choosing-options.md#delete-a-railway-app).
 
 ## Change how an app looks
 
@@ -313,25 +308,8 @@ Keep keys out of Git, frontend code, logs, and agent chat. An agent can prepare 
 - Every app has its own CLI and MCP server. They use agent keys, never Google tokens.
 - To explain a concept to a person who is new to coding, use the [beginner guide](docs/beginner-guide.md).
 - See the [agent manual](docs/agent-manual.md).
-- `agentic-app-bootstrap` loads no settings file. It does not load `./.env` or `~/.agentic-apps.env`. It uses only your `gh`, `render`, and `railway` logins. The apps it creates do not load `~/.agentic-apps.env` either. If you have that file, move the values that an app still needs into that app's own `.env`. Then delete the old file.
+- `agentic-app-bootstrap` loads no settings file. It does not load `./.env` or `~/.agentic-apps.env`. It uses only your `gh` and `render` logins. The apps it creates do not load `~/.agentic-apps.env` either. If you have that file, move the values that an app still needs into that app's own `.env`. Then delete the old file.
 - An app made before `AGENTS.md` became the guide can have edited rules in `CLAUDE.md`. After `copier update`, `CLAUDE.md` has conflict markers. Move the app's own rules into `AGENTS.md`. Then make `CLAUDE.md` the new short file: the title, `@AGENTS.md`, and one note. `AGENTS.md` keeps any lines that you added to it.
-
-## Other option: Railway
-
-The default bootstrap uses your existing `gh` and `render` logins. Put the production Google sign-in settings on the Render service.
-
-Railway is risky. Read [choosing-options.md](docs/choosing-options.md) first. A Railway app also uses Google sign-in and can have the Expo frontend.
-
-1. Install the [Railway CLI](https://docs.railway.com/guides/cli). Run `railway login`.
-2. Create the app:
-
-   ```bash
-   .venv/bin/agentic-app-bootstrap create-app my-app --deploy-target railway --railway-workspace "your workspace"
-   ```
-
-3. Set up Google sign-in on the Railway service. Follow the generated app's README.
-
-The Railway target uses only your `railway login`. It needs no Railway token in any file, and the CLI ignores an exported `RAILWAY_TOKEN` or `RAILWAY_API_TOKEN`. If your Railway login has more than one workspace, pass `--railway-workspace`. To delete a Railway app, follow [Delete a Railway app](docs/choosing-options.md#delete-a-railway-app). See [docs/README.md](docs/README.md).
 
 ## Documentation
 
@@ -340,7 +318,7 @@ The Railway target uses only your `railway login`. It needs no Railway token in 
 | [beginner-guide.md](docs/beginner-guide.md) | You are new to Python, Postgres, FastAPI, or the command line. |
 | [google-oauth-walkthrough.md](docs/google-oauth-walkthrough.md) | You set up Google sign-in: client ID, secret, and redirect URIs. |
 | [architecture.md](docs/architecture.md) | You want to know how the parts fit together, and the data model. |
-| [choosing-options.md](docs/choosing-options.md) | You consider Railway, or you want to delete a Railway app. |
+| [choosing-options.md](docs/choosing-options.md) | You have an app made with a removed option: Railway, Logto, or Vite. |
 | [docs/README.md](docs/README.md) | You need every other guide. |
 
 ## Work on `agentic-app-bootstrap` itself

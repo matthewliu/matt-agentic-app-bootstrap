@@ -11,7 +11,7 @@ This document is the canonical reference for the security posture of `agentic-ap
 If you are about to:
 
 - Add a new generated-app field that touches credentials, or
-- Change the bootstrap pipeline's interaction with GitHub / Render / Railway, or
+- Change the bootstrap pipeline's interaction with GitHub / Render, or
 - Hand the scaffolder to an agent for the first time
 
 then read this document end-to-end first.
@@ -30,7 +30,7 @@ That posture is fine while a human writes every line of code. It is **wrong** th
 | **Prompt injection via user-submitted data** in a deployed app | An agent-deployed app may accept user data and feed it back into an LLM. Standard prompt-injection attacks become exfiltration paths for env-resident secrets. |
 | **Careless generated code** | An agent may inadvertently log secrets, write them to a debug endpoint, or commit them. Multiple shallow mistakes compound. |
 | **Shared SSO across apps** | If app A's session cookie or refresh token leaks, the attacker silently has app B and app C as well — even if B and C are otherwise clean. |
-| **Bootstrap credentials at runtime** | The GitHub, Render, and Railway logins that `agentic-app-bootstrap` uses can create, change, or delete repos and hosted resources. If one of them lives in a deployed app's env, a compromise of that app reaches every resource of that account. |
+| **Bootstrap credentials at runtime** | The GitHub and Render logins that `agentic-app-bootstrap` uses can create, change, or delete repos and hosted resources. If one of them lives in a deployed app's env, a compromise of that app reaches every resource of that account. |
 
 ### Containment Strategy
 
@@ -63,15 +63,15 @@ The session cookie is signed with the app's own `SESSION_SECRET`. It is HttpOnly
 
 ### Invariant 4: No bootstrap credentials at runtime
 
-The logins that `agentic-app-bootstrap` uses (GitHub through `gh`, Render through `render`, Railway through `railway login`) stay with the person who runs it. They are **NEVER** written into:
+The logins that `agentic-app-bootstrap` uses (GitHub through `gh`, Render through `render`) stay with the person who runs it. They are **NEVER** written into:
 
 - A generated app's `.env` or `.env.example`
-- A generated app's Render or Railway env vars, or `render.yaml`
+- A generated app's Render env vars, or `render.yaml`
 - A generated app's `Dockerfile` or any container artifact
 - The bootstrap state file (`.bootstrap-state.json`)
 - Logs, stdout, stderr, or error envelopes
 
-The CLI loads no settings file. It does not load `./.env` or `~/.agentic-apps.env`. It removes `RAILWAY_TOKEN` and `RAILWAY_API_TOKEN` from every `railway` call, so only the `railway login` session works.
+The CLI loads no settings file. It does not load `./.env` or `~/.agentic-apps.env`.
 
 Mechanical check: `tests/unit/test_template_no_management_leakage.py` injects canary values under admin-like Copier variable names and fails if a rendered file contains one.
 
@@ -80,7 +80,6 @@ Mechanical check: `tests/unit/test_template_no_management_leakage.py` injects ca
 Every setting of a generated app loads only from the app's own `.env` and process environment. No generated app loads the old shared settings file `~/.agentic-apps.env`.
 
 - **Render:** secrets live only in the env vars of the app's own Render service. No Render environment group is shared with another app. The Google and agent key settings are `sync: false` service variables. Render generates `SESSION_SECRET`.
-- **Railway:** secrets live only in the app's own Railway project. There are **no** Railway "shared variables" spanning projects. An agent platform can add a per-project allowlist on top.
 
 ### Invariant 6: Per-app rotation
 
@@ -168,11 +167,9 @@ This is the human-facing checklist. Print it, or keep it pinned.
 
 | Responsibility | Frequency | Where documented |
 |---|---|---|
-| Never paste a GitHub, Render, or Railway login or token into any deployed app's env | Continuous | This document, Invariant 4 |
-| Pass a dedicated `--railway-workspace` (for example `agent-sandbox`) for any agent-initiated scaffold | Per invocation | `agentic-app-bootstrap create-app --help` (`--railway-workspace`) |
-| Use `railway login` for Railway. Never keep a Railway token in a `.env` file or a shell profile: the CLI loads no `./.env` and removes `RAILWAY_TOKEN` and `RAILWAY_API_TOKEN` from every `railway` call | Continuous | `docs/bootstrap-process-flow.md`, step 1 |
+| Never paste a GitHub or Render login or token into any deployed app's env | Continuous | This document, Invariant 4 |
 | Review `.bootstrap-state.json` and ensure it has chmod 0600 if present | After any failed scaffold | `agentic_app_bootstrap/bootstrap/state.py` (writes the file with mode 0600) |
-| Delete a Railway app by its exact project ID, never by a similar name | When you retire an app | `docs/choosing-options.md`, "Delete a Railway app" |
+| Delete an old Railway app by its exact project ID, never by a similar name | When you retire an old Railway app | `docs/choosing-options.md`, "Delete a Railway app" |
 | If one app's secret is suspected compromised: rotate that app's Google client secret, `SESSION_SECRET`, or agent keys | On incident | This document, Invariant 6 |
 
 ---

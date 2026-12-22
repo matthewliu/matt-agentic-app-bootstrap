@@ -206,24 +206,16 @@ class TestCreateAppJsonContract:
         assert env.render["status"] == "dry_run"
         assert env.auth["status"] == "not_configured"
 
-    def test_railway_dry_run_envelope_keeps_railway_block(self, runner):
-        result = runner.invoke(
-            cli.app,
-            [
-                "--json",
-                "create-app",
-                "foo",
-                "--railway-workspace",
-                "agent-sandbox",
-                "--dry-run",
-            ],
-        )
-        assert result.exit_code == 0, result.stderr
-        payload = json.loads(result.stdout.strip())
-        env = SuccessEnvelope.model_validate(payload)
-        assert env.deploy_target == "railway"
-        assert env.railway == {"workspace": "agent-sandbox"}
-        assert env.render is None
+    def test_envelope_refuses_a_railway_deploy_target(self):
+        """Railway support was removed: an envelope that claims Railway is
+        shape drift, and the CLI reports it instead of printing it."""
+        with pytest.raises(ValidationError):
+            SuccessEnvelope(
+                app_slug="foo",
+                variant="full",
+                scaffolded_by="agent",
+                deploy_target="railway",
+            )
 
     def test_stdout_is_single_line_in_json_mode(self, runner):
         """R2: stdout in --json mode is exactly one line, period."""

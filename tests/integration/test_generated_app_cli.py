@@ -74,6 +74,7 @@ def rendered_app_dir(tmp_path_factory: pytest.TempPathFactory) -> Path:
             "include_frontend": False,
             "github_user": "testuser",
             "auth_provider": "google",
+            "deploy_target": "render",
         },
         variant="full",
     )

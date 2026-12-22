@@ -64,28 +64,9 @@ cd client && pnpm ios               # iOS simulator dev build (needs Xcode)
 {% if include_db %}- Migrations run as the pre-deploy command (`{{ app_name }}-migrate`, which runs `alembic upgrade head` with no arguments; Render drops pre-deploy arguments on Docker services). The database accepts no external connections (`ipAllowList: []`). For manual database work, use the service Shell tab or `render ssh`.
 {% endif %}{% if include_backend %}- {% if auth_provider == 'google' %}Sign-in uses Google. Until `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, {% if use_file_config %}are set on the service and `[auth].auth_allowed_emails` is set in `config/render.toml`{% else %}and `AUTH_ALLOWED_EMAILS` are set on the service{% endif %}, protected routes return 503 `auth_not_configured`. Render generates `SESSION_SECRET`. `/health` returns 200. Setup steps: README, section "Google sign-in".{% else %}Auth is not configured. Protected routes return 503 `auth_not_configured` until a follow-up `agentic-app-bootstrap` auth command provisions Logto. `/health` returns 200.{% endif %}
 {% endif %}- Never add CLI-only secrets to `render.yaml`. Render passes every service env var to the Docker build.
-{% endif %}{% if include_frontend %}{% if deploy_target == 'railway' %}
-## Deployment (Railway)
-
-### How it works
-1. **Dockerfile** handles Python+Node (Railpack can't do multi-language). Multi-stage: Node exports the Expo web build, Python serves it
-2. **Web routing:** `app/web_client.py` serves `client/dist` only when no API route matches the request
-3. **CMD** uses shell form (`CMD uvicorn ... --port ${PORT:-8080}`) — exec form won't substitute `$PORT`
-{% if use_file_config %}4. Railway supplies its public domain. Set `[app].cors_origins` only when your app needs another origin.{% else %}4. **CORS_ORIGINS** must include your Railway domain after first deploy{% endif %}
-5. **Database:** Alembic manages schema via `railway.json` preDeployCommand. {% if use_file_config %}Keep `[app].auto_create_tables` false in production{% else %}Remove `AUTO_CREATE_TABLES=1` before production{% endif %}
-{% endif %}
+{% endif %}{% if include_frontend %}
 **CRITICAL: type-check before you push.** `expo export` does not type-check, so the Docker build passes with type errors. CI runs `npx tsc --noEmit` and `pnpm run lint` in `client/`{% if deploy_target == 'render' %}, and Render deploys only after CI passes{% endif %}. **Before every push, run** `pnpm typecheck:client` and `pnpm lint:client`.
-{% if deploy_target == 'railway' %}
-### Railway CVE scanner
-Railway's security scanner checks `pnpm-lock.yaml` (or `package-lock.json`) for CVEs BEFORE building. It blocks deploys for ANY vulnerable package — including transitive dev-only dependencies that never reach the production Docker image.
 
-If Railway blocks a deploy for a CVE:
-1. Check Railway build logs for the package name
-2. Run `pnpm ls <package>` (or `npm ls <package>`) to find the dependency chain
-3. Add a `pnpm.overrides` (or `overrides`) entry in the root `package.json`
-4. Run `pnpm install` to regenerate the lockfile
-5. Redeploy
-{% endif %}
 ### Type sync contract
 {% if use_expo %}When you add a field to a backend Pydantic model, update `app/models/`, the client type that reads it (in `client/src/`), and the client tests that use it. CI type-checks the client; it does not catch a missed Pydantic field.
 {% endif %}{% endif %}
@@ -95,7 +76,7 @@ Set the sign-in allowlist under `[auth]`. See `.env.example` for credentials.
 Set `[llms_txt].llms_txt_public_url` only for a public app.
 {% else %}## Environment Variables
 See `.env.example`. Key ones:
-- `DATABASE_URL` — PostgreSQL connection ({% if deploy_target == 'render' %}`render.yaml` sets it from the `{{ app_name }}-db` database{% else %}create-app sets it on the Railway service as a reference to the Postgres service{% endif %})
+- `DATABASE_URL` — PostgreSQL connection ({% if deploy_target == 'render' %}`render.yaml` sets it from the `{{ app_name }}-db` database{% endif %})
 {% if auth_provider == 'google' %}- `GOOGLE_CLIENT_ID` / `GOOGLE_CLIENT_SECRET` — this app's own Google OAuth client
 - `SESSION_SECRET` — signs the session cookie (at least 32 characters)
 - `AUTH_ALLOWED_EMAILS` — who may sign in; empty means nobody
@@ -110,7 +91,6 @@ This app was bootstrapped from the `agentic-app-bootstrap` checkout that created
 - **Bootstrap CLI** (`agentic-app-bootstrap create-app`) — the tool that created this app
 {% if auth_provider == 'google' %}- **Resume** — re-run `agentic-app-bootstrap create-app <slug> --resume` from the `agentic-app-bootstrap` checkout to pick up where a previous run left off
 {% endif %}{% if deploy_target == 'render' and auth_provider == 'google' %}- **No shared credentials** — {% if use_file_config %}the app reads credentials from its own `.env` and the process environment.{% else %}the app reads only its own `.env` and the process environment.{% endif %} Keep secrets in this app's `.env` or on the Render service.
-{% elif auth_provider == 'google' %}- **No shared credentials** — {% if use_file_config %}the app reads credentials from its own `.env` and the process environment.{% else %}the app reads only its own `.env` and the process environment.{% endif %} Keep secrets in this app's `.env` or on the Railway service.
 {% endif %}
 ## Conventions
 - One resource = one route file + one model file + one service file

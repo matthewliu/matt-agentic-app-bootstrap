@@ -66,19 +66,6 @@ def test_config_rejects_secret_fields(copier_copy, monkeypatch):
     assert "invalid-fixture" not in str(exc.value)
 
 
-def test_railway_uses_only_its_public_origin_by_default(copier_copy, monkeypatch):
-    app_dir = copier_copy(auth_provider="google", deploy_target="railway", file_config=True)
-    monkeypatch.setenv("RAILWAY_ENVIRONMENT_ID", "example-environment")
-    monkeypatch.setenv("RAILWAY_PUBLIC_DOMAIN", "test-app.up.railway.app")
-    monkeypatch.setenv("CORS_ORIGINS", "https://untrusted.example.com")
-    cfg = load_config(app_dir, monkeypatch)
-
-    assert cfg.auth_settings.app_base_url == ""
-    assert cfg.auth_settings.hosting_origin == "https://test-app.up.railway.app"
-    assert cfg.settings.cors_origins_list == ["https://test-app.up.railway.app"]
-    assert not (app_dir / "config/render.toml").exists()
-
-
 def test_legacy_google_copy_keeps_its_explicit_environment_contract(copier_copy):
     app_dir = copier_copy(auth_provider="google", deploy_target="render")
 
@@ -86,20 +73,15 @@ def test_legacy_google_copy_keeps_its_explicit_environment_contract(copier_copy)
     assert "AUTH_ALLOWED_EMAILS=" in (app_dir / ".env.example").read_text()
 
 
-@pytest.mark.parametrize("host", ["render", "railway"])
-def test_hosted_app_cannot_inherit_local_policy(copier_copy, monkeypatch, host):
-    app_dir = copier_copy(auth_provider="google", deploy_target=host, file_config=True)
+def test_hosted_app_cannot_inherit_local_policy(copier_copy, monkeypatch):
+    app_dir = copier_copy(auth_provider="google", deploy_target="render", file_config=True)
     (app_dir / "config/app.toml").write_text(
         '[auth]\nauth_allowed_emails = "local@example.com"\n'
         '[app]\ncors_origins = "http://localhost:5173"\nauto_create_tables = true\n'
         '[llms_txt]\nllms_txt_public_url = "https://local.example"\n'
     )
-    marker = "RENDER" if host == "render" else "RAILWAY_ENVIRONMENT_ID"
-    wrong_origin = "RAILWAY_PUBLIC_DOMAIN" if host == "render" else "RENDER_EXTERNAL_URL"
-    monkeypatch.setenv(marker, "true")
-    monkeypatch.delenv("RAILWAY_PUBLIC_DOMAIN", raising=False)
+    monkeypatch.setenv("RENDER", "true")
     monkeypatch.delenv("RENDER_EXTERNAL_URL", raising=False)
-    monkeypatch.setenv(wrong_origin, "https://wrong.example")
 
     cfg = load_config(app_dir, monkeypatch)
     assert cfg.auth_settings.auth_allowed_emails == ""

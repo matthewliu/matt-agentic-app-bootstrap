@@ -36,7 +36,6 @@ Some diagrams also ship in each generated app, in `templates/mini-app/template/{
 | `google-console-setup` | Google sign-in walkthrough |
 | `auth-decision` | architecture, generated Google apps with no frontend |
 | `data-model` | architecture, beginner guide, generated apps with a database |
-| `choosing-options` | choosing-options |
 | `one-api-three-doors-expo` | README, architecture, beginner guide, generated Expo apps with a CLI |
 | `auth-decision-expo` | generated Expo apps |
 | `local-dev-setup-expo` | README, beginner guide, generated Expo apps |

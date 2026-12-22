@@ -14,7 +14,6 @@ CONFIG_DIR = Path(__file__).resolve().parent.parent / "config"
 
 def is_hosted() -> bool:
 {% if deploy_target == "render" %}    return os.environ.get("RENDER") == "true"
-{% else %}    return bool(os.environ.get("RAILWAY_ENVIRONMENT_ID"))
 {% endif %}
 
 def active_config() -> Path:
@@ -107,8 +106,6 @@ class FileConfigSettings(BaseSettings):
 class HostedSettings(FileConfigSettings):
 {% if deploy_target == "render" %}    host_fields: ClassVar[frozenset[str]] = frozenset({"render_external_url"})
     render_external_url: str = ""
-{% else %}    host_fields: ClassVar[frozenset[str]] = frozenset({"railway_public_domain"})
-    railway_public_domain: str = ""
 {% endif %}
     env_fields: ClassVar[frozenset[str]] = host_fields
 
@@ -117,7 +114,6 @@ class HostedSettings(FileConfigSettings):
         if not is_hosted():
             return ""
 {% if deploy_target == "render" %}        raw = self.render_external_url.strip()
-{% else %}        raw = f"https://{self.railway_public_domain.strip()}"
 {% endif %}        try:
             origin = urlsplit(raw)
             port = origin.port

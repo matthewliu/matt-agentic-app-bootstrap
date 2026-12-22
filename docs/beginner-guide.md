@@ -66,13 +66,13 @@ Git ignores `.venv`. If the folder breaks, delete it and make it again.
 
 ## Postgres on your computer
 
-Postgres is the database. Your deployed app uses a database that Render (or Railway) runs for you. On your computer, you need your own local Postgres to try features that save data.
+Postgres is the database. Your deployed app uses a database that Render runs for you. On your computer, you need your own local Postgres to try features that save data.
 
 The tests do not need Postgres. They use a temporary SQLite database in memory.
 
 ### Option A: Docker (recommended)
 
-Each app with a database has a `compose.yaml` file. It starts Postgres 19. The generated Render Blueprint asks for the same major version. Railway supplies its own database image. [Render Postgres versions](https://render.com/docs/postgresql-creating-connecting) · [Railway Postgres](https://docs.railway.com/databases/postgresql)
+Each app with a database has a `compose.yaml` file. It starts Postgres 19. The generated Render Blueprint asks for the same major version. [Render Postgres versions](https://render.com/docs/postgresql-creating-connecting)
 
 If you already have a local database from an older app, keep its existing container version until you plan an upgrade. Postgres 19 uses a different volume layout. Back up the database before you migrate it. [Postgres image and volume documentation](https://hub.docker.com/_/postgres)
 

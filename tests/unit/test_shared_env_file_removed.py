@@ -4,7 +4,7 @@ That file was shared by every app on the machine, so one value in it reached
 every app. A ``CORS_ORIGINS`` or ``DATABASE_URL`` there overrode each app's own
 default. Generated apps read only their own ``.env`` and the process
 environment. The CLI reads no settings file at all (D10): its credentials are
-the ``gh``, ``render``, and ``railway`` logins.
+the ``gh`` and ``render`` logins.
 """
 
 import os
@@ -30,10 +30,8 @@ def _unset(monkeypatch, *names):
     [
         {"deploy_target": "render", "include_frontend": True},
         {"deploy_target": "render", "include_frontend": False},
-        {"deploy_target": "railway", "include_frontend": True},
-        {"deploy_target": "railway", "include_frontend": False},
     ],
-    ids=["render-frontend", "render-backend", "railway-frontend", "railway-backend"],
+    ids=["render-frontend", "render-backend"],
 )
 def test_generated_app_never_names_the_shared_env_file(copier_copy, shape):
     app_dir = copier_copy(**shape)
@@ -93,5 +91,5 @@ def test_create_app_does_not_read_a_dot_env_file(tmp_path, monkeypatch):
 
     assert result.exit_code == 0, result.stdout
     assert set(seen["env"].values()) == {None}
-    assert seen["kwargs"]["deploy_target"] == "render"
-    assert seen["kwargs"]["railway_workspace"] is None
+    # Render is the only target: the CLI passes no target or Railway workspace.
+    assert not {"deploy_target", "railway_workspace", "with_railway"} & set(seen["kwargs"])

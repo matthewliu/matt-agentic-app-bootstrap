@@ -68,6 +68,9 @@ def copier_copy(tmp_path):
         # Every app uses Google sign-in. The Copier default (logto) stays for
         # old apps and is refused, so pass google unless the test opts out.
         extra_vars.setdefault("auth_provider", "google")
+        # Every app deploys to Render. The Copier default (railway) stays for
+        # old apps and is refused.
+        extra_vars.setdefault("deploy_target", "render")
         if include_frontend and "frontend_framework" not in extra_vars:
             # Every frontend is the Expo app. The Copier default (vite) stays
             # for old apps and is refused.

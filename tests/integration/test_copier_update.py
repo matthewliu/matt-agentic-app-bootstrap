@@ -33,6 +33,7 @@ def generated_app_with_state(tmp_path):
             "--data", f"app_name={app_name}",
             "--data", "include_frontend=false",
             "--data", "auth_provider=google",
+            "--data", "deploy_target=render",
         ],
         capture_output=True, text=True, timeout=60,
     )
@@ -195,107 +196,6 @@ def _git(cwd, *args):
     )
 
 
-def _make_baseline(template_repo: Path) -> None:
-    """Turn a copy of the current template into the pre-deploy_target baseline.
-
-    Drops the deploy_target question, un-gates railway.json, and removes the
-    Render-only files, so the baseline renders what the template rendered
-    before deploy_target existed.
-    """
-    import yaml
-
-    cfg_path = template_repo / "copier.yml"
-    cfg = yaml.safe_load(cfg_path.read_text())
-    cfg.pop("deploy_target")
-    cfg_path.write_text(yaml.safe_dump(cfg, sort_keys=False))
-
-    app_tpl = template_repo / "template" / "{{ app_name }}"
-    for path in app_tpl.rglob("*deploy_target*"):
-        if "railway.json" in path.name:
-            path.rename(path.with_name("railway.json.jinja"))
-        else:
-            path.unlink()
-
-
-def test_update_without_deploy_target_answer_keeps_railway(tmp_path):
-    """An app whose answers file has no deploy_target keeps railway.json on
-    update, gets no render.yaml, and keeps its local edit.
-
-    The update runs from the destination parent with `-a <app>/...`. The
-    template renders into a `{{ app_name }}/` subdirectory, so `copier update`
-    run inside the app directory finds the answers but writes nothing: its
-    diff paths carry the `<app>/` prefix. `_commit == "v2"` proves this
-    update really applied.
-    """
-    import shutil
-
-    import yaml
-
-    template_repo = tmp_path / "template-repo"
-    shutil.copytree(
-        TEMPLATE_DIR, template_repo, ignore=shutil.ignore_patterns("__pycache__")
-    )
-    _make_baseline(template_repo)
-    _git(template_repo, "init", "--quiet")
-    _git(template_repo, "add", "-A")
-    _git(template_repo, "commit", "--quiet", "-m", "baseline")
-    _git(template_repo, "tag", "v1")
-
-    dst = tmp_path / "output"
-    dst.mkdir()
-    app_name = "update-target-app"
-    copy = subprocess.run(
-        [
-            COPIER_BIN, "copy", str(template_repo), str(dst),
-            "--trust", "--skip-tasks", "--defaults", "--vcs-ref", "v1",
-            "--data", f"app_name={app_name}",
-            "--data", "include_frontend=false",
-            "--data", "auth_provider=google",
-        ],
-        capture_output=True, text=True, timeout=60,
-    )
-    assert copy.returncode == 0, copy.stderr
-    app_dir = dst / app_name
-    answers = yaml.safe_load((app_dir / ".copier-answers.yml").read_text())
-    assert "deploy_target" not in answers
-    assert (app_dir / "railway.json").exists()
-
-    readme = app_dir / "README.md"
-    readme.write_text(readme.read_text() + "\nLocal edit that must survive.\n")
-    _git(dst, "init", "--quiet")
-    _git(dst, "add", "-A")
-    _git(dst, "commit", "--quiet", "-m", "app with local edit")
-
-    # Publish the current template as v2.
-    shutil.rmtree(template_repo / "template")
-    shutil.copytree(
-        TEMPLATE_DIR / "template", template_repo / "template",
-        ignore=shutil.ignore_patterns("__pycache__"),
-    )
-    shutil.copy(TEMPLATE_DIR / "copier.yml", template_repo / "copier.yml")
-    _git(template_repo, "add", "-A")
-    _git(template_repo, "commit", "--quiet", "-m", "add deploy_target")
-    _git(template_repo, "tag", "v2")
-
-    update = subprocess.run(
-        [
-            COPIER_BIN, "update", str(dst),
-            "-a", f"{app_name}/.copier-answers.yml",
-            "--trust", "--skip-tasks", "--defaults",
-        ],
-        capture_output=True, text=True, timeout=120,
-    )
-    assert update.returncode == 0, update.stderr
-
-    answers = yaml.safe_load((app_dir / ".copier-answers.yml").read_text())
-    assert answers["_commit"] == "v2"
-    assert answers["deploy_target"] == "railway"
-    assert (app_dir / "railway.json").exists()
-    assert not (app_dir / "render.yaml").exists()
-    assert not (app_dir / "tests" / "unit" / "test_render_blueprint.py").exists()
-    assert "Local edit that must survive." in readme.read_text()
-
-
 def _publish(template_repo, tag):
     _git(template_repo, "add", "-A")
     _git(template_repo, "commit", "--quiet", "-m", tag)
@@ -349,6 +249,7 @@ def test_update_creates_product_md_once_and_keeps_owner_text(tmp_path):
             "--data", f"app_name={app_name}",
             "--data", "include_frontend=false",
             "--data", "auth_provider=google",
+            "--data", "deploy_target=render",
         ],
         capture_output=True, text=True, timeout=60,
     )
@@ -489,6 +390,7 @@ def test_copier_never_changes_an_old_vite_app(tmp_path, recorded):
             "--data", "include_frontend=true",
             "--data", "frontend_framework=vite",
             "--data", "auth_provider=google",
+            "--data", "deploy_target=render",
         ],
         capture_output=True, text=True, timeout=120,
     )
@@ -610,7 +512,7 @@ def test_copier_never_changes_an_old_logto_app(tmp_path, data, drop_answer, refu
     dst.mkdir()
     app_name = "old-logto-app"
     args = []
-    for key, value in {"include_frontend": "false", **data}.items():
+    for key, value in {"include_frontend": "false", "deploy_target": "render", **data}.items():
         args += ["--data", f"{key}={value}"]
     copy = subprocess.run(
         [
@@ -636,3 +538,56 @@ def test_copier_never_changes_an_old_logto_app(tmp_path, data, drop_answer, refu
 
     tag = ["logto-final"] if refused_by != VITE_REFUSAL else []
     _assert_every_rerender_stops(dst, template_repo, app_name, refused_by, *tag)
+
+
+RAILWAY_REFUSAL = "Railway support was removed."
+
+
+@pytest.mark.parametrize("recorded", ["railway", None], ids=["recorded-railway", "no-answer"])
+def test_copier_never_changes_an_old_railway_app(tmp_path, recorded):
+    """An app made when the template still had Railway must stop, unchanged.
+
+    v1 is the current template without the `deploy_target` refusal, so it
+    renders a `railway` answer. v2 is the current template. An app from before
+    the question has no recorded answer, and those apps were Railway apps: the
+    default (`railway`) must be refused too. `copier update`, `copier recopy`,
+    and `copier copy --data-file` all stop with the validator message, name
+    the railway-final tag, and leave every file of the app as it was.
+    """
+    import yaml
+
+    template_repo, copier_yml, current = _template_without_validators(
+        tmp_path, "deploy_target == 'railway'"
+    )
+    _git(template_repo, "init", "--quiet")
+    _publish(template_repo, "v1")
+
+    dst = tmp_path / "output"
+    dst.mkdir()
+    app_name = "old-railway-app"
+    copy = subprocess.run(
+        [
+            COPIER_BIN, "copy", str(template_repo), str(dst),
+            "--trust", "--skip-tasks", "--defaults", "--vcs-ref", "v1",
+            "--data", f"app_name={app_name}",
+            "--data", "include_frontend=false",
+            "--data", "auth_provider=google",
+            "--data", "deploy_target=railway",
+        ],
+        capture_output=True, text=True, timeout=120,
+    )
+    assert copy.returncode == 0, copy.stderr
+    answers_path = dst / app_name / ".copier-answers.yml"
+    answers = yaml.safe_load(answers_path.read_text())
+    assert answers["deploy_target"] == "railway"
+    if recorded is None:
+        del answers["deploy_target"]
+        answers_path.write_text(yaml.safe_dump(answers, sort_keys=False))
+    _git(dst, "init", "--quiet")
+    _git(dst, "add", "-A")
+    _git(dst, "commit", "--quiet", "-m", "old Railway app")
+
+    copier_yml.write_text(current)
+    _publish(template_repo, "v2")
+
+    _assert_every_rerender_stops(dst, template_repo, app_name, RAILWAY_REFUSAL, "railway-final")

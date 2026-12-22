@@ -144,8 +144,7 @@ def create_github_repo(
     if result.returncode != 0:
         # Idempotent adopt-on-resume: if the repo already exists (a prior
         # partial run created it, or --resume after this step), adopt it
-        # instead of failing — mirrors the Railway find-then-create
-        # pattern so a mid-pipeline failure downstream of STEP_GITHUB is
+        # instead of failing, so a mid-pipeline failure downstream of STEP_GITHUB is
         # recoverable without deleting the repo.
         if "already exists" in result.stderr.lower():
             try:

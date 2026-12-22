@@ -1,8 +1,9 @@
 """Tests for the Render Blueprint (render.yaml) and the CA-advisory Docker patch.
 
-`deploy_target=render` must produce a `render.yaml` and no `railway.json`
-(KTD1, KTD4). The Blueprint shape is pinned by KTD3 (plans, region, disk,
-Postgres version, pre-deploy command) and KTD5 (DATABASE_URL is the only env
+Every app deploys to Render, so it gets a `render.yaml` (KTD1, KTD4).
+Railway support was removed: the template has no `railway.json`. The
+Blueprint shape is pinned by KTD3 (plans, region, disk, Postgres version,
+pre-deploy command) and KTD5 (DATABASE_URL is the only env
 var). The Dockerfile and `pyproject.toml` checks pin KTD10.
 """
 
@@ -112,14 +113,6 @@ class TestRenderBlueprintNoDb:
         assert "GOOGLE_CLIENT_ID" in keys
 
 
-class TestDefaultTarget:
-    def test_default_renders_railway_json_only(self, copier_copy):
-        app_dir = copier_copy(include_frontend=True)
-        assert (app_dir / "railway.json").exists()
-        assert not (app_dir / "render.yaml").exists()
-        assert not (app_dir / GUARD_TEST).exists()
-
-
 # ---------------------------------------------------------------------------
 # KTD10: Docker image and certifi floor
 # ---------------------------------------------------------------------------
@@ -132,7 +125,7 @@ VARIANTS = [
 ]
 
 
-def _render_variant(tmp_path, variant, include_frontend, target) -> Path:
+def _render_variant(tmp_path, variant, include_frontend) -> Path:
     """Render through the orchestrator's in-process wrapper, as create-app does."""
     out = tmp_path / "out"
     out.mkdir()
@@ -143,7 +136,7 @@ def _render_variant(tmp_path, variant, include_frontend, target) -> Path:
             "app_name": SLUG,
             "include_frontend": include_frontend,
             "github_user": "testuser",
-            "deploy_target": target,
+            "deploy_target": "render",
             "auth_provider": "google",
             # Every frontend is the Expo app.
             **({"frontend_framework": "expo"} if include_frontend else {}),
@@ -160,11 +153,8 @@ def _node_tag_ok(tag: str) -> bool:
 
 class TestDockerfileCaAdvisory:
     @pytest.mark.parametrize(("variant", "include_frontend"), VARIANTS)
-    @pytest.mark.parametrize("target", ["railway", "render"])
-    def test_dockerfile_patched(
-        self, tmp_path, variant, include_frontend, target
-    ):
-        app_dir = _render_variant(tmp_path, variant, include_frontend, target)
+    def test_dockerfile_patched(self, tmp_path, variant, include_frontend):
+        app_dir = _render_variant(tmp_path, variant, include_frontend)
         dockerfile = (app_dir / "Dockerfile").read_text()
         stages = re.split(r"^FROM ", dockerfile, flags=re.M)[1:]
         node_stages = [s for s in stages if s.startswith("node:")]
@@ -269,6 +259,3 @@ class TestGeneratedGuard:
 
         result = _run_guard(render_full, tmp_path, add_log_level)
         assert result.returncode == 0, result.stdout + result.stderr
-
-    def test_guard_absent_for_railway_target(self, copier_copy):
-        assert not (copier_copy(deploy_target="railway") / GUARD_TEST).exists()

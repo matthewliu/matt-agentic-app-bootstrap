@@ -94,9 +94,8 @@ class TestCreateAppFlags:
         def _spy(slug, **kwargs):
             progress = kwargs["progress"]
             progress("[green]✓[/green] GitHub repository ready")
-            progress("[cyan]→[/cyan] Waiting for Railway to build and deploy...")
-            progress("    Railway deployment status: [bold]BUILDING[/bold]")
-            progress("    Railway deployment status: [bold]SUCCESS[/bold]")
+            progress("[cyan]→[/cyan] Validating render.yaml with Render...")
+            progress("    Render validation status: [bold]VALID[/bold]")
             return {
                 "schema_version": 2,
                 "status": "success",
@@ -110,14 +109,13 @@ class TestCreateAppFlags:
 
         monkeypatch.setattr(orchestrator, "orchestrate_create_app", _spy)
 
-        result = runner.invoke(cli.app, ["create-app", "foo", "--no-railway"])
+        result = runner.invoke(cli.app, ["create-app", "foo", "--no-deploy"])
 
         assert result.exit_code == 0
         assert "GitHub repository ready" in result.stderr
-        assert "Waiting for Railway to build and deploy" in result.stderr
+        assert "Validating render.yaml with Render" in result.stderr
         progress = plain(result.stderr)
-        assert "Railway deployment status: BUILDING" in progress
-        assert "Railway deployment status: SUCCESS" in progress
+        assert "Render validation status: VALID" in progress
         assert progress.index("GitHub repository ready") < progress.index(
             "Scaffolded foo"
         )
@@ -142,7 +140,7 @@ class TestCreateAppFlags:
         monkeypatch.setattr(orchestrator, "orchestrate_create_app", _spy)
 
         result = runner.invoke(
-            cli.app, ["--json", "create-app", "foo", "--no-railway"]
+            cli.app, ["--json", "create-app", "foo", "--no-deploy"]
         )
 
         assert result.exit_code == 0
@@ -167,47 +165,18 @@ class TestCreateAppFlags:
 
         monkeypatch.setattr(orchestrator, "orchestrate_create_app", _spy)
         result = runner.invoke(
-            cli.app, ["create-app", "foo", "--no-mobile", "--no-railway"]
+            cli.app, ["create-app", "foo", "--no-mobile", "--no-deploy"]
         )
 
         assert result.exit_code == 0
         assert "with_mobile" not in seen
         assert callable(seen["progress"])
 
-    def test_manual_run_has_no_built_in_workspace(
-        self, runner, monkeypatch
-    ):
-        """With no flag and no RAILWAY_WORKSPACE, no workspace name is
-        invented: the CLI must not point other people at the maintainer's."""
-        seen: dict[str, object] = {}
-
-        def _spy(slug, **kwargs):
-            seen.update(kwargs)
-            return {
-                "schema_version": 2,
-                "status": "success",
-                "app_slug": slug,
-                "variant": kwargs.get("variant", "full"),
-                "scaffolded_by": kwargs.get("scaffolded_by", "manual"),
-                "github": None,
-                "railway": None,
-                "completed_steps": [],
-                "dry_run": True,
-            }
-
-        monkeypatch.delenv("RAILWAY_WORKSPACE", raising=False)
-        monkeypatch.setattr(orchestrator, "orchestrate_create_app", _spy)
-
-        result = runner.invoke(cli.app, ["create-app", "foo", "--dry-run"])
-
-        assert result.exit_code == 0
-        assert seen["railway_workspace"] is None
-
-    def test_railway_workspace_comes_only_from_the_flag(
+    def test_orchestrator_gets_no_railway_arguments(
         self, runner, monkeypatch, tmp_path
     ):
-        """An exported RAILWAY_WORKSPACE and a ./.env RAILWAY_WORKSPACE are
-        both ignored, even when Railway is selected. Only the flag sets it."""
+        """Railway support was removed: no Railway setting reaches the
+        orchestrator, even with RAILWAY_WORKSPACE in the shell or ./.env."""
         seen: dict[str, object] = {}
 
         def _spy(slug, **kwargs):
@@ -229,20 +198,10 @@ class TestCreateAppFlags:
         monkeypatch.setenv("RAILWAY_WORKSPACE", "from-shell")
         monkeypatch.setattr(orchestrator, "orchestrate_create_app", _spy)
 
-        result = runner.invoke(
-            cli.app,
-            ["create-app", "foo", "--dry-run", "--deploy-target", "railway"],
-        )
-        assert result.exit_code == 0, result.stderr
-        assert seen["deploy_target"] == "railway"
-        assert seen["railway_workspace"] is None
+        result = runner.invoke(cli.app, ["create-app", "foo", "--dry-run"])
 
-        result = runner.invoke(
-            cli.app,
-            ["create-app", "foo", "--dry-run", "--railway-workspace", "from-flag"],
-        )
         assert result.exit_code == 0, result.stderr
-        assert seen["railway_workspace"] == "from-flag"
+        assert not {"deploy_target", "with_railway", "railway_workspace"} & set(seen)
 
     def test_help_lists_canonical_r11_flags(self, runner):
         """Help lists the active flags and hides the retired mobile flag."""
@@ -251,7 +210,7 @@ class TestCreateAppFlags:
         for flag in (
             "--no-db",
             "--no-frontend",
-            "--no-railway",
+            "--no-deploy",
             "--no-github",
             "--variant",
             "--dry-run",
@@ -270,8 +229,10 @@ class TestCreateAppFlags:
         for flag in (
             "--auth-provider", "--admin-keystore", "--passphrase-fd",
             "--platform-domain", "--no-logto", "--no-auth", "--with-auth", "--with-db",
+            "--no-railway", "--railway-workspace", "--deploy-target",
         ):
             assert flag not in out, flag
+        assert "railway" not in out.lower()
 
     @pytest.mark.parametrize(
         "flag",
@@ -302,6 +263,86 @@ class TestCreateAppFlags:
         assert payload["retryable"] is False
         assert payload["schema_version"] == 2
         assert called == []
+
+    @pytest.mark.parametrize(
+        "flag",
+        [["--no-railway"], ["--railway-workspace", "my-ws"]],
+        ids=lambda f: f[0],
+    )
+    @pytest.mark.parametrize(
+        "mode", [[], ["--dry-run"], ["--preflight"], ["--resume"], ["--no-deploy"]],
+        ids=["run", "dry-run", "preflight", "resume", "no-deploy"],
+    )
+    def test_removed_railway_flag_fails_loudly(self, runner, monkeypatch, flag, mode):
+        """An old script that passes a Railway flag stops with a clear error
+        that says the app deploys to Render. Nothing runs."""
+        called = []
+        monkeypatch.setattr(
+            orchestrator, "orchestrate_create_app", lambda *a, **k: called.append(1)
+        )
+        monkeypatch.setattr(preflight, "run_preflight", lambda **k: called.append(1))
+        result = runner.invoke(cli.app, ["--json", "create-app", "foo", *mode, *flag])
+        assert result.exit_code == 1
+        payload = json.loads(result.stdout)
+        assert payload["error_code"] == "REMOVED_FLAG"
+        assert payload["error_message"].startswith(f"{flag[0]} was removed:")
+        assert "Railway support was removed" in payload["error_message"]
+        assert "Render" in payload["error_message"]
+        assert payload["retryable"] is False
+        assert called == []
+
+    def test_removed_railway_flag_fails_in_human_mode(self, runner, monkeypatch):
+        called = []
+        monkeypatch.setattr(
+            orchestrator, "orchestrate_create_app", lambda *a, **k: called.append(1)
+        )
+        result = runner.invoke(cli.app, ["create-app", "foo", "--no-railway"])
+        assert result.exit_code == 1
+        # Rich wraps the line at the terminal width.
+        assert "Railway support was removed" in " ".join(plain(result.stderr).split())
+        assert called == []
+
+    def test_deploy_target_railway_exits_railway_removed(self, runner, monkeypatch):
+        called = []
+        monkeypatch.setattr(
+            orchestrator, "orchestrate_create_app", lambda *a, **k: called.append(1)
+        )
+        monkeypatch.setattr(preflight, "run_preflight", lambda **k: called.append(1))
+        for mode in ([], ["--preflight"], ["--dry-run"]):
+            result = runner.invoke(
+                cli.app,
+                ["--json", "create-app", "foo", *mode, "--deploy-target", "railway"],
+            )
+            assert result.exit_code == 1
+            payload = json.loads(result.stdout)
+            assert payload["error_code"] == "RAILWAY_REMOVED"
+            assert payload["error_message"] == orchestrator.RAILWAY_REMOVED_MESSAGE
+        assert called == []
+
+    def test_deploy_target_render_is_a_no_op(self, runner, monkeypatch):
+        seen: dict[str, object] = {}
+
+        def _spy(slug, **kwargs):
+            seen.update(kwargs)
+            return {
+                "schema_version": 2,
+                "status": "success",
+                "app_slug": slug,
+                "variant": "full",
+                "scaffolded_by": "manual",
+                "github": None,
+                "railway": None,
+                "deploy_target": "render",
+                "completed_steps": [],
+            }
+
+        monkeypatch.setattr(orchestrator, "orchestrate_create_app", _spy)
+        result = runner.invoke(
+            cli.app, ["--json", "create-app", "foo", "--deploy-target", "render"]
+        )
+        assert result.exit_code == 0, result.stderr
+        assert json.loads(result.stdout)["deploy_target"] == "render"
+        assert "deploy_target" not in seen
 
     def test_removed_flag_is_checked_before_the_preflight_run(self, runner, monkeypatch):
         called = []
@@ -470,8 +511,8 @@ class TestCreateAppPreflightFlag:
         [
             ({"status": "success", "checkpoint": "preflight"}, 0, "success"),
             ({"status": "failed", "checkpoint": "preflight",
-              "error_code": "PREFLIGHT_RAILWAY_MISSING", "exit_code": 5,
-              "error_message": "`railway` binary not found on PATH."}, 5, "failed"),
+              "error_code": "PREFLIGHT_GH_MISSING", "exit_code": 5,
+              "error_message": "`gh` binary not found on PATH."}, 5, "failed"),
         ],
         ids=["success", "failure"],
     )
@@ -495,9 +536,9 @@ class TestCreateAppPreflightFlag:
             lambda **k: {
                 "status": "failed",
                 "checkpoint": "preflight",
-                "error_code": "PREFLIGHT_RAILWAY_MISSING",
+                "error_code": "PREFLIGHT_GH_MISSING",
                 "exit_code": 5,
-                "error_message": "`railway` binary not found on PATH.",
+                "error_message": "`gh` binary not found on PATH.",
             },
         )
         result = runner.invoke(
@@ -505,7 +546,7 @@ class TestCreateAppPreflightFlag:
         )
         assert result.exit_code == 5
         payload = json.loads(result.stdout)
-        assert payload["error_code"] == "PREFLIGHT_RAILWAY_MISSING"
+        assert payload["error_code"] == "PREFLIGHT_GH_MISSING"
 
     def test_preflight_failure_is_not_retryable(self, runner, monkeypatch):
         """Fix 10: the standalone --preflight failure must mirror the
@@ -517,9 +558,9 @@ class TestCreateAppPreflightFlag:
             lambda **k: {
                 "status": "failed",
                 "checkpoint": "preflight",
-                "error_code": "PREFLIGHT_RAILWAY_MISSING",
+                "error_code": "PREFLIGHT_GH_MISSING",
                 "exit_code": 5,
-                "error_message": "`railway` binary not found on PATH.",
+                "error_message": "`gh` binary not found on PATH.",
             },
         )
         result = runner.invoke(
@@ -538,12 +579,10 @@ class TestCreateAppPreflightFlag:
         monkeypatch.setattr(preflight, "run_preflight", _capture)
         result = runner.invoke(
             cli.app,
-            # The legacy Railway flags select the Railway target.
-            ["create-app", "foo", "--preflight", "--no-railway", "--no-github", "--no-frontend"],
+            ["create-app", "foo", "--preflight", "--no-deploy", "--no-github", "--no-frontend"],
         )
         assert result.exit_code == 0
-        assert captured.get("with_railway") is False
-        assert captured.get("with_github") is False
+        assert captured == {"with_deploy": False, "with_github": False, "with_frontend": False}
 
 
 class TestDeployTargetResolution:
@@ -570,73 +609,20 @@ class TestDeployTargetResolution:
         monkeypatch.setattr(orchestrator, "orchestrate_create_app", _spy)
         return seen
 
-    def test_no_deploy_flags_resolve_to_render(self, runner, seen):
+    def test_default_run_deploys(self, runner, seen):
         result = runner.invoke(cli.app, ["create-app", "foo"])
         assert result.exit_code == 0, result.stderr
-        assert seen["deploy_target"] == "render"
         assert seen["with_deploy"] is True
         assert "auth_provider" not in seen
 
-    def test_no_railway_alone_resolves_to_railway(self, runner, seen):
-        result = runner.invoke(cli.app, ["create-app", "foo", "--no-railway"])
-        assert result.exit_code == 0, result.stderr
-        assert seen["deploy_target"] == "railway"
-        assert seen["with_railway"] is False
-
-    def test_railway_workspace_flag_resolves_to_railway(self, runner, seen):
-        result = runner.invoke(
-            cli.app, ["create-app", "foo", "--railway-workspace", "x"]
-        )
-        assert result.exit_code == 0, result.stderr
-        assert seen["deploy_target"] == "railway"
-        assert seen["railway_workspace"] == "x"
-        # --railway-workspace alone used to select Logto; now no sign-in
-        # choice reaches the orchestrator at all.
-        assert not {"auth_provider", "with_logto", "with_auth"} & set(seen)
-
-    def test_explicit_railway_target(self, runner, seen):
-        result = runner.invoke(
-            cli.app, ["create-app", "foo", "--deploy-target", "railway"]
-        )
-        assert result.exit_code == 0, result.stderr
-        assert seen["deploy_target"] == "railway"
-
-    def test_exported_railway_workspace_does_not_select_railway(
-        self, runner, seen, monkeypatch
-    ):
-        monkeypatch.setenv("RAILWAY_WORKSPACE", "agent-sandbox")
-        result = runner.invoke(cli.app, ["create-app", "foo"])
-        assert result.exit_code == 0, result.stderr
-        assert seen["deploy_target"] == "render"
-
-    def test_exported_railway_workspace_does_not_block_render(
-        self, runner, seen, monkeypatch
-    ):
-        monkeypatch.setenv("RAILWAY_WORKSPACE", "agent-sandbox")
-        result = runner.invoke(
-            cli.app, ["create-app", "foo", "--deploy-target", "render"]
-        )
-        assert result.exit_code == 0, result.stderr
-        assert seen["deploy_target"] == "render"
-
-    def test_dotenv_railway_workspace_does_not_select_railway(
-        self, runner, seen, monkeypatch, tmp_path
-    ):
-        (tmp_path / ".env").write_text("RAILWAY_WORKSPACE=from-dotenv\n")
-        monkeypatch.chdir(tmp_path)
-        result = runner.invoke(cli.app, ["create-app", "foo"])
-        assert result.exit_code == 0, result.stderr
-        assert seen["deploy_target"] == "render"
-        assert "RAILWAY_WORKSPACE" not in os.environ
-
     @pytest.mark.parametrize(
         "extra",
-        [
-            ["--no-railway"],
-            ["--railway-workspace", "x"],
-        ],
+        [["--no-railway"], ["--railway-workspace", "x"]],
+        ids=lambda f: f[0],
     )
-    def test_render_target_conflicts_are_usage_errors(self, runner, seen, extra):
+    def test_railway_flags_fail_even_with_deploy_target_render(
+        self, runner, seen, extra
+    ):
         result = runner.invoke(
             cli.app,
             ["--json", "create-app", "foo", "--deploy-target", "render", *extra],
@@ -645,9 +631,18 @@ class TestDeployTargetResolution:
         assert result.exit_code == 1
         assert seen == {}
         payload = json.loads(result.stdout)
-        assert payload["error_code"] == "DEPLOY_TARGET_CONFLICT"
+        assert payload["error_code"] == "REMOVED_FLAG"
         assert payload["exit_code"] == 1
         assert payload["retryable"] is False
+
+    def test_exported_railway_workspace_changes_nothing(
+        self, runner, seen, monkeypatch
+    ):
+        monkeypatch.setenv("RAILWAY_WORKSPACE", "agent-sandbox")
+        result = runner.invoke(cli.app, ["create-app", "foo"])
+        assert result.exit_code == 0, result.stderr
+        assert not {"deploy_target", "railway_workspace"} & set(seen)
+        assert "RAILWAY_WORKSPACE" in os.environ
 
     def test_invalid_target_value_is_usage_error(self, runner, seen):
         result = runner.invoke(
@@ -656,10 +651,9 @@ class TestDeployTargetResolution:
         assert result.exit_code == 2
         assert seen == {}
 
-    def test_no_deploy_keeps_render_and_disables_deploy(self, runner, seen):
+    def test_no_deploy_disables_deploy(self, runner, seen):
         result = runner.invoke(cli.app, ["create-app", "foo", "--no-deploy"])
         assert result.exit_code == 0, result.stderr
-        assert seen["deploy_target"] == "render"
         assert seen["with_deploy"] is False
 
     def test_output_dir_reaches_orchestrator(self, runner, seen, tmp_path):
@@ -697,19 +691,40 @@ class TestDeployTargetResolution:
             payload["auth_provider"] = auth_provider
         (app_dir / ".bootstrap-state.json").write_text(json.dumps(payload))
 
-    def test_bare_resume_of_legacy_railway_state_resolves_to_railway(
-        self, runner, seen, tmp_path
+    @pytest.mark.parametrize(
+        "mode", [[], ["--dry-run"], ["--preflight"], ["--deploy-target", "render"]],
+        ids=["run", "dry-run", "preflight", "target-render"],
+    )
+    @pytest.mark.parametrize(
+        "deploy_target", ["railway", None], ids=["recorded-railway", "no-field"]
+    )
+    def test_railway_resume_is_refused_before_any_mode_and_keeps_state(
+        self, runner, monkeypatch, tmp_path, mode, deploy_target
     ):
-        # A state file with no deploy_target field loads as railway. It records
-        # auth_provider google so the Logto refusal does not apply; a real file
-        # that old has no auth_provider either, and
-        # test_logto_resume_is_refused_before_any_mode_and_keeps_state covers it.
-        self._write_state(tmp_path, None)
-        result = runner.invoke(
-            cli.app, ["create-app", "foo", "--resume", "--output-dir", str(tmp_path)]
+        """A Google run that started on Railway cannot resume: Bootstrap no
+        longer has the Railway steps. A state file with no deploy_target field
+        loads as railway. Nothing runs and the state file stays."""
+        called = []
+        monkeypatch.setattr(preflight, "run_preflight", lambda **_: called.append("pf"))
+        monkeypatch.setattr(
+            orchestrator, "orchestrate_create_app", lambda *a, **k: called.append("run")
         )
-        assert result.exit_code == 0, result.stderr
-        assert seen["deploy_target"] == "railway"
+        self._write_state(tmp_path, deploy_target)
+        state_path = tmp_path / "foo" / ".bootstrap-state.json"
+        before = state_path.read_bytes()
+        result = runner.invoke(
+            cli.app,
+            ["--json", "create-app", "foo", "--resume",
+             "--output-dir", str(tmp_path), *mode],
+        )
+        assert result.exit_code == 1, result.stdout
+        payload = json.loads(result.stdout)
+        assert payload["error_code"] == "RAILWAY_REMOVED"
+        assert payload["schema_version"] == 2
+        assert orchestrator.RAILWAY_REMOVED_MESSAGE in payload["error_message"]
+        self._assert_resume_refusal(payload, state_path, railway=True)
+        assert called == []
+        assert state_path.read_bytes() == before
 
     def test_resume_of_a_logto_run_reports_logto_removed(
         self, runner, monkeypatch, tmp_path
@@ -829,7 +844,7 @@ class TestDeployTargetResolution:
             cli.app, ["create-app", "foo", "--resume", "--output-dir", str(tmp_path)]
         )
         assert result.exit_code == 0, result.stderr
-        assert seen["deploy_target"] == "render"
+        assert seen["resume"] is True
 
     @pytest.mark.parametrize("mode", [[], ["--dry-run"], ["--preflight"]],
                              ids=["run", "dry-run", "preflight"])
@@ -850,7 +865,7 @@ class TestDeployTargetResolution:
         assert payload["retryable"] is False
         assert called == []
 
-    def test_bare_resume_of_render_state_resolves_to_render(
+    def test_bare_resume_of_render_state_resumes(
         self, runner, seen, tmp_path
     ):
         self._write_state(tmp_path, "render")
@@ -858,46 +873,34 @@ class TestDeployTargetResolution:
             cli.app, ["create-app", "foo", "--resume", "--output-dir", str(tmp_path)]
         )
         assert result.exit_code == 0, result.stderr
-        assert seen["deploy_target"] == "render"
+        assert seen["resume"] is True
 
-    def test_bare_resume_without_state_keeps_render_default(
+    def test_bare_resume_without_state_runs(
         self, runner, seen, tmp_path
     ):
         result = runner.invoke(
             cli.app, ["create-app", "foo", "--resume", "--output-dir", str(tmp_path)]
         )
         assert result.exit_code == 0, result.stderr
-        assert seen["deploy_target"] == "render"
+        assert seen["resume"] is True
 
-    def test_explicit_target_differing_from_state_is_mismatch(
+    def test_real_orchestrator_refuses_a_railway_state_file(
         self, runner, monkeypatch, tmp_path
     ):
-        # The real orchestrator runs here. Preflight is stubbed so no live
-        # check can run.
-        monkeypatch.delenv("RAILWAY_WORKSPACE", raising=False)
+        # The real orchestrator runs here, called directly, as a Python caller
+        # would. Preflight is stubbed so no live check can run.
         monkeypatch.setattr(
             preflight,
             "run_preflight",
             lambda **_: {"status": "success", "checkpoint": "preflight"},
         )
         self._write_state(tmp_path, "railway")
-        result = runner.invoke(
-            cli.app,
-            [
-                "--json",
-                "create-app",
-                "foo",
-                "--resume",
-                "--deploy-target",
-                "render",
-                "--output-dir",
-                str(tmp_path),
-            ],
+        result = orchestrator.orchestrate_create_app(
+            "foo", resume=True, output_dir=tmp_path, raise_on_failure=False
         )
-        assert result.exit_code == 1, result.stderr
-        payload = json.loads(result.stdout)
-        assert payload["error_code"] == "DEPLOY_TARGET_MISMATCH"
-        assert payload["retryable"] is False
+        assert result["status"] == "failed"
+        assert result["error_code"] == "RAILWAY_REMOVED"
+        assert result["retryable"] is False
 
     def test_human_mode_prints_blueprint_link(self, runner, monkeypatch):
         url = "https://render.com/deploy?repo=https://github.com/example-owner/foo"
@@ -947,7 +950,7 @@ class TestDeployTargetResolution:
 
 
 class TestPreflightDeployTarget:
-    """--preflight uses the same KTD11 target resolution as create-app."""
+    """--preflight checks the Render path only."""
 
     @pytest.fixture
     def captured(self, monkeypatch):
@@ -957,21 +960,19 @@ class TestPreflightDeployTarget:
             captured.update(kwargs)
             return {"status": "success", "checkpoint": "preflight"}
 
-        monkeypatch.delenv("RAILWAY_WORKSPACE", raising=False)
         monkeypatch.setattr(preflight, "run_preflight", _capture)
         return captured
 
-    def test_preflight_defaults_to_render(self, runner, captured):
+    def test_preflight_checks_github_and_render(self, runner, captured):
         result = runner.invoke(cli.app, ["create-app", "foo", "--preflight"])
         assert result.exit_code == 0, result.stderr
-        assert captured["deploy_target"] == "render"
-        assert captured["with_deploy"] is True
-        assert captured["railway_workspace"] is None
+        # The default app has the Expo client, so preflight also checks pnpm.
+        assert captured == {"with_deploy": True, "with_github": True, "with_frontend": True}
 
-    def test_resume_preflight_uses_the_recorded_workspace(
+    def test_resume_preflight_of_a_railway_run_is_refused(
         self, runner, captured, monkeypatch
     ):
-        """`--resume --preflight` must check what `--resume` will do."""
+        """`--resume --preflight` must refuse what `--resume` refuses."""
         from datetime import UTC, datetime
 
         from agentic_app_bootstrap.bootstrap.state import BootstrapState
@@ -990,26 +991,21 @@ class TestPreflightDeployTarget:
         monkeypatch.setattr(
             orchestrator, "recorded_bootstrap_state", lambda *a, **k: recorded
         )
-        result = runner.invoke(cli.app, ["create-app", "foo", "--resume", "--preflight"])
-        assert result.exit_code == 0, result.stderr
-        assert captured["deploy_target"] == "railway"
-        assert captured["railway_workspace"] == "First WS"
-        assert captured["railway_project_known"] is True
-
-    def test_preflight_railway_workspace_selects_railway(self, runner, captured):
         result = runner.invoke(
-            cli.app,
-            # The legacy Railway flags select the Railway target.
-            ["create-app", "foo", "--preflight", "--railway-workspace", "x", "--no-frontend"],
+            cli.app, ["--json", "create-app", "foo", "--resume", "--preflight"]
         )
-        assert result.exit_code == 0, result.stderr
-        assert captured["deploy_target"] == "railway"
-        assert captured["railway_workspace"] == "x"
+        assert result.exit_code == 1
+        assert json.loads(result.stdout)["error_code"] == "RAILWAY_REMOVED"
+        assert captured == {}
 
-    def test_preflight_render_conflict_is_usage_error(self, runner, captured):
+    @pytest.mark.parametrize(
+        "extra",
+        [["--railway-workspace", "x"], ["--no-railway"], ["--deploy-target", "railway"]],
+        ids=["railway-workspace", "no-railway", "target-railway"],
+    )
+    def test_preflight_refuses_railway_flags(self, runner, captured, extra):
         result = runner.invoke(
-            cli.app,
-            ["create-app", "foo", "--preflight", "--deploy-target", "render", "--no-railway"],
+            cli.app, ["create-app", "foo", "--preflight", "--no-frontend", *extra]
         )
         assert result.exit_code == 1
         assert captured == {}

@@ -2,6 +2,7 @@
 
 import subprocess
 
+import pytest
 import yaml
 
 from tests.conftest import TEMPLATE_DIR
@@ -78,10 +79,12 @@ class TestCopierYml:
         assert config["include_frontend"]["default"] is True
 
     def test_deploy_target_question(self):
-        """deploy_target offers render and railway and defaults to railway.
+        """deploy_target keeps the railway choice and default, and refuses it.
 
-        The default stays railway so `copier update` on an app whose answers
-        file predates the question keeps rendering railway.json (KTD4).
+        Railway support was removed. Apps whose answers file predates the
+        question were Railway apps and get the railway default, so the default
+        must fail the validator too: `copier update` then stops instead of
+        turning a Railway app into a Render app.
         """
         with open(TEMPLATE_DIR / "copier.yml") as f:
             config = yaml.safe_load(f)
@@ -89,6 +92,27 @@ class TestCopierYml:
         assert q["type"] == "str"
         assert sorted(q["choices"]) == ["railway", "render"]
         assert q["default"] == "railway"
+        assert "deploy_target == 'railway'" in q["validator"]
+        assert "Railway support was removed." in q["validator"]
+
+
+@pytest.mark.parametrize("answer", ["railway", None])
+def test_copier_refuses_railway(copier_copy, tmp_path, answer):
+    """A direct `copier copy` with railway, or with no answer, stops.
+
+    No answer means the railway default, the answer an app made before the
+    question gets on `copier update`.
+    """
+    with pytest.raises(RuntimeError, match="Railway support was removed"):
+        copier_copy(deploy_target=answer)
+    assert not (tmp_path / "output" / "test-app" / "app").exists()
+
+
+def test_rendered_app_has_no_railway_files(copier_copy):
+    app_dir = copier_copy(include_frontend=True)
+    assert (app_dir / "render.yaml").exists()
+    assert not (app_dir / "railway.json").exists()
+    assert not (app_dir / "config" / "railway.toml").exists()
 
 
 class TestCopierCopyBasic:

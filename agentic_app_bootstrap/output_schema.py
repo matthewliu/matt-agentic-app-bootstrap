@@ -15,9 +15,9 @@ Two envelopes are defined:
 
   - :class:`SuccessEnvelope` — emitted on a clean ``create-app`` run.
     Mirrors §A2's success shape with ``schema_version: 2`` pinned and the
-    variant-skip semantic (the GitHub and Railway sub-blocks are ``None``
-    when the corresponding ``--no-*`` flag was passed or when the target
-    does not need that step).
+    variant-skip semantic (the GitHub sub-block is ``None`` when
+    ``--no-github`` was passed; the ``railway`` sub-block is always ``None``
+    because Railway support was removed).
 
   - :class:`FailureEnvelope` — emitted on any non-zero exit when
     ``--json`` is set. Mirrors §R3's shape and carries the R4-aligned
@@ -53,17 +53,17 @@ CURRENT_SCHEMA_VERSION: int = 2
 class SuccessEnvelope(BaseModel):
     """§A2 / §R3 success shape — emitted on a clean ``create-app`` run.
 
-    Sub-blocks (``github``, ``railway``) are ``None`` when the
-    corresponding step was skipped via ``--no-github`` or ``--no-railway``,
-    or when the deploy target does not use it.
+    ``github`` is ``None`` when the step was skipped via ``--no-github``.
+    ``railway`` is always ``None``: Railway support was removed, and the key
+    stays so schema version 2 keeps its shape.
 
     ``cli`` describes the per-app CLI shipped by the template (binary
     name + env-var prefix).
 
-    ``deploy_target`` is ``railway`` or ``render``. The ``railway`` block is
-    ``None`` on Render. The following blocks describe manual setup:
+    ``deploy_target`` is always ``render``. The following blocks describe
+    manual setup:
 
-    - ``render`` (Render only): ``workspace``, ``workspace_id``, ``blueprint_path``,
+    - ``render``: ``workspace``, ``workspace_id``, ``blueprint_path``,
       ``validated``, ``status`` (``awaiting_blueprint_apply``, or ``dry_run``),
       ``blueprint_url`` (``None`` when this run did not create the GitHub
       repo), and ``next_step``.
@@ -73,7 +73,7 @@ class SuccessEnvelope(BaseModel):
       ``next_step``.
 
     The model uses ``extra="allow"`` so the orchestrator can add fields
-    over time (e.g. ``railway.url``) without forcing a
+    over time (e.g. ``render.url``) without forcing a
     schema bump for additive changes. Removing or renaming a field is
     still a breaking change and requires a ``schema_version`` bump.
     """
@@ -87,7 +87,7 @@ class SuccessEnvelope(BaseModel):
     scaffolded_by: Literal["agent", "manual"]
     github: dict[str, Any] | None = None
     railway: dict[str, Any] | None = None
-    deploy_target: Literal["railway", "render"] | None = None
+    deploy_target: Literal["render"] | None = None
     # None when the app has no frontend (R5).
     frontend: Literal["expo"] | None = None
     render: dict[str, Any] | None = None
@@ -124,7 +124,7 @@ class FailureEnvelope(BaseModel):
 
     schema_version: int = CURRENT_SCHEMA_VERSION
     # ``failed`` is the canonical value every emitter writes
-    # (orchestrator._failure_envelope, github._fail, railway._fail). Pinning the Literal to a single
+    # (orchestrator._failure_envelope, github._fail). Pinning the Literal to a single
     # value catches future drift at validation time rather than tolerating
     # the historic ``failure`` alias.
     status: Literal["failed"] = "failed"
@@ -142,10 +142,11 @@ class ListAppsEntry(BaseModel):
     """One sibling app's registry entry as emitted by ``agentic-app-bootstrap list-apps``.
 
     Built purely from the on-disk ``.bootstrap-state.json`` file — §R18
-    forbids live status checks (no HTTP, no shelling out to ``gh`` / ``railway``).
+    forbids live status checks (no HTTP, no shelling out to ``gh``).
     The ``github`` / ``railway`` sub-blocks are ``None`` when no
     corresponding resource IDs were ever persisted (e.g. ``--no-github``
-    runs leave ``github`` empty).
+    runs leave ``github`` empty). Only a state file from before Railway
+    support was removed can have a ``railway`` block.
 
     ``state_file`` is the absolute path to the source state file — agents use
     this for `--resume` invocations or for cross-referencing the on-disk file.

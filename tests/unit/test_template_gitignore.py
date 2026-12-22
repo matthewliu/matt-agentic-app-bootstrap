@@ -3,7 +3,7 @@
 The template MUST ship a ``.gitignore`` that prevents a generated app from
 accidentally committing any of the following:
 
-- ``.env`` / ``.env.local`` — runtime secrets pulled from Railway
+- ``.env`` / ``.env.local`` — local runtime secrets
 - ``*.keystore.json`` — any encrypted keystore file (none belongs in an
   app repo, so the glob stays ignored in case one is dropped in)
 - ``*.bak*`` — any backup file (editors, scripts)
@@ -51,6 +51,7 @@ def _render(tmp_path: Path, **overrides) -> Path:
         "include_frontend": False,
         "github_user": "testuser",
         "auth_provider": "google",
+        "deploy_target": "render",
         **overrides,
     }
     run_copy(

@@ -15,7 +15,7 @@ def test_jinja_expr_tells_template_expressions_from_jsx():
     for expression in (
         "{{ app_name }}",
         "{{ app_name | replace('-', '_') | upper }}",
-        "{{ 'Render' if deploy_target == 'render' else 'Railway' }}",
+        "{{ 'Postgres' if include_db else 'none' }}",
         "{{ python_package_name.replace('_', ' ').title().replace(' ', '') }}",
     ):
         assert JINJA_EXPR.search(expression), expression

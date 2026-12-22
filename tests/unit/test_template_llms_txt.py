@@ -1,11 +1,8 @@
 """The template's GET /llms.txt route: rendered for backend apps, off by default."""
 
-import pytest
 
-
-@pytest.mark.parametrize("deploy_target", ["render", "railway"])
-def test_backend_apps_get_the_route_and_its_test(copier_copy, deploy_target):
-    app_dir = copier_copy(deploy_target=deploy_target)
+def test_backend_apps_get_the_route_and_its_test(copier_copy):
+    app_dir = copier_copy()
 
     route = app_dir / "app" / "routes" / "llms_txt.py"
     assert route.is_file()
@@ -42,9 +39,8 @@ def test_render_blueprint_does_not_set_it(copier_copy):
     assert "LLMS_TXT" not in (app_dir / "render.yaml").read_text()
 
 
-@pytest.mark.parametrize("deploy_target", ["render", "railway"])
-def test_backend_docs_describe_it(copier_copy, deploy_target):
-    app_dir = copier_copy(deploy_target=deploy_target)
+def test_backend_docs_describe_it(copier_copy):
+    app_dir = copier_copy()
     readme = (app_dir / "README.md").read_text()
     assert "\n\n## llms.txt (public apps only)\n\n" in readme
     assert "\n\n\n" not in readme

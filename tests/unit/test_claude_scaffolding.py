@@ -8,9 +8,7 @@ import pytest
 # Generated AGENTS.md is the guide for every coding agent. Codex and Muse read
 # AGENTS.md first (Muse ignores CLAUDE.md when AGENTS.md exists), so the rules
 # must live there. CLAUDE.md only imports it for Claude Code.
-# The limit covers Render apps, the shape create-app makes by default.
-# Railway apps with a frontend are over it; that option is due for removal.
-# Root AGENTS.md states the same scope.
+# Every app deploys to Render, the only shape create-app makes.
 LINE_LIMIT = 100
 REPO_ROOT = __import__("pathlib").Path(__file__).parents[2]
 
@@ -178,7 +176,8 @@ class TestReadmeMd:
         """README.md includes deployment information."""
         result_dir = copier_copy(include_frontend=False)
         content = (result_dir / "README.md").read_text()
-        assert "Railway" in content
+        assert "This app deploys to [Render]" in content
+        assert "Railway" not in content
 
     def test_readme_includes_frontend_when_enabled(self, copier_copy):
         """README.md has frontend section when include_frontend=true."""

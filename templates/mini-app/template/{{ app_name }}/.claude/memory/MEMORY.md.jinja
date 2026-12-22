@@ -13,10 +13,6 @@ These issues hit multiple sibling apps. They're encoded in the template defaults
 {% endif %}- **`render.yaml` is live infrastructure** — After the Blueprint is applied, a change merged to `main` syncs to the services. Keep `ipAllowList: []` on the database and never add a literal secret `value`. `tests/unit/test_render_blueprint.py` guards both.
 - **Render passes every service env var to the Docker build** — Never add CLI-only secrets to `render.yaml`. Do not add a Dockerfile `ARG` for a secret.
 - **CORS_ORIGINS** — Leave it unset on Render. The app then allows only `RENDER_EXTERNAL_URL`.
-{%- else -%}
-{% if include_frontend %}- **Type-check before you push** — `expo export` does not type-check, so the Docker build passes with type errors. CI runs `npx tsc --noEmit` in `client/`. Run `pnpm typecheck:client` before every push.
-{% endif %}- **Railway CVE scanner** — Blocks deploys for ANY vulnerable package in the lockfile, even transitive dev deps. Fix with `pnpm.overrides` (or `overrides`) in root `package.json`.
-- **CORS_ORIGINS** — Must include your Railway domain. Set after first deploy (domain isn't known beforehand).
 {%- endif %}
 
 ### Backend

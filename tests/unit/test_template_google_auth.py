@@ -128,10 +128,12 @@ class TestLogtoIsRefused:
     an old Logto app into a Google app. The validator refuses it instead."""
 
     @pytest.mark.parametrize("answer", [None, "logto"], ids=["default", "explicit"])
-    @pytest.mark.parametrize("deploy_target", ["render", "railway"])
+    @pytest.mark.parametrize("deploy_target", ["render", None], ids=["render", "no-target"])
     def test_logto_answer_is_refused_and_renders_nothing(
         self, copier_copy, tmp_path, answer, deploy_target
     ):
+        # No target answer means the railway default, as on an old Logto app:
+        # the Logto refusal comes first, because Copier asks auth_provider first.
         with pytest.raises(RuntimeError, match=LOGTO_REFUSAL) as excinfo:
             copier_copy(app_name="lapp", auth_provider=answer, deploy_target=deploy_target)
         assert "logto-final" in str(excinfo.value)

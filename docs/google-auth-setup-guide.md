@@ -7,7 +7,6 @@ Every new app uses Google sign-in. Logto sign-in was removed. The git tag `logto
 | How the app is made | `auth_provider` | Sign-in |
 |---|---|---|
 | `agentic-app-bootstrap create-app <name>` (Render, the default) | `google` | Google sign-in, agent keys for the CLI and MCP server |
-| `agentic-app-bootstrap create-app <name> --deploy-target railway` | `google` | Same sign-in, with manual settings on Railway |
 | `copier update` on an app made before the `auth_provider` question, or on a Logto app | `logto` | Copier stops with a message and does not change the app. To re-render a Logto app, use the template from the tag `logto-final`. [choosing-options.md](choosing-options.md#logto-removed) gives the steps. |
 
 A new app cannot use Logto. Nothing moves a deployed Logto app to Google sign-in.
@@ -78,8 +77,6 @@ The generated app's `README.md` has the full steps in the section "Google sign-i
 3. In Google Cloud Console, set the consent screen audience to **External**. Publish it to **In production**, or add each person as a test user.
 4. Create an OAuth client of type **Web application** with the redirect URI `<service URL>/auth/callback`.
 5. In the Render dashboard, set `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, and `AUTH_ALLOWED_EMAILS`. Render generates `SESSION_SECRET`.
-
-On Railway, use the app service URL instead of the Render URL. Set the same Google settings in the service variables. Also set `APP_BASE_URL` to that URL and `SESSION_SECRET` to at least 32 random characters.
 
 Use one Google OAuth client per app. A shared client would let one app's ID tokens pass another app's audience check.
 
