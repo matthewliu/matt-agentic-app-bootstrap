@@ -10,7 +10,8 @@ import pytest
 from httpx import AsyncClient
 
 from app.db.models import UserProfile
-from tests.conftest import TEST_USER_ID
+from app.services import user_profile_service
+from tests.conftest import TEST_USER_ID, TestSessionLocal
 
 
 async def test_first_get_creates_the_profile_in_utc(async_client: AsyncClient, db_session):
@@ -44,6 +45,22 @@ class TestBrowserTimezoneSync:
         await async_client.patch("/api/me", json={"timezone": "America/New_York"})
         reply = await async_client.get("/api/me", headers={"X-Timezone": "Asia/Tokyo"})
         assert reply.json()["timezone"] == "America/New_York"
+
+    async def test_a_stale_utc_read_never_replaces_a_newer_choice(self, test_user, db_session):
+        # The race: a page load reads the profile as "UTC". Before it writes
+        # the browser zone, a PATCH from the same person commits a choice.
+        stale = await db_session.get(UserProfile, TEST_USER_ID)
+        assert stale.timezone == "UTC"
+        async with TestSessionLocal() as other:
+            row = await other.get(UserProfile, TEST_USER_ID)
+            row.timezone = "Asia/Tokyo"
+            await other.commit()
+        profile = await user_profile_service.get_or_create_profile(
+            db_session, TEST_USER_ID, default_timezone="Europe/Paris"
+        )
+        assert profile.timezone == "Asia/Tokyo"
+        async with TestSessionLocal() as check:
+            assert (await check.get(UserProfile, TEST_USER_ID)).timezone == "Asia/Tokyo"
 
     @pytest.mark.parametrize(
         "header", ["Not/AZone", "../etc/passwd", "/etc/localtime", "", "x" * 200]

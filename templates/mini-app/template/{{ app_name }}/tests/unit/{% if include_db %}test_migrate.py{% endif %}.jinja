@@ -1,5 +1,6 @@
 """{{ app_name }}-migrate runs the Alembic upgrade with no arguments (Render pre-deploy)."""
 
+import logging
 import os
 import sqlite3
 
@@ -59,6 +60,15 @@ def test_migrate_keeps_an_items_table_from_an_older_app(tmp_path, monkeypatch):
     command.revision(config, message="probe", autogenerate=True, version_path=str(versions))
     (generated,) = versions.glob("*.py")
     assert "items" not in generated.read_text()
+
+
+def test_migrate_leaves_existing_loggers_enabled(tmp_path, monkeypatch):
+    # Alembic's logging setup must not silence loggers the app already made.
+    app_logger = logging.getLogger("app.migrate_test_probe")
+    monkeypatch.setenv("DATABASE_URL", f"sqlite+aiosqlite:///{tmp_path / 'log.db'}")
+    monkeypatch.setattr("sys.argv", ["{{ app_name }}-migrate"])
+    migrate.main()
+    assert app_logger.disabled is False
 
 
 def test_migrate_uses_app_settings_without_database_url(tmp_path, monkeypatch):

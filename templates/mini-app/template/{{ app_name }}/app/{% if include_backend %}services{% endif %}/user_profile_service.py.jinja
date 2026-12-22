@@ -2,6 +2,7 @@
 
 import logging
 
+from sqlalchemy import update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -27,10 +28,17 @@ async def get_or_create_profile(
     if profile:
         # Update timezone only from UTC default (write-once)
         if default_timezone and profile.timezone == "UTC":
-            profile.timezone = default_timezone
+            # The read above can be stale: a PATCH from the same person can
+            # commit a zone after it. Write only while the row still holds
+            # "UTC", so the person's choice wins.
+            await db.execute(
+                update(UserProfile)
+                .where(UserProfile.user_id == user_id, UserProfile.timezone == "UTC")
+                .values(timezone=default_timezone)
+            )
             await db.commit()
-            # `updated_at` is set by the database on UPDATE, so it is expired
-            # now. Load it here: a lazy load during response encoding fails.
+            # Load the stored row: the zone that won and the `updated_at`
+            # that the database set. A lazy load during response encoding fails.
             await db.refresh(profile)
         return profile
 
