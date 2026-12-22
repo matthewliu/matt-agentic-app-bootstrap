@@ -417,6 +417,17 @@ async def test_session_route_reports_email_and_expiry(google, google_client, nat
     assert (await google_client.get(SESSION_URL)).status_code == 401
 
 
+async def test_session_route_reports_the_same_user_id_as_the_browser(
+    google, google_client, native, callback
+):
+    # The app keys per-account state on this id, so one person must have one id on every platform.
+    token = await _token(google_client, google, callback)
+    browser = (await google_client.get("/auth/session")).json()["user_id"]
+    body = (await native.get(SESSION_URL, headers=_bearer(token))).json()
+    assert body["user_id"] == browser
+    assert body["user_id"] == google_fake.OWNER_ID
+
+
 async def test_use_on_day_29_extends_to_30_days_after_that_use(
     google, google_client, db_session, native, callback
 ):

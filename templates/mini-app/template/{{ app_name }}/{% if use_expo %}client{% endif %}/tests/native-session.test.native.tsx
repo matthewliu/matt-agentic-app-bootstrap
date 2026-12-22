@@ -113,11 +113,14 @@ beforeEach(() => {
 
 it("signs in from the secure store after the server confirms the session", async () => {
   storeToken(TOKEN_A);
-  mockFetch(() => respond(200, { email: "pat@example.com", expires_at: "2027-01-18T00:00:00Z" }));
+  mockFetch(() =>
+    respond(200, { user_id: "google:pat-sub", email: "pat@example.com", expires_at: "2027-01-18T00:00:00Z" }),
+  );
   await mount();
 
   await waitFor(() => expect(session.status).toBe("signed_in"));
   expect(session.email).toBe("pat@example.com");
+  expect(session.userId).toBe("google:pat-sub");
   expect(calls[0]?.url).toBe(`${ORIGIN}/auth/mobile/session`);
   expect(bearerOf(calls[0]!)).toBe(`Bearer ${TOKEN_A}`);
   expect(calls[0]?.init.credentials).toBe("omit");
@@ -130,6 +133,7 @@ it("clears the store when the server says the session ended", async () => {
 
   await waitFor(() => expect(session.status).toBe("signed_out"));
   expect(storedToken()).toBeNull();
+  expect(session.userId).toBeUndefined();
 });
 
 it("does not let a session check that started before sign-out restore the session", async () => {

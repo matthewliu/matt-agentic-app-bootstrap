@@ -74,6 +74,10 @@ class TokenResponse(BaseModel):
 
 
 class NativeSessionResponse(BaseModel):
+    # The account's stable id: the subject of the web session that started this sign-in
+    # (`google:<sub>`), the same value as `user_id` from GET /auth/session. The app keys
+    # per-account state on it. Not a credential.
+    user_id: str
     email: str
     # When the session ends if the app does not use it again.
     expires_at: str
@@ -282,6 +286,7 @@ async def current_native_session(
     telemetry.publish_authenticated_actor(actor, "mobile", email=session.email)
     auth.log_decision(auth_method="native", sub=actor, decision="200:native_session")
     return NativeSessionResponse(
+        user_id=session.actor,
         email=session.email,
         expires_at=session.expires_at.isoformat().replace("+00:00", "Z"),
     )
