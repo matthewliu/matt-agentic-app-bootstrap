@@ -1,0 +1,79 @@
+"""Migration 004 records who approved each native code and session."""
+
+import sqlite3
+from datetime import UTC, datetime, timedelta
+
+import pytest
+from alembic.config import main as alembic_main
+
+ALEMBIC_INI = "app/db/migrations/alembic.ini"
+LATER = (datetime.now(UTC) + timedelta(days=1)).isoformat()
+
+
+def _add_code(db, code_hash: str, *kind: str) -> None:
+    columns = "code_hash, challenge, actor, email, expires_at" + (", subject_kind" if kind else "")
+    values = (code_hash, "c" * 43, "google:1", "owner@example.com", LATER, *kind)
+    db.execute(
+        f"INSERT INTO mobile_auth_codes ({columns}) VALUES ({', '.join('?' * len(values))})",
+        values,
+    )
+
+
+def _add_session(db, token_hash: str, *kind: str) -> None:
+    columns = "token_hash, actor, email, created_at, last_used_at, expires_at" + (
+        ", subject_kind" if kind else ""
+    )
+    values = (token_hash, "google:1", "owner@example.com", LATER, LATER, LATER, *kind)
+    db.execute(
+        f"INSERT INTO mobile_sessions ({columns}) VALUES ({', '.join('?' * len(values))})",
+        values,
+    )
+
+
+def _columns(db, table: str) -> dict:
+    return {row[1]: row for row in db.execute(f"PRAGMA table_info({table})")}
+
+
+def test_existing_rows_become_google_and_new_rows_must_choose(tmp_path, monkeypatch):
+    path = tmp_path / "m.db"
+    monkeypatch.setenv("DATABASE_URL", f"sqlite+aiosqlite:///{path}")
+    alembic_main(argv=["-c", ALEMBIC_INI, "upgrade", "003"])
+    with sqlite3.connect(path) as db:
+        _add_code(db, "old-code")
+        _add_session(db, "old-session")
+
+    alembic_main(argv=["-c", ALEMBIC_INI, "upgrade", "head"])
+    db = sqlite3.connect(path)
+    try:
+        assert db.execute("SELECT subject_kind FROM mobile_auth_codes").fetchall() == [("google",)]
+        assert db.execute("SELECT subject_kind FROM mobile_sessions").fetchall() == [("google",)]
+        for table in ("mobile_auth_codes", "mobile_sessions"):
+            column = _columns(db, table)["subject_kind"]
+            # (cid, name, type, notnull, dflt_value, pk)
+            assert column[3] == 1, f"{table}.subject_kind allows NULL"
+            assert column[4] is None, f"{table}.subject_kind has a server default"
+
+        # A writer that does not choose a kind fails. So does an unknown kind.
+        with pytest.raises(sqlite3.IntegrityError):
+            _add_code(db, "no-kind")
+        with pytest.raises(sqlite3.IntegrityError):
+            _add_session(db, "no-kind")
+        with pytest.raises(sqlite3.IntegrityError):
+            _add_code(db, "admin-code", "admin")
+        with pytest.raises(sqlite3.IntegrityError):
+            _add_session(db, "admin-session", "admin")
+        _add_code(db, "customer-code", "customer")
+        _add_session(db, "customer-session", "customer")
+        db.commit()
+    finally:
+        db.close()
+
+    # The downgrade deletes customer rows, so none becomes a Google credential.
+    alembic_main(argv=["-c", ALEMBIC_INI, "downgrade", "003"])
+    with sqlite3.connect(path) as db:
+        assert "subject_kind" not in _columns(db, "mobile_auth_codes")
+        assert "subject_kind" not in _columns(db, "mobile_sessions")
+        assert db.execute("SELECT code_hash FROM mobile_auth_codes").fetchall() == [("old-code",)]
+        assert db.execute("SELECT token_hash FROM mobile_sessions").fetchall() == [
+            ("old-session",)
+        ]

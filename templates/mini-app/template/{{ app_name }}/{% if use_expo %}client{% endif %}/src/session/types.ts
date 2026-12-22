@@ -17,6 +17,19 @@ export type SessionStatus =
   /** A network or server failure. `refresh()` tries again. */
   | "error";
 
+export type SubjectKind = "google" | "customer";
+
+/** The `subject_kind` of a session response, or undefined if it is missing or unknown. */
+export function subjectKindOf(value: unknown): SubjectKind | undefined {
+  return value === "google" || value === "customer" ? value : undefined;
+}
+
+/**
+ * The 503 `detail` when the app's customer check failed for a moment. Every
+ * other 503 from the session routes means sign-in is not set up.
+ */
+export const CUSTOMER_CHECK_UNAVAILABLE = "customer_check_unavailable";
+
 export type Session = {
   status: SessionStatus;
   email?: string;
@@ -28,6 +41,14 @@ export type Session = {
    * Use it to keep per-account state apart. It is not a credential.
    */
   userId?: string;
+  /**
+   * The kind of account: `"google"` for the app's own Google accounts,
+   * `"customer"` for a customer account (`customer:<id>`). It is
+   * `subject_kind` from the same session response as `userId`. Key
+   * per-account state on both. A customer account never acts as the
+   * operator. Set while `status` is `signed_in`, otherwise undefined.
+   */
+  subjectKind?: SubjectKind;
   /**
    * Start Google sign-in, then go to `next` (a same-app path). The web
    * navigates away. Native resolves after the sign-in. A cancel resolves and

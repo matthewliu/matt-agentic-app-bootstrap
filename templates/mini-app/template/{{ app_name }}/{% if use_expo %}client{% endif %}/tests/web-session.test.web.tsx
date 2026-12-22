@@ -32,7 +32,12 @@ function mockFetch(handler: (url: string, init: RequestInit) => Promise<Response
   }) as typeof fetch;
 }
 
-const SIGNED_IN = { user_id: "google:pat-sub", email: "pat@example.com", csrf_token: "csrf-123" };
+const SIGNED_IN = {
+  user_id: "google:pat-sub",
+  email: "pat@example.com",
+  csrf_token: "csrf-123",
+  subject_kind: "google",
+};
 
 let session: Session;
 function Probe() {
@@ -85,6 +90,7 @@ describe("SessionProvider (web)", () => {
     expect(session.status).toBe("signed_in");
     expect(session.email).toBe("pat@example.com");
     expect(session.userId).toBe("google:pat-sub");
+    expect(session.subjectKind).toBe("google");
 
     await act(async () => {
       await session.apiFetch("/api/items");
@@ -112,6 +118,7 @@ describe("SessionProvider (web)", () => {
     expect(ended).toBe(true);
     expect(session.status).toBe("signed_out");
     expect(session.userId).toBeUndefined();
+    expect(session.subjectKind).toBeUndefined();
     const logout = calls.find((call) => call.url === "/auth/logout");
     expect(logout?.init.method).toBe("POST");
     expect(headersOf(logout)["X-CSRF-Token"]).toBe("csrf-123");
@@ -124,6 +131,22 @@ describe("SessionProvider (web)", () => {
     await renderSession();
     expect(session.status).toBe("signed_in");
     expect(session.userId).toBeUndefined();
+  });
+
+  it("reports a customer session's kind, and no kind for an unknown value", async () => {
+    const kinds = ["customer", "admin"];
+    mockFetch(() =>
+      respond(200, { ...SIGNED_IN, user_id: "customer:3f2a", subject_kind: kinds.shift() }),
+    );
+    await renderSession();
+    expect(session.userId).toBe("customer:3f2a");
+    expect(session.subjectKind).toBe("customer");
+
+    await act(async () => {
+      await session.refresh();
+    });
+    expect(session.status).toBe("signed_in");
+    expect(session.subjectKind).toBeUndefined();
   });
 
   it("reports a failed sign-out and asks the backend again", async () => {

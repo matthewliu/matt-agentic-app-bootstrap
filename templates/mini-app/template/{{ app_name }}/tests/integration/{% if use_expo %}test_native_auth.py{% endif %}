@@ -11,6 +11,7 @@ import hashlib
 import importlib
 import json
 import logging
+import re
 from datetime import UTC, datetime, timedelta
 from urllib.parse import parse_qs, urlsplit
 
@@ -77,6 +78,19 @@ def _params() -> dict:
     return {"code_challenge": CHALLENGE, "state": STATE}
 
 
+def _form(consent_html: str) -> dict:
+    """The consent form's fields, without the CSRF token."""
+    subject = re.search(r'name="subject" value="([0-9a-f]{32})"', consent_html)
+    assert subject is not None
+    return {**_params(), "subject": subject.group(1)}
+
+
+async def _consent_form(client: AsyncClient) -> dict:
+    consent = await client.get(AUTHORIZE, params=_params())
+    assert consent.status_code == 200
+    return _form(consent.text)
+
+
 def _bearer(token: str) -> dict:
     return {"Authorization": f"Bearer {token}"}
 
@@ -99,6 +113,7 @@ async def _grant(client, google, callback, *, email=google_fake.OWNER_EMAIL,
     assert f"form-action 'self' {urlsplit(callback).scheme}:" in policy
     assert "frame-ancestors 'none'" in policy
     assert email in consent.text
+    form = _form(consent.text)
     csrf = await google_fake.csrf_token(client)
 
     for headers in (
@@ -107,14 +122,19 @@ async def _grant(client, google, callback, *, email=google_fake.OWNER_EMAIL,
         {"Sec-Fetch-Site": "same-site"},
         {"Authorization": "Bearer agent-token"},
     ):
-        denied = await client.post(AUTHORIZE, data={**_params(), "csrf": csrf}, headers=headers)
+        denied = await client.post(AUTHORIZE, data={**form, "csrf": csrf}, headers=headers)
         assert denied.status_code in {400, 403}
         assert denied.headers["cache-control"] == "no-store"
-    assert (await client.post(AUTHORIZE, data={**_params(), "csrf": "bad"})).status_code == 403
+    assert (await client.post(AUTHORIZE, data={**form, "csrf": "bad"})).status_code == 403
+    # The form must name the person the page showed.
+    assert (await client.post(AUTHORIZE, data={**_params(), "csrf": csrf})).status_code == 400
+    other = {**form, "subject": "0" * 32}
+    changed = await client.post(AUTHORIZE, data={**other, "csrf": csrf})
+    assert changed.status_code == 409 and changed.json() == {"detail": "mobile_subject_changed"}
 
     approved = await client.post(
         AUTHORIZE,
-        data={**_params(), "csrf": csrf},
+        data={**form, "csrf": csrf},
         headers={"Origin": "null", "Sec-Fetch-Site": "same-origin"},
     )
     assert approved.status_code == 303
@@ -217,6 +237,35 @@ async def test_code_is_single_use_hashed_and_bound_to_the_verifier(
     assert (await _exchange(google_client, code)).status_code == 400
 
 
+async def test_a_failed_google_session_insert_leaves_the_code_usable(db_session, monkeypatch):
+    # A Google code delete and its session insert commit together, so a failed
+    # insert rolls back the delete and the app can try the same code again.
+    code = await mobile.issue_code(
+        db_session,
+        challenge=CHALLENGE,
+        actor=google_fake.OWNER_ID,
+        email=google_fake.OWNER_EMAIL,
+        subject_kind=mobile.SUBJECT_GOOGLE,
+    )
+    allowed = frozenset({google_fake.OWNER_EMAIL})
+    real_insert = mobile.insert
+
+    def failing_insert(table):
+        if table is MobileSession:
+            raise RuntimeError("session insert failed")
+        return real_insert(table)
+
+    monkeypatch.setattr(mobile, "insert", failing_insert)
+    with pytest.raises(RuntimeError):
+        await mobile.exchange_code(db_session, code=code, verifier=VERIFIER, allowed_emails=allowed)
+    await db_session.rollback()
+    monkeypatch.setattr(mobile, "insert", real_insert)
+    token = await mobile.exchange_code(
+        db_session, code=code, verifier=VERIFIER, allowed_emails=allowed
+    )
+    assert token.startswith("mbl1.")
+
+
 async def test_expired_code_is_refused(google, google_client, db_session, callback):
     code = await _grant(google_client, google, callback)
     await db_session.execute(
@@ -263,8 +312,9 @@ async def test_approval_is_rate_limited_per_person(
 ):
     monkeypatch.setattr(mobile_routes, "approve_limiter", WindowLimiter(limit=1, window_seconds=60))
     await _grant(google_client, google, callback)
+    form = await _consent_form(google_client)
     csrf = await google_fake.csrf_token(google_client)
-    limited = await google_client.post(AUTHORIZE, data={**_params(), "csrf": csrf})
+    limited = await google_client.post(AUTHORIZE, data={**form, "csrf": csrf})
     assert limited.status_code == 429
     assert len((await db_session.execute(select(MobileAuthCode))).all()) == 1
 
@@ -422,10 +472,12 @@ async def test_session_route_reports_the_same_user_id_as_the_browser(
 ):
     # The app keys per-account state on this id, so one person must have one id on every platform.
     token = await _token(google_client, google, callback)
-    browser = (await google_client.get("/auth/session")).json()["user_id"]
+    browser = (await google_client.get("/auth/session")).json()
     body = (await native.get(SESSION_URL, headers=_bearer(token))).json()
-    assert body["user_id"] == browser
+    assert body["user_id"] == browser["user_id"]
     assert body["user_id"] == google_fake.OWNER_ID
+    # The app keys per-account state on the pair, so the kind matches too.
+    assert body["subject_kind"] == browser["subject_kind"] == "google"
 
 
 async def test_use_on_day_29_extends_to_30_days_after_that_use(
@@ -642,9 +694,10 @@ async def test_request_context_labels_the_phone_app_mobile(
 
 async def test_consent_post_failing_csrf_publishes_no_actor(google, google_client, callback, seen):
     await _grant(google_client, google, callback)
+    form = await _consent_form(google_client)
     refused = await google_client.post(
         AUTHORIZE,
-        data={**_params(), "csrf": "bad"},
+        data={**form, "csrf": "bad"},
         headers={"Origin": "null", "Sec-Fetch-Site": "same-origin"},
     )
     assert refused.status_code == 403

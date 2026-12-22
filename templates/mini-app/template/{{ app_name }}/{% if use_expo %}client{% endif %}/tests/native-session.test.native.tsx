@@ -114,13 +114,19 @@ beforeEach(() => {
 it("signs in from the secure store after the server confirms the session", async () => {
   storeToken(TOKEN_A);
   mockFetch(() =>
-    respond(200, { user_id: "google:pat-sub", email: "pat@example.com", expires_at: "2027-01-18T00:00:00Z" }),
+    respond(200, {
+      user_id: "google:pat-sub",
+      email: "pat@example.com",
+      expires_at: "2027-01-18T00:00:00Z",
+      subject_kind: "google",
+    }),
   );
   await mount();
 
   await waitFor(() => expect(session.status).toBe("signed_in"));
   expect(session.email).toBe("pat@example.com");
   expect(session.userId).toBe("google:pat-sub");
+  expect(session.subjectKind).toBe("google");
   expect(calls[0]?.url).toBe(`${ORIGIN}/auth/mobile/session`);
   expect(bearerOf(calls[0]!)).toBe(`Bearer ${TOKEN_A}`);
   expect(calls[0]?.init.credentials).toBe("omit");
@@ -134,6 +140,30 @@ it("clears the store when the server says the session ended", async () => {
   await waitFor(() => expect(session.status).toBe("signed_out"));
   expect(storedToken()).toBeNull();
   expect(session.userId).toBeUndefined();
+  expect(session.subjectKind).toBeUndefined();
+});
+
+it("reports a customer session's kind, and no kind for an unknown value", async () => {
+  storeToken(TOKEN_A);
+  const kinds = ["customer", "admin"];
+  mockFetch(() =>
+    respond(200, {
+      user_id: "customer:3f2a",
+      email: "c@example.com",
+      expires_at: "2027-01-18T00:00:00Z",
+      subject_kind: kinds.shift(),
+    }),
+  );
+  await mount();
+  await waitFor(() => expect(session.status).toBe("signed_in"));
+  expect(session.userId).toBe("customer:3f2a");
+  expect(session.subjectKind).toBe("customer");
+
+  await act(async () => {
+    await session.refresh();
+  });
+  expect(session.status).toBe("signed_in");
+  expect(session.subjectKind).toBeUndefined();
 });
 
 it("does not let a session check that started before sign-out restore the session", async () => {
@@ -499,6 +529,43 @@ it("shows not configured when the code exchange returns 503", async () => {
     await expect(session.signIn("/home")).rejects.toMatchObject({ code: "not_configured" });
   });
   expect(session.status).toBe("not_configured");
+});
+
+// The app's customer check failed for a moment. That is not missing setup.
+it("keeps the credential and offers a retry when the customer check is unavailable", async () => {
+  storeToken(TOKEN_A);
+  let down = true;
+  mockFetch(() =>
+    down
+      ? respond(503, { detail: "customer_check_unavailable" })
+      : respond(200, { user_id: "customer:3f2a", email: "shopper@example.net", subject_kind: "customer" }),
+  );
+  await mount();
+
+  await waitFor(() => expect(session.status).toBe("error"));
+  expect(storedToken()).toBe(TOKEN_A);
+
+  down = false;
+  await act(async () => {
+    await session.refresh();
+  });
+  expect(session.status).toBe("signed_in");
+  expect(session.subjectKind).toBe("customer");
+});
+
+it("lets sign-in run again when the customer check fails during the code exchange", async () => {
+  grantCode();
+  mockFetch((url) =>
+    url.endsWith("/auth/mobile/token") ? respond(503, { detail: "customer_check_unavailable" }) : respond(401, {}),
+  );
+  await mount();
+  await waitFor(() => expect(session.status).toBe("signed_out"));
+
+  await act(async () => {
+    await expect(session.signIn("/home")).rejects.toMatchObject({ code: "unreachable" });
+  });
+  expect(session.status).toBe("signed_out");
+  expect(storedToken()).toBeNull();
 });
 
 it("refuses a reply that ended on another origin", async () => {

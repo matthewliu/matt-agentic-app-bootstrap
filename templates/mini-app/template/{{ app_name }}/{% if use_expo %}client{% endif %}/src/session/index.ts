@@ -10,4 +10,5 @@ export {
   type Session,
   type SessionStatus,
   type SignInErrorCode,
+  type SubjectKind,
 } from "./types";

@@ -240,9 +240,11 @@ def test_client_scheme_check_accepts_digit_leading_parts(expo_app):
     assert re.fullmatch(_client_scheme_pattern(expo_app), "com.example.123-notes")
 
 
-@pytest.mark.parametrize(("fixture", "head"), [("expo_app", "003"), ("backend_app", "002")])
+@pytest.mark.parametrize(("fixture", "head"), [("expo_app", "004"), ("backend_app", "002")])
 def test_migrations_have_one_head(request, fixture, head):
-    """Migration 003 (native sign-in) renders only for Expo and chains to 002.
+    """Migrations 003 (native sign-in) and 004 (customer subject kind) render only for Expo.
+
+    003 chains to 002, and 004 chains to 003.
 
     This repo does not install Alembic, so the IDs are read from the files.
     The generated Expo app also checks this with Alembic itself.

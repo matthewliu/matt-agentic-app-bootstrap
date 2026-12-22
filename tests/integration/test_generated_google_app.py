@@ -14,7 +14,7 @@ import pytest
 CASES = {
     "legacy-config": {"include_frontend": "false", "file_config": "false"},
     "file-config": {"include_frontend": "false", "file_config": "true"},
-    # The Expo backend: native sign-in, static web serving, and migration 003.
+    # The Expo backend: native sign-in, static web serving, and migrations 003 and 004.
     # Env config also covers the MOBILE_REDIRECT_URI settings branch.
     "expo-env-config": {
         "include_frontend": "true", "frontend_framework": "expo", "file_config": "false",

@@ -198,6 +198,11 @@ async def current_session(request: Request, claims: dict = Depends(auth.validate
     if claims["auth_method"] == "session":
         body["email"] = claims.get("email")
         body["csrf_token"] = request.session.get(auth.SESSION_CSRF)
+        # The kind of a person's session, as GET /auth/mobile/session reports it.
+        # A "customer" subject never acts as the operator. An app that adds
+        # customer accounts can let "customer" claims into this branch. Key
+        # callers do not get this field.
+        body["subject_kind"] = "customer" if claims["auth_method"] == "customer" else "google"
     return body
 
 

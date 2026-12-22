@@ -17,13 +17,21 @@ import {
   ApiError,
   isAppPath,
   safeNextPath,
+  subjectKindOf,
   type ApiRequest,
   type ApiStreamRequest,
   type Session,
   type SessionStatus,
+  type SubjectKind,
 } from "./types";
 
-type WebState = { status: SessionStatus; email?: string; userId?: string; csrfToken?: string };
+type WebState = {
+  status: SessionStatus;
+  email?: string;
+  userId?: string;
+  subjectKind?: SubjectKind;
+  csrfToken?: string;
+};
 
 const SAFE_METHODS = new Set(["GET", "HEAD", "OPTIONS"]);
 
@@ -45,6 +53,7 @@ export async function fetchWebSession(): Promise<WebState> {
         status: "signed_in",
         email: body.email,
         userId: typeof body.user_id === "string" ? body.user_id : undefined,
+        subjectKind: subjectKindOf(body.subject_kind),
         csrfToken: body.csrf_token,
       };
     }
@@ -172,8 +181,18 @@ export function SessionProvider({ children }: { children: ReactNode }) {
   );
 
   const value = useMemo<Session>(
-    () => ({ status: state.status, email: state.email, userId: state.userId, signIn, signOut, refresh, apiFetch, apiStream }),
-    [state.status, state.email, state.userId, signIn, signOut, refresh, apiFetch, apiStream],
+    () => ({
+      status: state.status,
+      email: state.email,
+      userId: state.userId,
+      subjectKind: state.subjectKind,
+      signIn,
+      signOut,
+      refresh,
+      apiFetch,
+      apiStream,
+    }),
+    [state.status, state.email, state.userId, state.subjectKind, signIn, signOut, refresh, apiFetch, apiStream],
   );
 
   return <SessionContext.Provider value={value}>{children}</SessionContext.Provider>;

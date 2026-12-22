@@ -3,7 +3,7 @@
 import datetime
 import uuid
 
-from sqlalchemy import DateTime, ForeignKey, {% if auth_provider == 'google' %}Integer, {% endif %}String, Text, func
+from sqlalchemy import {% if use_expo %}CheckConstraint, {% endif %}DateTime, ForeignKey, {% if auth_provider == 'google' %}Integer, {% endif %}String, Text, func
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, relationship
 
 
@@ -137,12 +137,21 @@ class MobileAuthCode(Base):
     """
 
     __tablename__ = "mobile_auth_codes"
+    __table_args__ = (
+        CheckConstraint(
+            "subject_kind IN ('google', 'customer')", name="ck_mobile_auth_codes_subject_kind"
+        ),
+    )
 
     code_hash: Mapped[str] = mapped_column(String(64), primary_key=True)
     challenge: Mapped[str] = mapped_column(String(43), nullable=False)
-    # The approver's user ID, `google:<sub>`, and email at approval time.
+    # The approver's user ID and email at approval time. For "google" the ID is
+    # `google:<sub>`. For "customer" it is the ID the app's customer function gave.
     actor: Mapped[str] = mapped_column(String(300), nullable=False)
     email: Mapped[str] = mapped_column(String(320), nullable=False)
+    # "google" (the allowlist applies) or "customer" (the app's function applies).
+    # No default: the code that writes a row must choose.
+    subject_kind: Mapped[str] = mapped_column(String(16), nullable=False)
     expires_at: Mapped[datetime.datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, index=True
     )
@@ -157,10 +166,17 @@ class MobileSession(Base):
     """
 
     __tablename__ = "mobile_sessions"
+    __table_args__ = (
+        CheckConstraint(
+            "subject_kind IN ('google', 'customer')", name="ck_mobile_sessions_subject_kind"
+        ),
+    )
 
     token_hash: Mapped[str] = mapped_column(String(64), primary_key=True)
     actor: Mapped[str] = mapped_column(String(300), nullable=False, index=True)
     email: Mapped[str] = mapped_column(String(320), nullable=False)
+    # Copied from the code. See MobileAuthCode.subject_kind.
+    subject_kind: Mapped[str] = mapped_column(String(16), nullable=False)
     created_at: Mapped[datetime.datetime] = mapped_column(DateTime(timezone=True), nullable=False)
     last_used_at: Mapped[datetime.datetime] = mapped_column(
         DateTime(timezone=True), nullable=False

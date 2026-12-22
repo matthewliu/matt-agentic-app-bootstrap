@@ -21,14 +21,56 @@ Rules for the credential:
   (per-route opt-in). Every other route refuses it with 403
   `native_route_not_allowed`, also under /api. It never acts as a browser
   session or an agent key.
-* The allowlist is checked on every request. A request from a removed email
-  revokes the session.
+* A Google session checks the allowlist on every request. A request from a
+  removed email revokes the session.
+
+Customer sign-in (optional). An app that adds its own customer accounts can
+let those customers sign in on the phone. At startup it sets two async
+functions on `app.state`:
+
+* `mobile_customer_session(request) -> MobileSubject | None`: the customer
+  signed in to this browser, or None. The sign-in page asks it only when the
+  browser has no Google session.
+* `mobile_customer_active(db, actor) -> bool`: whether that customer may
+  still use the app. It is asked at code exchange and on every request, in
+  place of the allowlist. Only `True` allows the request.
+
+Rules for the two functions:
+
+* The customer browser session must live in the signed session cookie
+  (`request.session`), with a CSRF token under `SESSION_CSRF`. The consent
+  form posts that token. Replace the token each time the signed-in customer
+  changes.
+* `mobile_customer_session` must return the customer whenever
+  `GET /auth/session` reports a signed-in customer. If it does not, a
+  signed-out redirect to `/login` and the login screen's return to this page
+  can repeat without end.
+* `actor` must be `customer:<id>` with a non-empty id, and `email` must not
+  be empty. Any other result refuses sign-in with 503.
+* `mobile_customer_active` may read with `db`, the request's own session. It
+  must not commit, roll back, or close it.
+* A function that raises or takes longer than `HOOK_TIMEOUT_SECONDS` refuses
+  the request with 503 `customer_check_unavailable`. A result that comes
+  after the time limit is refused too.
+
+Each code and session records its `subject_kind`: "google" or "customer". A
+"google" session always uses the allowlist. A "customer" session never uses
+the allowlist, so removing an email does not end it: the app's
+`mobile_customer_active` must return False. Its claims say
+`auth_method: "customer"`, so operator-only checks refuse it. A customer actor
+must start with `customer:`, so it never matches a host user ID
+(`google:<sub>`), by which the API routes key data. Without
+`mobile_customer_active`, a "customer" code or session is refused with 503
+`customer_check_unavailable`, as in an outage. The session is kept. Only a
+False answer from the function revokes it.
 """
 
+import asyncio
 import base64
 import hashlib
 import re
 import secrets
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 {% if use_file_config %}from typing import ClassVar
@@ -94,11 +136,33 @@ NATIVE_APP_OPERATIONS = frozenset(
 mobile_settings = MobileSettings()
 
 
+SUBJECT_GOOGLE = "google"
+SUBJECT_CUSTOMER = "customer"
+# Every customer actor must start with this. Host user IDs start with
+# `google:`, and API routes key data by user ID, so a customer can never act
+# on data that belongs to a host user or to another kind of sign-in.
+CUSTOMER_ACTOR_PREFIX = "customer:"
+# The longest time a customer function may take before the request is refused.
+HOOK_TIMEOUT_SECONDS = 5.0
+
+
+@dataclass(frozen=True)
+class MobileSubject:
+    """A customer signed in to the browser. `actor` is the user ID the app's routes use."""
+
+    actor: str
+    email: str
+
+
+CustomerActive = Callable[[AsyncSession, str], Awaitable[bool]]
+
+
 @dataclass(frozen=True)
 class NativeSession:
     actor: str
     email: str
     expires_at: datetime
+    subject_kind: str
 
 
 def _log(*, sub: str | None, decision: str) -> None:
@@ -169,11 +233,100 @@ def _route_opted_in(request: Request) -> bool:
 
 
 # ---------------------------------------------------------------------------
+# Customer functions
+# ---------------------------------------------------------------------------
+
+
+def _check_failed(name: str) -> HTTPException:
+    # The error text can hold customer data, so only the function's name is logged.
+    _log(sub=None, decision=f"503:{name}_failed")
+    return HTTPException(503, "customer_check_unavailable")
+
+
+async def _call(name: str, function: Callable, *args):
+    """Run an app's customer function. Any failure refuses the request (fail closed)."""
+    loop = asyncio.get_running_loop()
+    deadline = loop.time() + HOOK_TIMEOUT_SECONDS
+    try:
+        result = await asyncio.wait_for(function(*args), HOOK_TIMEOUT_SECONDS)
+    except Exception:
+        # TimeoutError, an HTTPException from the function, or any other error.
+        raise _check_failed(name) from None
+    if loop.time() >= deadline:
+        # wait_for returns a value that a function gives back after it was
+        # cancelled. A late answer is refused like a timeout.
+        raise _check_failed(name)
+    return result
+
+
+def is_customer_actor(actor: object) -> bool:
+    """True for `customer:<id>` with a non-blank id. Host user IDs never match."""
+    return (
+        isinstance(actor, str)
+        and actor.startswith(CUSTOMER_ACTOR_PREFIX)
+        and bool(actor[len(CUSTOMER_ACTOR_PREFIX):].strip())
+    )
+
+
+async def customer_subject(request: Request) -> MobileSubject | None:
+    """The customer signed in to this browser, from the app's function, or None."""
+    function = getattr(request.app.state, "mobile_customer_session", None)
+    if function is None:
+        return None
+    subject = await _call("mobile_customer_session", function, request)
+    if subject is None:
+        return None
+    if not (
+        isinstance(subject, MobileSubject)
+        and is_customer_actor(subject.actor)
+        and isinstance(subject.email, str) and subject.email.strip()
+    ):
+        _log(sub=None, decision="503:mobile_customer_session_invalid")
+        raise HTTPException(503, "customer_check_unavailable")
+    return subject
+
+
+def customer_active(request: Request) -> CustomerActive | None:
+    """The app's check that a customer may still use the app, or None."""
+    return getattr(request.app.state, "mobile_customer_active", None)
+
+
+async def _subject_allowed(
+    db: AsyncSession,
+    kind: str,
+    actor: str,
+    email: str,
+    *,
+    allowed_emails: frozenset[str],
+    active: CustomerActive | None,
+) -> bool:
+    """Google sessions use the allowlist. Customer sessions use only the app's check."""
+    if kind == SUBJECT_GOOGLE:
+        return email in allowed_emails
+    if kind != SUBJECT_CUSTOMER or not is_customer_actor(actor):
+        # Sign-in already refuses such an actor, so this row means a bug.
+        return False
+    if active is None:
+        # The app did not register its check, for example after a bad deploy.
+        # Refuse like an outage and keep the session: only a False answer
+        # from the app's check revokes it.
+        _log(sub=None, decision="503:mobile_customer_active_missing")
+        raise HTTPException(503, "customer_check_unavailable")
+    return await _call("mobile_customer_active", active, db, actor) is True
+
+
+# ---------------------------------------------------------------------------
 # Codes
 # ---------------------------------------------------------------------------
 
 
-async def issue_code(db: AsyncSession, *, challenge: str, actor: str, email: str) -> str:
+async def issue_code(
+    db: AsyncSession, *, challenge: str, actor: str, email: str, subject_kind: str
+) -> str:
+    if subject_kind not in {SUBJECT_GOOGLE, SUBJECT_CUSTOMER}:
+        raise ValueError(f"unknown subject_kind {subject_kind!r}")
+    if subject_kind == SUBJECT_CUSTOMER and not is_customer_actor(actor):
+        raise ValueError("a customer code needs a customer: actor")
     if len(actor) > 300 or len(email) > 320:
         raise HTTPException(403, "mobile_account_not_supported")
     code = secrets.token_urlsafe(32)
@@ -192,6 +345,7 @@ async def issue_code(db: AsyncSession, *, challenge: str, actor: str, email: str
             challenge=challenge,
             actor=actor,
             email=email,
+            subject_kind=subject_kind,
             expires_at=now + CODE_TTL,
         )
     )
@@ -200,7 +354,12 @@ async def issue_code(db: AsyncSession, *, challenge: str, actor: str, email: str
 
 
 async def exchange_code(
-    db: AsyncSession, *, code: str, verifier: str, allowed_emails: frozenset[str]
+    db: AsyncSession,
+    *,
+    code: str,
+    verifier: str,
+    allowed_emails: frozenset[str],
+    active: CustomerActive | None = None,
 ) -> str:
     """Trade a code and its PKCE verifier for a new credential. Each code works once."""
     if not CODE_PATTERN.fullmatch(code) or not VERIFIER_PATTERN.fullmatch(verifier):
@@ -213,14 +372,31 @@ async def exchange_code(
             MobileAuthCode.challenge == _challenge(verifier),
             MobileAuthCode.expires_at > now,
         )
-        .returning(MobileAuthCode.actor, MobileAuthCode.email)
+        .returning(MobileAuthCode.actor, MobileAuthCode.email, MobileAuthCode.subject_kind)
     )
     grant = result.one_or_none()
     if grant is None:
         raise HTTPException(400, "invalid_mobile_grant")
-    if grant.email not in allowed_emails:
-        # The code is used up even if the allowlist admits the email again later.
+    if grant.subject_kind == SUBJECT_CUSTOMER:
+        # Use up a customer code before the app's customer check runs in `db`.
+        # A failed or cancelled query there cannot then roll back the delete,
+        # and a failed check leaves no work to commit. The app must start
+        # sign-in again. A Google code commits with its session below.
         await db.commit()
+    allowed = await _subject_allowed(
+        db,
+        grant.subject_kind,
+        grant.actor,
+        grant.email,
+        allowed_emails=allowed_emails,
+        active=active,
+    )
+    if not allowed:
+        # The code is used up even if the allowlist admits the email again later.
+        # A customer code is already committed. The customer check may have left
+        # `db` unusable, so commit only the Google delete here.
+        if grant.subject_kind == SUBJECT_GOOGLE:
+            await db.commit()
         raise HTTPException(403, "not_allowed")
 
     token = TOKEN_PREFIX + secrets.token_urlsafe(32)
@@ -229,13 +405,15 @@ async def exchange_code(
             token_hash=_digest(token),
             actor=grant.actor,
             email=grant.email,
+            subject_kind=grant.subject_kind,
             created_at=now,
             last_used_at=now,
             expires_at=now + SESSION_IDLE,
         )
     )
-    # The code delete and the session insert commit together. Two exchanges of
-    # one code cannot both delete it.
+    # A Google code delete and its session insert commit together. A customer
+    # code was committed earlier. Either way, two exchanges of one code cannot
+    # both delete it.
     await db.commit()
     _log(sub=grant.actor, decision="200:native_session_issued")
     telemetry.publish_authenticated_actor(grant.actor, "mobile", email=grant.email)
@@ -293,8 +471,10 @@ async def extend(
 class RevokedSession:
     actor: str
     email: str
-    # The session was usable until this sign-out: not expired, under the
-    # 90-day cap, and its email still allowed.
+    # A Google session that was usable until this sign-out: not expired,
+    # under the 90-day cap, and its email still allowed. Always False for a
+    # customer session: sign-out does not call the app's customer check, so
+    # it cannot know whether the customer was still active.
     was_valid: bool
 
 
@@ -308,6 +488,7 @@ async def _revoke_hash(
         .returning(
             MobileSession.actor,
             MobileSession.email,
+            MobileSession.subject_kind,
             MobileSession.created_at,
             MobileSession.expires_at,
         )
@@ -320,13 +501,18 @@ async def _revoke_hash(
     was_valid = (
         as_utc(row.expires_at) > now
         and now < as_utc(row.created_at) + SESSION_CAP
+        and row.subject_kind == SUBJECT_GOOGLE
         and row.email in allowed_emails
     )
     return RevokedSession(actor=row.actor, email=row.email, was_valid=was_valid)
 
 
 async def use_session(
-    db: AsyncSession, authorization: str, *, allowed_emails: frozenset[str]
+    db: AsyncSession,
+    authorization: str,
+    *,
+    allowed_emails: frozenset[str],
+    active: CustomerActive | None = None,
 ) -> NativeSession:
     """Check a native credential and count the request as use. Raises on failure."""
     token_hash = _token_hash(authorization)
@@ -336,6 +522,7 @@ async def use_session(
             select(
                 MobileSession.actor,
                 MobileSession.email,
+                MobileSession.subject_kind,
                 MobileSession.created_at,
                 MobileSession.last_used_at,
                 MobileSession.expires_at,
@@ -347,8 +534,11 @@ async def use_session(
     expires_at = as_utc(row.expires_at)
     if expires_at <= now or now >= as_utc(row.created_at) + SESSION_CAP:
         raise HTTPException(401, "invalid_native_session")
-    # Rechecked on every request, so removing an email ends that access at once.
-    if row.email not in allowed_emails:
+    # Rechecked on every request, so removing an email or disabling a customer
+    # ends that access at once. A failed customer check (503) does not revoke.
+    if not await _subject_allowed(
+        db, row.subject_kind, row.actor, row.email, allowed_emails=allowed_emails, active=active
+    ):
         await _revoke_hash(db, token_hash, now, allowed_emails=allowed_emails)
         raise HTTPException(403, "not_allowed")
     if now - as_utc(row.last_used_at) >= EXTEND_INTERVAL:
@@ -357,7 +547,9 @@ async def use_session(
             # Revoked (sign-out or allowlist check) or expired while this request ran.
             raise HTTPException(401, "invalid_native_session")
         expires_at = extended
-    return NativeSession(actor=row.actor, email=row.email, expires_at=expires_at)
+    return NativeSession(
+        actor=row.actor, email=row.email, expires_at=expires_at, subject_kind=row.subject_kind
+    )
 
 
 async def native_claims(
@@ -369,7 +561,9 @@ async def native_claims(
         redirect_uri()
         if not _route_opted_in(request):
             raise HTTPException(403, "native_route_not_allowed")
-        session = await use_session(db, authorization, allowed_emails=allowed_emails)
+        session = await use_session(
+            db, authorization, allowed_emails=allowed_emails, active=customer_active(request)
+        )
         actor = session.actor
     except HTTPException as error:
         _log(sub=actor, decision=f"{error.status_code}:{error.detail}")
@@ -378,7 +572,8 @@ async def native_claims(
     return {
         "sub": session.actor,
         "email": session.email,
-        "auth_method": "native",
+        # A customer is never the operator. Operator-only checks read this value.
+        "auth_method": "customer" if session.subject_kind == SUBJECT_CUSTOMER else "native",
         "scopes": ["read", "write"],
         "scope": "read write",
     }

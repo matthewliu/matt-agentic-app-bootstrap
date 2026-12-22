@@ -27,13 +27,16 @@ import { clearStoredSession, readStoredSession, writeStoredSession } from "./nat
 import { DEFAULT_STREAM_ACCEPT, streamText } from "./stream";
 import {
   ApiError,
+  CUSTOMER_CHECK_UNAVAILABLE,
   isAppPath,
   safeNextPath,
   SignInError,
+  subjectKindOf,
   type ApiRequest,
   type ApiStreamRequest,
   type Session,
   type SessionStatus,
+  type SubjectKind,
 } from "./types";
 
 const REQUEST_TIMEOUT_MS = 15_000;
@@ -153,7 +156,12 @@ function revokeQuietly(origin: string, token: string) {
   }).catch(() => {});
 }
 
-type NativeState = { status: SessionStatus; email?: string; userId?: string };
+type NativeState = {
+  status: SessionStatus;
+  email?: string;
+  userId?: string;
+  subjectKind?: SubjectKind;
+};
 
 export function SessionProvider({ children }: { children: ReactNode }) {
   const { config, error: configError } = useMemo(() => loadConfig(), []);
@@ -236,13 +244,18 @@ export function SessionProvider({ children }: { children: ReactNode }) {
           status: "signed_in",
           email: typeof body?.email === "string" ? body.email : undefined,
           userId: typeof body?.user_id === "string" ? body.user_id : undefined,
+          subjectKind: subjectKindOf(body?.subject_kind),
         });
       } else if (response.status === 401) {
         await endIfCurrent(epoch, token, "signed_out");
       } else if (response.status === 403 && (await detailOf(response)) === "not_allowed") {
         await endIfCurrent(epoch, token, "not_allowed");
-      } else if (isCurrent(epoch, token)) {
-        setState({ status: response.status === 503 ? "not_configured" : "error" });
+      } else {
+        // A 503 is missing setup, except a failed customer check: that one is
+        // temporary, so keep the credential and offer Try again.
+        const notConfigured =
+          response.status === 503 && (await detailOf(response)) !== CUSTOMER_CHECK_UNAVAILABLE;
+        if (isCurrent(epoch, token)) setState({ status: notConfigured ? "not_configured" : "error" });
       }
     } catch {
       // Offline: keep the credential and try again when the app comes back.
@@ -280,6 +293,10 @@ export function SessionProvider({ children }: { children: ReactNode }) {
             throw new SignInError("unreachable", "Could not reach the app server.");
           }
           if (response.status === 503) {
+            if ((await detailOf(response)) === CUSTOMER_CHECK_UNAVAILABLE) {
+              // Temporary. The code is used up, so the person signs in again.
+              throw new SignInError("unreachable", "The app server could not check this account.");
+            }
             setState({ status: "not_configured" });
             throw new SignInError("not_configured", "Sign-in is not set up on the app server.");
           }
@@ -407,8 +424,18 @@ export function SessionProvider({ children }: { children: ReactNode }) {
   );
 
   const value = useMemo<Session>(
-    () => ({ status: state.status, email: state.email, userId: state.userId, signIn, signOut, refresh, apiFetch, apiStream }),
-    [state.status, state.email, state.userId, signIn, signOut, refresh, apiFetch, apiStream],
+    () => ({
+      status: state.status,
+      email: state.email,
+      userId: state.userId,
+      subjectKind: state.subjectKind,
+      signIn,
+      signOut,
+      refresh,
+      apiFetch,
+      apiStream,
+    }),
+    [state.status, state.email, state.userId, state.subjectKind, signIn, signOut, refresh, apiFetch, apiStream],
   );
 
   return <SessionContext.Provider value={value}>{children}</SessionContext.Provider>;

@@ -6,8 +6,8 @@
 
 import { Redirect, useLocalSearchParams } from "expo-router";
 import type { Metadata } from "expo-router/server";
-import { useState } from "react";
-import { Image, View } from "react-native";
+import { useEffect, useState } from "react";
+import { Image, Platform, View } from "react-native";
 
 import { usePageView } from "@/analytics/page-view";
 import { APP_NAME } from "@/app-info";
@@ -15,6 +15,7 @@ import { Button } from "@/components/button";
 import { Page } from "@/components/page";
 import { Text } from "@/components/text";
 import { safeNextPath, SignInError, useSession, type SessionStatus } from "@/session";
+import { isServerPath, openServerPage } from "@/session/server-page";
 
 const TITLE = `Sign in · ${APP_NAME}`;
 
@@ -58,7 +59,12 @@ export default function Login() {
   const [failure, setFailure] = useState<string | undefined>();
   const next = safeNextPath(typeof params.next === "string" ? params.next : undefined);
 
-  if (status === "signed_in") return <Redirect href={next as never} />;
+  if (status === "signed_in") {
+    // The backend can send a browser here with a server page as `next`, such
+    // as the phone sign-in confirmation. The router cannot open that page.
+    if (Platform.OS === "web" && isServerPath(next)) return <ServerPage path={next} />;
+    return <Redirect href={next as never} />;
+  }
 
   const message = messageFor(failure ?? (typeof params.error === "string" ? params.error : undefined), status);
 
@@ -105,4 +111,9 @@ export default function Login() {
       <Text variant="small">Use a Google account approved by the app operator.</Text>
     </Page>
   );
+}
+
+function ServerPage({ path }: { path: string }) {
+  useEffect(() => openServerPage(path), [path]);
+  return null;
 }
