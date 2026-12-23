@@ -16,7 +16,7 @@ The catalog is private, and access is by invitation. Ask the person who invited 
 
 | Goal | What to install or set up |
 | --- | --- |
-| Run a local preview | Install Git and Python 3.12 or newer. Use Docker for local Postgres. Add Node.js and pnpm for the frontend. Add Xcode or Android Studio only to run the phone app. Start with the [local quick start](#quick-start-on-your-computer). |
+| Run a local preview | Install Git, Python 3.12 or newer, and uv 0.13.0 or newer. Use Docker for local Postgres. Add Node.js and pnpm for the frontend. Add Xcode or Android Studio only to run the phone app. Start with the [local quick start](#quick-start-on-your-computer). |
 | Host on Render | Create GitHub and Render accounts. Install and sign in to both CLIs if you use the hosted Bootstrap command. Then review and apply the Blueprint in Render. See [Render setup](#create-an-app-with-github-and-render). |
 | Enable Google sign-in | After Render gives you the app URL, create a Google OAuth client for that URL. See [Google sign-in](#set-up-google-sign-in). |
 | Enable web analytics | For a new Umami instance, we recommend [hosting it in its own Render project](docs/umami-setup.md#host-umami-on-render). You can try it on Render's free plans. Free Render Postgres expires after 30 days. Set a website ID to enable the app's built-in tracker. |
@@ -30,11 +30,11 @@ Give this repo link to a coding agent with terminal access on your computer. Pas
 ### Local bootstrap steps for coding agents
 
 1. Confirm the app name and the parent folder. Use a name like `my-first-app`. Check that the target folder is unused. Ask for a different name or folder if the target already exists.
-2. Check Git and Python before you install Bootstrap. Check Docker Compose and confirm Docker is running before you start Postgres. Check Node.js and pnpm if you will start the frontend. Use the [tool guide](docs/beginner-guide.md#install-the-tools) for missing tools.
+2. Check Git, Python, and uv before you install Bootstrap. Check Docker Compose and confirm Docker is running before you start Postgres. Check Node.js and pnpm if you will start the frontend. Use the [tool guide](docs/beginner-guide.md#install-the-tools) for missing tools.
 3. Install Bootstrap with [Install once](#install-once). Clone the repo URL the user gave you, or use their existing checkout. Run the following command from that folder. Replace the example name and parent folder with the user's choices.
 
    ```bash
-   .venv/bin/agentic-app-bootstrap --json create-app my-first-app \
+   uv run agentic-app-bootstrap --json create-app my-first-app \
      --scaffolded-by agent --no-github --no-deploy --output-dir "$HOME/Apps"
    ```
 
@@ -45,7 +45,7 @@ The local command skips GitHub and hosting. The preview works before Google sign
 
 ## Quick start on your computer
 
-Use Git and Python 3.12 or newer to create the scaffold. Start Docker to run Postgres. Install Node.js 26 LTS and pnpm 10 if you want the frontend. `create-app` uses pnpm 10 to write the app's `pnpm-lock.yaml`, so an app with the frontend needs it when you create the app. On Windows, run these commands in [WSL](https://learn.microsoft.com/windows/wsl/install). The [beginner guide](docs/beginner-guide.md#install-the-tools) has setup steps.
+Use Git, Python 3.12 or newer, and [uv](https://docs.astral.sh/uv/) 0.13.0 or newer to create the scaffold. uv is a Python package manager. `create-app` uses uv to write the app's `uv.lock`, the file that records the exact version of each Python package. Install uv with `brew install uv` or `curl -LsSf https://astral.sh/uv/install.sh | sh` ([uv installation guide](https://docs.astral.sh/uv/getting-started/installation/)). Start Docker to run Postgres. Install Node.js 26 LTS and pnpm 10 if you want the frontend. `create-app` uses pnpm 10 to write the app's `pnpm-lock.yaml`, so an app with the frontend needs it when you create the app. On Windows, run these commands in [WSL](https://learn.microsoft.com/windows/wsl/install). The [beginner guide](docs/beginner-guide.md#install-the-tools) has setup steps.
 
 New apps use Python 3.15 in Docker and CI, FastAPI 0.168.3 or newer, and Postgres 19 for local development and new Render databases. Use Python 3.15 for the local app if available. The package still accepts Python 3.12 or newer.
 
@@ -55,23 +55,19 @@ New apps use Python 3.15 in Docker and CI, FastAPI 0.168.3 or newer, and Postgre
 mkdir -p ~/Apps && cd ~/Apps
 git clone https://github.com/matthewliu/matt-agentic-app-bootstrap.git agentic-app-bootstrap
 cd agentic-app-bootstrap
-python3 -m venv .venv
-.venv/bin/pip install -e .
+uv sync
 ```
 
-If you installed the old `agentic-core` package, pull the new code. Run these commands in the bootstrap folder. The new package installs both the `agentic-app-bootstrap` command and the `agentic-core` alias.
+`uv sync` makes the `.venv` folder and installs the exact package versions in `uv.lock`. If your computer has no Python 3.12 or newer, uv downloads one. `uv run <command>` runs a command from `.venv`.
 
-```bash
-.venv/bin/pip uninstall -y agentic-core
-.venv/bin/pip install -e .
-```
+Without uv, `python3 -m venv .venv && .venv/bin/pip install -e .` still installs Bootstrap. It does not use `uv.lock`. `create-app` still needs uv to make new apps.
 
-If `python3` points to an older version, use `python3.15` or run `uv venv --python 3.15 --seed .venv`.
+If you installed the old `agentic-core` package, pull the new code and run `uv sync` in the bootstrap folder. `uv sync` removes the old package. The new package installs both the `agentic-app-bootstrap` command and the `agentic-core` alias.
 
 ### Create an app
 
 ```bash
-.venv/bin/agentic-app-bootstrap create-app my-first-app --no-github --no-deploy
+uv run agentic-app-bootstrap create-app my-first-app --no-github --no-deploy
 ```
 
 The command writes the scaffold to `~/Apps/my-first-app` and skips GitHub and Render calls. Add `--no-frontend` if you only need the API, CLI, and MCP server.
@@ -80,13 +76,14 @@ The command writes the scaffold to `~/Apps/my-first-app` and skips GitHub and Re
 
 ```bash
 cd ../my-first-app
-python3 -m venv .venv
-.venv/bin/pip install -e '.[dev]'
+uv sync --extra dev
 test -f .env || cp .env.example .env
 docker compose up -d --wait db
-.venv/bin/my-first-app-migrate
-.venv/bin/uvicorn app.main:app --reload --no-access-log
+uv run my-first-app-migrate
+uv run uvicorn app.main:app --reload --no-access-log
 ```
+
+`uv sync --extra dev` installs the app and its test tools from the app's `uv.lock`.
 
 If port 5432 is in use, choose another host port in `compose.yaml` and set the same port in `DATABASE_URL` in `.env`.
 
@@ -104,7 +101,7 @@ To run the iOS or Android app, follow "Run the iOS or Android app" in the genera
 
 ![Run an app on your computer: the browser and the iOS simulator or Android emulator both use the Expo dev server on port 8081, which forwards /api and /auth to FastAPI on port 8000; FastAPI uses Postgres in Docker on port 5432 and reads settings from the .env file.](docs/diagrams/local-dev-setup-expo.svg)
 
-Run `.venv/bin/pytest` from the generated app folder to test the backend. Run `pnpm test:client` to test the frontend on the web, iOS, and Android. The generated app's README has the commands for your app.
+Run `uv run pytest` from the generated app folder to test the backend. Run `pnpm test:client` to test the frontend on the web, iOS, and Android. The generated app's README has the commands for your app.
 
 Once the web starter runs, [set up your design workflow](#change-how-an-app-looks).
 
@@ -125,16 +122,19 @@ Choose a new app name. Run the command from the Bootstrap checkout.
 
 ```bash
 cd ~/Apps/agentic-app-bootstrap
-.venv/bin/agentic-app-bootstrap create-app my-app --description "What the app does"
+uv run agentic-app-bootstrap create-app my-app --description "What the app does"
 ```
 
 ![What create-app does: agentic-app-bootstrap runs preflight, fills the template, validates render.yaml, creates the GitHub repo, and prints the result; then you apply the Blueprint, which creates paid resources, set the Google settings, and sign in.](docs/diagrams/create-app-flow.svg)
 
-1. The command checks your GitHub and Render logins.
+1. The command checks your GitHub and Render logins and your uv version. For an app with the frontend, it also checks pnpm.
 2. It creates the app folder and `render.yaml`.
-3. It asks Render to validate `render.yaml`.
-4. It creates a private GitHub repo and pushes the code. To use an organization, run `GITHUB_USER=my-org .venv/bin/agentic-app-bootstrap create-app my-app --description "..."`.
-5. It prints a link to set up the Blueprint in Render.
+3. It runs `uv lock` to write `uv.lock`. For an app with the frontend, it also writes `pnpm-lock.yaml`.
+4. It asks Render to validate `render.yaml`.
+5. It creates a private GitHub repo and pushes the code. To use an organization, run `GITHUB_USER=my-org uv run agentic-app-bootstrap create-app my-app --description "..."`.
+6. It prints a link to set up the Blueprint in Render.
+
+If a lock step fails, the command creates nothing on GitHub. Usually the network or the package index failed. Run the same command again with `--resume`.
 
 ### Start the first deploy in Render
 
@@ -229,7 +229,7 @@ FastAPI apps include `/llms.txt` and `/llms-openapi.json`. Both return 404 until
 
 Each app with a FastAPI backend has its own CLI (`my-app`) and MCP server (`my-app-mcp`). Both call the app's API with an **agent key** tied to one person. A key has read access by default.
 
-1. In the app folder, run `.venv/bin/my-app login --api-url https://my-app.onrender.com` after Google sign-in is set up. Add `--write` to ask for write access.
+1. In the app folder, run `uv run my-app login --api-url https://my-app.onrender.com` after Google sign-in is set up. Add `--write` to ask for write access.
 2. Open the approval page that the CLI shows. Sign in with Google. Type the code shown in your terminal. Click **Approve**.
 3. The CLI saves the key in `~/.config/my-app/` by default. The MCP server reads the same config.
 
@@ -237,7 +237,7 @@ The API checks the key's scope. The MCP server exposes read tools by default. To
 
 `my-app keys list` shows your keys. `my-app logout` revokes the key on the server and removes it from this computer. Use `/auth/cli/keys/manage` to list and revoke keys in the browser.
 
-For a machine that cannot use browser approval, the operator can make a key by hand. Run `.venv/bin/python -m app.auth.agent_keys new --id my-laptop --actor <user_id> --out my-laptop.agent-key` in the app folder. Add the printed entry to `AGENT_CREDENTIALS` on the server. Point the CLI at the key file. See the [Google auth design guide](docs/google-auth-setup-guide.md#env-keys-the-break-glass-path).
+For a machine that cannot use browser approval, the operator can make a key by hand. Run `uv run python -m app.auth.agent_keys new --id my-laptop --actor <user_id> --out my-laptop.agent-key` in the app folder. Add the printed entry to `AGENT_CREDENTIALS` on the server. Point the CLI at the key file. See the [Google auth design guide](docs/google-auth-setup-guide.md#env-keys-the-break-glass-path).
 
 The "CLI and MCP Server" section of the generated README has the command to add the MCP server to Claude Code.
 
@@ -264,7 +264,7 @@ Railway hosting was removed on 2026-12-22. The git tag `railway-final` keeps the
 | `--resume` | Continue a partial run from `.bootstrap-state.json`. |
 | `--json` | Print one JSON result for agents and scripts. Put it before `create-app`. |
 
-Run `.venv/bin/agentic-app-bootstrap create-app --help` for every option.
+Run `uv run agentic-app-bootstrap create-app --help` for every option.
 
 ### Known limits
 
@@ -324,10 +324,12 @@ Keep keys out of Git, frontend code, logs, and agent chat. An agent can prepare 
 ## Work on `agentic-app-bootstrap` itself
 
 ```bash
-.venv/bin/pip install -e ".[dev]"
-.venv/bin/python -m pytest tests/ -x -q
-.venv/bin/ruff check .
+uv sync --extra dev
+uv run pytest tests/ -x -q
+uv run ruff check .
 ```
+
+After you change a dependency in `pyproject.toml`, run `uv lock` and commit `uv.lock`.
 
 - `agentic_app_bootstrap/`: the `agentic-app-bootstrap` command (Typer)
 - `templates/mini-app/`: the Copier template for new apps

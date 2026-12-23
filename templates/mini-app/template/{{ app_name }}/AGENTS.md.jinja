@@ -22,10 +22,10 @@ This file is the project guide for every coding agent. `CLAUDE.md` imports it, s
 {% endif %}
 ## Commands
 ```bash
-uvicorn app.main:app --reload --no-access-log      # Backend dev server
-pytest                              # Run tests
-ruff check .                        # Lint
-{% if include_db %}docker compose up -d db && {{ app_name }}-migrate  # Local Postgres, then alembic migrations (reads .env)
+uv sync --extra dev && uv run uvicorn app.main:app --reload --no-access-log  # Install from uv.lock (after each pull), then backend dev server
+uv run pytest && uv run ruff check .  # Tests, then lint
+uv lock                             # After any pyproject.toml dependency change; commit uv.lock. CI and Docker run `uv sync --locked`, which fails on a stale lock
+{% if include_db %}docker compose up -d db && uv run {{ app_name }}-migrate  # Local Postgres, then alembic migrations (reads .env)
 {% endif %}{% if use_expo %}pnpm web                            # Web dev server (Expo, :8081; sends /api and /auth to :8000)
 pnpm test:client && pnpm typecheck:client && pnpm lint:client  # Client tests (web, node, iOS, Android), type-check, lint (MUST pass)
 pnpm export:web && pnpm test:a11y   # Static web build, then axe, keyboard, and title checks

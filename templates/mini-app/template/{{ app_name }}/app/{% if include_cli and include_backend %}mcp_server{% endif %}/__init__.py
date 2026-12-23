@@ -11,7 +11,7 @@ def main() -> None:
         if exc.name and exc.name.split(".")[0] == "mcp":
             print(
                 "error (misconfigured): the MCP server needs the mcp extra; "
-                "run: pip install -e '.[mcp]'",
+                "run: uv sync --extra mcp",
                 file=sys.stderr,
             )
             raise SystemExit(5) from None

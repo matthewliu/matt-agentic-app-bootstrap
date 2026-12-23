@@ -159,7 +159,7 @@ class TestDataForwarding:
 
     def test_defaults_and_skip_tasks(self, tmp_path: Path):
         # We want non-interactive (defaults=True) and we don't want
-        # Copier's _tasks (venv + pip install + git init) to fire during
+        # Copier's _tasks (uv sync + git init) to fire during
         # tests/agent runs — the orchestrator handles those steps
         # separately and they wreck test isolation.
         with patch("agentic_app_bootstrap.bootstrap.template.run_copy") as mock_run:
@@ -171,7 +171,7 @@ class TestDataForwarding:
             )
             kwargs = mock_run.call_args.kwargs
             assert kwargs.get("defaults") is True
-            # skip_tasks is critical: _tasks in copier.yml runs npm/pip/git
+            # skip_tasks is critical: _tasks in copier.yml runs uv/git
             # which we don't want during scaffold.
             assert kwargs.get("skip_tasks") is True
 

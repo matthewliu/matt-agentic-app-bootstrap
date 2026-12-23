@@ -56,9 +56,10 @@ def test_clean_full_run_calls_each_provider_once_and_deletes_state(monkeypatch, 
     assert mocks["render_validate"].call_count == 1
     assert mocks["github"].call_count == 1
     assert mocks["github_push"].call_count == 1
+    assert mocks["uv_lock"].call_count == 1
 
     assert result["completed_steps"] == [
-        "template", "render_validate", "github", "git_commit",
+        "template", "uv_lock", "render_validate", "github", "git_commit",
     ]
     assert result["deploy_target"] == "render"
     assert result["railway"] is None

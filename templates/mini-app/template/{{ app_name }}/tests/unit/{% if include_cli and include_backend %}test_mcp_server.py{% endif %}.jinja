@@ -154,7 +154,7 @@ def test_missing_mcp_extra_is_explained(monkeypatch, capsys):
     with pytest.raises(SystemExit) as exc:
         launcher.main()
     assert exc.value.code == 5
-    assert "pip install -e '.[mcp]'" in capsys.readouterr().err
+    assert "uv sync --extra mcp" in capsys.readouterr().err
 
 
 class TestToolCalls:

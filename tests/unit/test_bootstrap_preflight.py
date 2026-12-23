@@ -71,11 +71,12 @@ def _all_good(monkeypatch, tmp_path):
 # ---------------------------------------------------------------------------
 
 
-def test_preflight_takes_only_github_deploy_and_frontend_arguments():
+def test_preflight_takes_only_github_deploy_frontend_and_uv_arguments():
     """Logto sign-in and Railway were removed: preflight checks the GitHub
-    and Render CLI logins, and pnpm for an app with the Expo client."""
+    and Render CLI logins, uv for the Python lock, and pnpm for an app with
+    the Expo client."""
     params = set(inspect.signature(preflight.run_preflight).parameters)
-    assert params == {"with_deploy", "with_github", "with_frontend", "timeout"}
+    assert params == {"with_deploy", "with_github", "with_frontend", "with_uv", "timeout"}
 
 
 def _pnpm_env(monkeypatch, *, which, version_proc=None, version_raises=None):

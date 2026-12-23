@@ -38,7 +38,7 @@ dependencies = [
 
 [project.optional-dependencies]
 {% if include_cli and include_backend %}# MCP server (app/mcp_server/). Kept out of the main deps so the deployed
-# web image, which installs `.` without extras, does not carry it.
+# web image, which runs `uv sync` without `--extra`, does not carry it.
 mcp = ["mcp>=2.3,<3"]
 {% endif %}dev = [
     "pytest>=8.0",
@@ -62,7 +62,8 @@ line-length = 100
 # Pin the rule set explicitly. Relying on ruff's DEFAULT selection couples this
 # app's CI to whatever ruff release `ruff>=0.5` resolves to: the defaults have
 # grown over time (0.16 added B/UP/BLE/RET/PLR/PIE), so a green build could go
-# red on an unrelated `pip install` with no code change. Name the rules instead.
+# red on an unrelated `uv lock --upgrade` with no code change. Name the rules
+# instead.
 [tool.ruff.lint]
 # `I` (import sorting) is deliberately absent: several modules build their
 # import block from Jinja conditionals, so the rendered order depends on

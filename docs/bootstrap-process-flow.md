@@ -4,14 +4,15 @@ This is the operator reference for the Python `agentic-app-bootstrap create-app`
 
 ## Render pipeline
 
-A run has six steps:
+A run has seven steps:
 
-1. Preflight: the `render` CLI is on `PATH`, `render whoami` succeeds, and `render workspace current` returns the active workspace. For an app with the Expo frontend, `pnpm --version` reports pnpm 10.
+1. Preflight: `uv --version` reports uv 0.13.0 or newer. The `render` CLI is on `PATH`, `render whoami` succeeds, and `render workspace current` returns the active workspace. For an app with the Expo frontend, `pnpm --version` reports pnpm 10.
 2. Template: Copier renders the app with `render.yaml` and Google sign-in (`auth_provider=google`).
-3. Lockfile (Expo frontend only): `pnpm install --lockfile-only` writes `pnpm-lock.yaml`. It installs no packages. The first commit holds the lockfile, so the first Render build and CI use `pnpm install --frozen-lockfile`. A failure stops the run before any GitHub change, with `PNPM_LOCKFILE_FAILED` and `retryable: true`.
-4. Validate: `render blueprints validate render.yaml -w <workspace-id> -o json` runs live. An invalid Blueprint stops the run before any GitHub change.
-5. GitHub (optional): the repo is created and `main` is pushed.
-6. Result: `render.status` is `awaiting_blueprint_apply`, `auth.status` is `not_configured`, and `render.blueprint_url` is the `https://render.com/deploy?repo=...` link when the run created the repo.
+3. Python lock (every app): `uv lock` writes `uv.lock`. It installs no packages. The first commit holds the lockfile, so the first Render build and CI use `uv sync --locked`. A failure stops the run before any GitHub change, with `UV_LOCKFILE_FAILED` and `retryable: true`. The checkpoint name is `uv_lock`.
+4. Lockfile (Expo frontend only): `pnpm install --lockfile-only` writes `pnpm-lock.yaml`. It installs no packages. The first commit holds the lockfile, so the first Render build and CI use `pnpm install --frozen-lockfile`. A failure stops the run before any GitHub change, with `PNPM_LOCKFILE_FAILED` and `retryable: true`.
+5. Validate: `render blueprints validate render.yaml -w <workspace-id> -o json` runs live. An invalid Blueprint stops the run before any GitHub change.
+6. GitHub (optional): the repo is created and `main` is pushed.
+7. Result: `render.status` is `awaiting_blueprint_apply`, `auth.status` is `not_configured`, and `render.blueprint_url` is the `https://render.com/deploy?repo=...` link when the run created the repo.
 
 The operator applies the Blueprint from that link or from New > Blueprint in the Render dashboard. That click creates the billable resources. If no deploy starts, start one manual deploy. See the [README](../README.md#create-an-app-with-github-and-render) for cost. To turn on sign-in, follow the generated app's README, section "Google sign-in", and [google-auth-setup-guide.md](google-auth-setup-guide.md).
 
@@ -24,7 +25,7 @@ For command examples, see the [README](../README.md#useful-options). Run `agenti
 Run the CLI from `agentic-app-bootstrap`. The CLI runs each folder-scoped command in the new app folder.
 
 ```bash
-.venv/bin/agentic-app-bootstrap create-app my-sample-app \
+uv run agentic-app-bootstrap create-app my-sample-app \
   --description "Sample app"
 ```
 
@@ -53,7 +54,7 @@ Flags and resume checkpoints can omit lines for work that is intentionally skipp
 The CLI-level regression test invokes the Typer command, makes the orchestrator emit representative progress events, and asserts that they appear before the final `Scaffolded ...` summary:
 
 ```bash
-.venv/bin/python -m pytest \
+uv run pytest \
   tests/unit/test_agentic_app_bootstrap_cli.py::TestCreateAppFlags::test_human_mode_prints_orchestrator_progress \
   tests/unit/test_agentic_app_bootstrap_cli.py::TestCreateAppFlags::test_json_mode_suppresses_human_progress_callback \
   -q
@@ -100,7 +101,7 @@ A failed or timed-out push is never recorded as a successful checkpoint.
 The failure message identifies the checkpoint, a stable error code, whether the failure is retryable, and the state path. For a retryable failure:
 
 ```bash
-.venv/bin/agentic-app-bootstrap create-app my-sample-app \
+uv run agentic-app-bootstrap create-app my-sample-app \
   --resume
 ```
 
@@ -109,7 +110,7 @@ Use the same variant and feature flags as the original command. Completed provid
 To see the exact arguments, folder, exit code, stdout, and stderr of each `render` command:
 
 ```bash
-AGENTIC_CORE_DEBUG=1 .venv/bin/agentic-app-bootstrap create-app <app-name> ...
+AGENTIC_CORE_DEBUG=1 uv run agentic-app-bootstrap create-app <app-name> ...
 ```
 
 Mocks prove the wrapper follows the expected contract. A live smoke run proves that the current external CLI still honors it.

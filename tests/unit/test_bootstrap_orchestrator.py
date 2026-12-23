@@ -112,8 +112,13 @@ def _patch_all(monkeypatch, tmp_path, *, github_result=None, raise_in=None,
     )
     monkeypatch.setattr(orchestrator.pnpm, "write_lockfile", lockfile_mock)
 
+    # uv.write_lockfile — never run the real uv (it needs the network).
+    uv_lock_mock = mock.MagicMock(return_value={"status": "success", "path": "uv.lock"})
+    monkeypatch.setattr(orchestrator.uv, "write_lockfile", uv_lock_mock)
+
     # state — write_state writes a file; we let it actually write to tmp
     return {
+        "uv_lock": uv_lock_mock,
         "lockfile": lockfile_mock,
         "render_validate": render_validate_mock,
         "preflight": preflight_mock,
@@ -731,7 +736,13 @@ def test_preflight_receives_provider_flags(monkeypatch, tmp_path):
         scaffolded_by="manual",
     )
     kwargs = mocks["preflight"].call_args.kwargs
-    assert kwargs == {"with_deploy": False, "with_github": False, "with_frontend": False}
+    assert kwargs == {
+        "with_deploy": False,
+        "with_github": False,
+        "with_frontend": False,
+        # Every app has a Python backend, so preflight always checks uv.
+        "with_uv": True,
+    }
 
 
 def test_structural_failure_path_marks_non_retryable(monkeypatch, tmp_path):
@@ -873,13 +884,15 @@ def test_render_auth_block_reports_not_configured(monkeypatch, tmp_path):
 
 
 def test_render_success_envelope_and_step_order(monkeypatch, tmp_path):
-    """Preflight -> template -> lockfile -> validate -> GitHub repo -> push,
-    then a success envelope that points at the Blueprint apply link. The
-    lockfile comes before the push, so the initial commit holds it."""
+    """Preflight -> template -> uv lock -> pnpm lockfile -> validate ->
+    GitHub repo -> push, then a success envelope that points at the
+    Blueprint apply link. Both lock steps come before the push, so the
+    initial commit holds uv.lock and pnpm-lock.yaml."""
     mocks = _patch_all(monkeypatch, tmp_path)
     manager = mock.Mock()
     manager.attach_mock(mocks["preflight"], "preflight")
     manager.attach_mock(mocks["render_template"], "template")
+    manager.attach_mock(mocks["uv_lock"], "uv_lock")
     manager.attach_mock(mocks["lockfile"], "lockfile")
     manager.attach_mock(mocks["render_validate"], "validate")
     manager.attach_mock(mocks["github"], "github")
@@ -888,10 +901,20 @@ def test_render_success_envelope_and_step_order(monkeypatch, tmp_path):
     result = _render_run(tmp_path)
 
     names = [c[0] for c in manager.mock_calls]
-    assert names == ["preflight", "template", "lockfile", "validate", "github", "push"]
+    assert names == [
+        "preflight",
+        "template",
+        "uv_lock",
+        "lockfile",
+        "validate",
+        "github",
+        "push",
+    ]
+    mocks["uv_lock"].assert_called_once_with(tmp_path / "out" / "foo")
     mocks["lockfile"].assert_called_once_with(tmp_path / "out" / "foo")
     assert result["completed_steps"] == [
         "template",
+        "uv_lock",
         "lockfile",
         "render_validate",
         "github",
@@ -1023,6 +1046,7 @@ def test_render_dry_run_names_render_steps_and_runs_no_subprocess(monkeypatch, t
     assert result["planned_steps"] == [
         "preflight",
         "template",
+        "uv_lock",
         "lockfile",
         "render_validate",
         "github",
@@ -1034,20 +1058,26 @@ def test_render_dry_run_names_render_steps_and_runs_no_subprocess(monkeypatch, t
     assert result["auth"]["status"] == "not_configured"
     mocks["preflight"].assert_not_called()
     mocks["render_template"].assert_not_called()
+    mocks["uv_lock"].assert_not_called()
     mocks["lockfile"].assert_not_called()
 
 
 def test_backend_only_app_writes_no_lockfile(monkeypatch, tmp_path):
     """An app without the Expo client has no package.json: no pnpm step,
-    and preflight does not ask for pnpm."""
+    and preflight does not ask for pnpm. It still has a Python backend, so
+    it still gets uv.lock."""
     mocks = _patch_all(monkeypatch, tmp_path)
     result = _render_run(tmp_path, with_frontend=False)
     assert result["status"] == "success"
     assert "lockfile" not in result["completed_steps"]
+    assert "uv_lock" in result["completed_steps"]
     mocks["lockfile"].assert_not_called()
+    mocks["uv_lock"].assert_called_once_with(tmp_path / "out" / "foo")
     assert mocks["preflight"].call_args.kwargs["with_frontend"] is False
+    assert mocks["preflight"].call_args.kwargs["with_uv"] is True
     dry = _render_run(tmp_path, with_frontend=False, dry_run=True)
     assert "lockfile" not in dry["planned_steps"]
+    assert "uv_lock" in dry["planned_steps"]
 
 
 def test_lockfile_failure_stops_before_github_and_resume_retries_it(
@@ -1081,6 +1111,62 @@ def test_lockfile_failure_stops_before_github_and_resume_retries_it(
     assert mocks["lockfile"].call_count == 2
     assert "lockfile" in resumed["completed_steps"]
     mocks["github_push"].assert_called_once()
+
+
+def test_uv_lock_failure_stops_before_github_and_resume_retries_it(monkeypatch, tmp_path):
+    """A failed uv lock step creates no GitHub repo, keeps the state file,
+    and is retryable. --resume runs the step again and then finishes."""
+    mocks = _patch_all(monkeypatch, tmp_path)
+    mocks["uv_lock"].return_value = {
+        "status": "failed",
+        "error_code": "UV_LOCKFILE_FAILED",
+        "exit_code": 4,
+        "error_message": "`uv lock` timed out after 300s.",
+        "retryable": True,
+    }
+    result = _render_run(tmp_path, raise_on_failure=False)
+    assert result["status"] == "failed"
+    assert result["checkpoint"] == "uv_lock"
+    assert result["error_code"] == "UV_LOCKFILE_FAILED"
+    assert result["exit_code"] == 4
+    assert result["retryable"] is True
+    mocks["lockfile"].assert_not_called()
+    mocks["github"].assert_not_called()
+    mocks["github_push"].assert_not_called()
+    mocks["render_validate"].assert_not_called()
+    assert (tmp_path / ".bootstrap-state.json").exists()
+
+    mocks["uv_lock"].return_value = {"status": "success", "path": "uv.lock"}
+    resumed = _render_run(tmp_path, resume=True)
+    assert resumed["status"] == "success"
+    assert mocks["render_template"].call_count == 1
+    assert mocks["uv_lock"].call_count == 2
+    assert "uv_lock" in resumed["completed_steps"]
+    mocks["github_push"].assert_called_once()
+
+
+def test_resume_of_an_old_run_past_the_commit_does_not_write_uv_lock(monkeypatch, tmp_path):
+    """A state file from before the uv step has no uv_lock checkpoint. When
+    its initial commit is already made, the resume does not write uv.lock,
+    because the lock would stay out of that commit."""
+    import json
+
+    mocks = _patch_all(monkeypatch, tmp_path)
+    mocks["github_push"].return_value = {
+        "status": "failed",
+        "error_code": "GH_GIT_ERROR",
+        "error_message": "push rejected",
+    }
+    _render_run(tmp_path, raise_on_failure=False)
+    # Make the state look like an older run that made its initial commit.
+    state_file = tmp_path / ".bootstrap-state.json"
+    raw = json.loads(state_file.read_text())
+    raw["checkpoints"].pop("uv_lock")
+    raw["checkpoints"]["git_commit"] = True
+    state_file.write_text(json.dumps(raw))
+    mocks["uv_lock"].reset_mock()
+    _render_run(tmp_path, resume=True, raise_on_failure=False)
+    mocks["uv_lock"].assert_not_called()
 
 
 def test_resume_after_the_lockfile_step_does_not_run_pnpm_again(monkeypatch, tmp_path):

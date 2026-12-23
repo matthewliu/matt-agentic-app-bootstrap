@@ -45,7 +45,48 @@ ENV CI=1 EXPO_NO_TELEMETRY=1
 RUN cd client && pnpm run export:web
 
 {% endif %}
-# Stage 2: Python runtime
+# Stage 2: Install the Python app into /app/.venv with uv.
+# Use the same base image as the runtime stage: the virtual environment links
+# to this image's Python, so the runtime image must have the same Python.
+FROM python:3.15-slim AS python-build
+
+# uv is in this stage only. The runtime image does not carry it.
+# Keep this uv version identical in .github/workflows/ci.yml.
+COPY --from=ghcr.io/astral-sh/uv:0.14.0 /uv /bin/uv
+
+WORKDIR /app
+
+# Copy the dependency files first (for layer caching). The pattern `uv.lock*`
+# copies the lockfile when the repo has one. create-app puts uv.lock in the
+# first commit. An app made without create-app can have no lockfile until its
+# first local `uv sync`; the copy still works.
+COPY pyproject.toml uv.lock* ./
+
+# Install the dependencies, but not the app itself.
+# Keep the install command identical in .github/workflows/ci.yml.
+# With uv.lock: install the exact locked versions. --locked stops the build
+# when uv.lock does not match pyproject.toml.
+# Without uv.lock: uv picks versions now, and they can differ from the
+# versions you tested. This step then writes uv.lock inside the image. Commit
+# uv.lock to use the first path.
+# The image installs no extras: the `dev` and `mcp` extras stay out of it.
+# --no-python-downloads makes uv use this image's Python, never a download.
+RUN if [ -f uv.lock ]; then \
+      uv sync --locked --no-install-project --no-dev{% if not use_file_config %} --no-editable{% endif %} --link-mode copy --no-cache --no-python-downloads; \
+    else \
+      echo "WARNING: no uv.lock. Commit it so builds use the versions you tested." >&2; \
+      uv sync --no-install-project --no-dev{% if not use_file_config %} --no-editable{% endif %} --link-mode copy --no-cache --no-python-downloads; \
+    fi
+
+# Install the app. uv.lock exists now: the step above wrote it when the repo
+# had none.
+COPY app/ app/
+{% if use_file_config %}COPY config/ config/
+# Editable install: app/config_files.py finds config/ next to the app/ source
+# folder, so the app must run from /app/app, not from site-packages.
+RUN uv sync --locked --no-dev --link-mode copy --no-cache --no-python-downloads --compile-bytecode{% else %}RUN uv sync --locked --no-dev --no-editable --link-mode copy --no-cache --no-python-downloads --compile-bytecode{% endif %}
+
+# Stage 3: Python runtime
 FROM python:3.15-slim
 
 # Refresh the system CA bundle for Render's eMudhra CA advisory. certifi has
@@ -56,11 +97,15 @@ RUN apt-get update \
 
 WORKDIR /app
 
-# Install Python dependencies
-COPY requirements.txt pyproject.toml ./
-COPY app/ app/
-{% if use_file_config %}COPY config/ config/
-RUN pip install --no-cache-dir -e .{% else %}RUN pip install --no-cache-dir .{% endif %}
+# Copy the virtual environment and the app source at the same paths as in the
+# build stage, so the paths inside the virtual environment stay valid.
+COPY --from=python-build /app/.venv .venv
+COPY --from=python-build /app/app app/
+{% if use_file_config %}COPY --from=python-build /app/config config/
+{% endif %}
+# Put the app's commands on PATH: uvicorn (CMD below){% if include_db %} and
+# {{ app_name }}-migrate (the Render pre-deploy command){% endif %}.
+ENV PATH="/app/.venv/bin:$PATH"
 {% if include_frontend %}
 
 # Copy pre-built frontend from build stage

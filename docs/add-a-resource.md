@@ -5,7 +5,7 @@ Use this checklist when you add a new kind of data, for example `notes`. The app
 ## Data
 
 1. **Model.** Add a class to `app/db/models.py`. Give it `user_id: Mapped[str] = mapped_column(String, ForeignKey("user_profiles.user_id"), nullable=False, index=True)`, and import `ForeignKey` from `sqlalchemy`.
-2. **Migration.** With the local database running and migrated, run `alembic -c app/db/migrations/alembic.ini revision --autogenerate -m "add notes"`. It writes a file in `app/db/migrations/versions/` whose `down_revision` is the current head. If `alembic -c app/db/migrations/alembic.ini heads` prints more than one revision, fix that first. Read the new file and remove any change that you did not make. Check `downgrade()`. Do not edit a migration that a deployed app has already run.
+2. **Migration.** With the local database running and migrated, run `uv run alembic -c app/db/migrations/alembic.ini revision --autogenerate -m "add notes"`. It writes a file in `app/db/migrations/versions/` whose `down_revision` is the current head. If `uv run alembic -c app/db/migrations/alembic.ini heads` prints more than one revision, fix that first. Read the new file and remove any change that you did not make. Check `downgrade()`. Do not edit a migration that a deployed app has already run.
 3. **Input and output models.** Add `app/models/<name>.py`. Set `model_config = {"extra": "forbid"}` on each input model. Give each string field a `max_length`. Never put `user_id` in an input model.
 
 ## Rules for every query
@@ -37,4 +37,4 @@ Use this checklist when you add a new kind of data, for example `notes`. The app
 19. **Validation.** An unknown field, a missing required field, and a too-long string each get 422.
 20. **CLI and MCP.** Add cases to `tests/unit/test_cli_operations.py` and `tests/unit/test_mcp_server.py`. Add each new tool name to `READ_TOOLS` or `WRITE_TOOLS` in `test_mcp_server.py`. `test_every_operation_matches_an_openapi_operation` fails until the operation ID in step 12 matches the route.
 
-Run `pytest -q` and `ruff check .` before you open the pull request.
+Run `uv run pytest -q` and `uv run ruff check .` before you open the pull request.

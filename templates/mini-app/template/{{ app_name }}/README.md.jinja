@@ -6,16 +6,11 @@ Fill in `PRODUCT.md` first. It tells people and coding agents what this app is f
 
 ## Quick Start
 
-This app needs Python 3.12 or newer. Check with `python3 --version`. If it shows an older version, use a newer Python's command (for example `python3.15`) in place of `python3`.
+This app needs Python 3.12 or newer and [uv](https://docs.astral.sh/uv/), a Python package manager. Install uv with `brew install uv` or `curl -LsSf https://astral.sh/uv/install.sh | sh` ([uv installation guide](https://docs.astral.sh/uv/getting-started/installation/)). If your computer has no Python 3.12 or newer, uv downloads one.
 
 ```bash
-# Create virtual environment (Python 3.12 or newer).
-# With uv instead: uv venv --python 3.12 --seed .venv
-python3 -m venv .venv
-source .venv/bin/activate
-
-# Install dependencies
-pip install -e ".[dev]"
+# Make .venv and install the exact versions in uv.lock
+uv sync --extra dev
 
 # Set up environment variables
 cp .env.example .env
@@ -23,13 +18,24 @@ cp .env.example .env
 {% if include_db %}
 # Start the local Postgres (needs Docker), then create the tables
 docker compose up -d db
-{{ app_name }}-migrate
+uv run {{ app_name }}-migrate
 {% endif %}
 # Run the development server
-uvicorn app.main:app --reload --no-access-log
+uv run uvicorn app.main:app --reload --no-access-log
 ```
 
 The API is now running at [http://localhost:8000](http://localhost:8000).
+
+`uv run <command>` runs a command from `.venv`. Some commands in this README, such as `{{ app_name }} login`, have no `uv run` prefix. Put `uv run` before them, or type `source .venv/bin/activate` once in the terminal.
+
+### Python packages and `uv.lock`
+
+`uv.lock` records the exact version of each Python package. CI and the Docker build install with `uv sync --locked`. That command fails when `uv.lock` does not match `pyproject.toml`, so a deploy uses the versions that you tested.
+
+- After you add, remove, or change a dependency in `pyproject.toml`, run `uv lock`. Commit `uv.lock` with the change.
+- After you pull new code, run `uv sync --extra dev` again.
+- The Dockerfile and CI pin one uv version. Your local uv can be older than that version, because a newer uv reads a lock from an older uv.
+- `pip install -e ".[dev]"` in a virtual environment still works, but it ignores `uv.lock`.
 {% if include_db %}
 `compose.yaml` runs Postgres 19 on `127.0.0.1:5432`. `.env.example` already holds the matching `DATABASE_URL`. These are fixed local values, not secrets. `docker compose down` stops Postgres and keeps the data. `docker compose down -v` deletes the data. If port 5432 is in use, change the left port in `compose.yaml` and the port in `DATABASE_URL`. The tests use SQLite in memory, so `pytest` needs no Postgres.
 {% endif %}
@@ -97,22 +103,25 @@ Keep AI keys out of Git, frontend and mobile bundles, logs, and agent chat. The 
 
 ```bash
 # Run tests
-pytest
+uv run pytest
 
 # Run tests with coverage
-pytest --cov=app
+uv run pytest --cov=app
 
 # Lint
-ruff check .
+uv run ruff check .
 
 # Format
-ruff format .
+uv run ruff format .
+
+# Update uv.lock after you change dependencies in pyproject.toml, then commit it
+uv lock
 {% if include_db %}
 # Run all database migrations (reads DATABASE_URL from .env)
-{{ app_name }}-migrate
+uv run {{ app_name }}-migrate
 
 # Create a new migration after you change app/db/models.py
-alembic -c app/db/migrations/alembic.ini revision --autogenerate -m "description"
+uv run alembic -c app/db/migrations/alembic.ini revision --autogenerate -m "description"
 {% endif %}```
 {% if use_expo %}
 ## Client (web, iOS, and Android)
@@ -244,7 +253,7 @@ If you add a custom domain later, {% if use_file_config %}set `[auth].app_base_u
 Agents never use Google. The CLI (`{{ app_name }}`) and the MCP server (`{{ app_name }}-mcp`) use an **agent key**. An agent key is a long random secret that acts as one person. It can only read, unless that person allows writes. Get a key with one command:
 
 ```bash
-{{ app_name }} login --api-url <app URL>     # for example http://localhost:8000
+uv run {{ app_name }} login --api-url <app URL>     # for example http://localhost:8000
 ```
 
 1. Run the command. You need `--api-url` only for the first login. After that, the CLI reads the URL from its config file. Use the address that people open (`APP_BASE_URL`). For an app on a custom domain, use `--api-url https://<custom domain>`.{% if use_expo %} With the Expo web dev server, use `--api-url http://localhost:8081`. Do not mix `localhost` and `127.0.0.1`.{% endif %}
@@ -292,7 +301,7 @@ Use a break-glass key only when `login` cannot work, for example for a job that 
 2. Create the key. The key goes to a new file with mode 0600. The command prints only the file path and the public entry:
 
    ```bash
-   python -m app.auth.agent_keys new --id laptop-cli --actor google:1234567890 \
+   uv run python -m app.auth.agent_keys new --id laptop-cli --actor google:1234567890 \
        --out laptop-cli.agent-key            # add --write to allow writes
    ```
 
@@ -429,10 +438,10 @@ A missing or malformed setting makes the CLI exit with code 5 and makes each MCP
 
 ### Add the MCP server to Claude Code
 
-Install the extra, then add the server with local scope so its config stays out of the repository:
+`uv sync --extra dev` already installs the `mcp` extra. Without the dev tools, run `uv sync --extra mcp`. Then add the server with local scope so its config stays out of the repository:
 
 ```bash
-pip install -e '.[mcp]'
+uv sync --extra dev --extra mcp
 claude mcp add-json --scope local {{ app_name }} "$(cat <<'JSON'
 {
   "type": "stdio",

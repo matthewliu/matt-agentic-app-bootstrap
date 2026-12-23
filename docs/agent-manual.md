@@ -19,18 +19,20 @@
 | What | Where |
 |---|---|
 | Entry point | `agentic_app_bootstrap/cli.py` (Typer) |
-| Install | `python3 -m venv .venv && .venv/bin/pip install -e .` (Python 3.12 or newer) → exposes `agentic-app-bootstrap` |
-| Discover surface | `agentic-app-bootstrap --json agent-context` |
-| Create a local app | `agentic-app-bootstrap --json create-app <slug> --scaffolded-by agent --no-github --no-deploy --output-dir <parent-folder>` |
+| Install | `uv sync` (Python 3.12 or newer; uv can download it) → `uv run agentic-app-bootstrap`. Without uv: `python3 -m venv .venv && .venv/bin/pip install -e .` (ignores `uv.lock`) |
+| Needs | uv 0.13.0 or newer on PATH for `create-app` (it runs `uv lock` in each new app). pnpm 10 for an app with the Expo frontend |
+| Discover surface | `uv run agentic-app-bootstrap --json agent-context` |
+| Create a local app | `uv run agentic-app-bootstrap --json create-app <slug> --scaffolded-by agent --no-github --no-deploy --output-dir <parent-folder>` |
 
 ### 2B. The per-app CLI (in each scaffolded sibling app) — for talking to the app
 
 | What | Where |
 |---|---|
 | Entry point | `app/cli/main.py` in the generated app |
-| Install | `pip install -e .` inside the app directory |
-| Discover surface | `<app-name> --json agent-context` |
-| Call a command | `<app-name> --json <group> <command> [args]` |
+| Install | `uv sync --extra dev` inside the app directory (installs from the app's `uv.lock`) |
+| Discover surface | `uv run <app-name> --json agent-context` |
+| Call a command | `uv run <app-name> --json <group> <command> [args]` |
+| Change dependencies | Edit `pyproject.toml`, run `uv lock`, and commit `uv.lock`. The app's CI and Docker build run `uv sync --locked`, which fails on a stale lock |
 
 Both CLIs follow the **same conventions** (R2 stdout discipline, R3 envelope shape, R4 exit codes). Once you learn the contract for one, the other works the same way.
 
@@ -55,7 +57,7 @@ Both CLIs follow the **same conventions** (R2 stdout discipline, R3 envelope sha
   "scaffolded_by": "agent",
   "deploy_target": "render",
   "frontend": "expo",
-  "completed_steps": ["template","lockfile","render_validate","github","git_commit"],
+  "completed_steps": ["template","uv_lock","lockfile","render_validate","github","git_commit"],
   "github": { "...": "..." },
   "railway": null,
   "render": { "status": "awaiting_blueprint_apply", "blueprint_url": "https://render.com/deploy?repo=...", "...": "..." },
@@ -77,7 +79,7 @@ Schema is **additive** (`extra="allow"` on the Pydantic model) — new top-level
   "exit_code": 3,
   "error_code": "GH_CLI_ERROR",
   "error_message": "gh repo create failed",
-  "completed_steps": ["template", "lockfile", "render_validate"],
+  "completed_steps": ["template", "uv_lock", "lockfile", "render_validate"],
   "retryable": true,
   "schema_version": 2
 }
@@ -116,6 +118,8 @@ Read `error_code` (stable, machine-readable) alongside `retryable`:
 | `VARIANT_REMOVED` | `create-app`, including `--resume` | `--variant static-dashboard` was removed. Use `--variant full` or `--variant lightweight-api`. `--resume` of a static-dashboard run stops with this code too, before `--dry-run`, `--preflight`, or any write, and the state file does not change. Surface that case to the human like `LOGTO_REMOVED`. Exit 1, `retryable: false`. |
 | `UNSUPPORTED_API_VERSION` | `create-app` | `--api-version` is not 2. Version 1 had the `logto` blocks. Remove the flag or pass `--api-version 2`. Exit 1, `retryable: false`. |
 | `FRONTEND_CONFLICT` | `create-app`, including `--preflight` and `--dry-run` | The frontend choice is not possible. `--frontend` with a value other than `expo` (the Vite frontend was removed), or a frontend with `--no-db`. Nothing was created. Follow the message: usually remove `--frontend` or add `--no-frontend`. `retryable: false`. |
+| `PREFLIGHT_UV_MISSING`, `PREFLIGHT_UV_VERSION` | `create-app`, including `--preflight` | `uv` is missing, or it is older than uv 0.13.0. create-app runs `uv lock` to write the app's `uv.lock`. Every app needs it. Nothing was created. Surface it to the human: install or upgrade uv as the message says (`brew install uv`, or `curl -LsSf https://astral.sh/uv/install.sh \| sh`). Exit 5, `retryable: false`. |
+| `UV_LOCKFILE_FAILED` | `create-app` | `uv lock` did not write `uv.lock`. The template is rendered, and no GitHub repo exists yet. The message ends with the uv error. Usually the network or the package index failed. Run the same command with `--resume`. Exit 3, or 4 on a timeout, or 5 when `uv` cannot start. `retryable: true`. |
 | `PREFLIGHT_PNPM_MISSING`, `PREFLIGHT_PNPM_VERSION` | `create-app`, including `--preflight` | The app has the Expo frontend (the default), and `pnpm` is missing or is not pnpm 10. create-app uses pnpm 10 to write `pnpm-lock.yaml`, the same major as the app's Dockerfile and CI. Nothing was created. Surface it to the human: install pnpm 10 as the message says, or pass `--no-frontend`. Exit 5, `retryable: false`. |
 | `PNPM_LOCKFILE_FAILED` | `create-app` | `pnpm install --lockfile-only` did not write `pnpm-lock.yaml`. The template is rendered, and no GitHub repo exists yet. The message ends with the pnpm error. Usually the network or the npm registry failed. Run the same command with `--resume`. `retryable: true`. |
 | `FRONTEND_MISMATCH` | `create-app --resume` | The resumed run started with another frontend choice, or with the removed Vite frontend. Nothing was changed. Follow the message. `retryable: false`. |
@@ -207,7 +211,7 @@ New apps have `me`, `me show`, and `me update --timezone <zone>` for the caller'
 
 ### MCP server
 
-Apps with a backend also ship a stdio MCP server, `<app-name>-mcp` (install with `pip install -e '.[mcp]'`). It uses the same typed operations as the CLI. Each operation ID is also the FastAPI `operationId` and the MCP tool name.
+Apps with a backend also ship a stdio MCP server, `<app-name>-mcp`. `uv sync --extra dev` installs it. Without the dev tools, use `uv sync --extra mcp`. Run it with `uv run <app-name>-mcp`. It uses the same typed operations as the CLI. Each operation ID is also the FastAPI `operationId` and the MCP tool name.
 
 - Only read tools (in a new app, `me_get`) are offered by default.
 - Write tools (in a new app, `me_update`) appear only when `<APP_UPPER>_MCP_ALLOW_WRITES=true` is set where the server runs. Delete is never a tool.
@@ -270,7 +274,7 @@ agentic-app-bootstrap --json create-app <slug> --preflight
 - Exit `0` (`status: success`) → all checks pass; the real run won't fail on missing creds.
 - On failure you get a normal failure envelope with a `PREFLIGHT_*` `error_code` and `retryable: false` (a missing binary or a logged-out CLI can't be fixed by re-running the same command — fix the environment first). This matches the `retryable` value the full `create-app` path reports for the same failure.
 
-Preflight honours the same provider opt-outs as `create-app` (`--no-github`, `--no-deploy`) — skipped providers don't demand their creds. For an app with the Expo frontend, preflight also checks for pnpm 10. `--no-frontend` skips that check.
+Preflight honours the same provider opt-outs as `create-app` (`--no-github`, `--no-deploy`) — skipped providers don't demand their creds. Preflight always checks for uv 0.13.0 or newer. For an app with the Expo frontend, it also checks for pnpm 10. `--no-frontend` skips the pnpm check.
 
 ---
 

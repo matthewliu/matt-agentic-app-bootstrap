@@ -3,7 +3,7 @@
 """MCP server for `{{ app_name }}` over stdio.
 
 Run it with the console script ``{{ app_name }}-mcp`` (install the ``mcp``
-extra: ``pip install -e '.[mcp]'``). The script enters through
+extra: ``uv sync --extra mcp``). The script enters through
 ``app.mcp_server.main``, which explains a missing extra instead of a traceback.
 An MCP host such as Claude Code starts it as a subprocess.
 

@@ -16,17 +16,20 @@ This file is the project guide for every coding agent. `CLAUDE.md` imports it (`
 ## Commands (verified)
 
 ```bash
-python3 -m venv .venv && .venv/bin/pip install -e ".[dev]"     # needs 3.12+; else python3.12 or `uv venv --python 3.12 --seed .venv`
-.venv/bin/python -m pytest tests/ -x -q                          # full suite (integration tests need network for pip)
-.venv/bin/python -m pytest tests/unit -q                         # faster, no app installs
-.venv/bin/ruff check .                                           # lint
+uv sync --extra dev                                    # .venv from uv.lock; needs uv and Python 3.12+ (uv can fetch Python)
+uv run pytest tests/ -x -q                             # full suite (integration tests need network for app installs)
+uv run pytest tests/unit -q                            # faster, no app installs
+uv run ruff check .                                    # lint
+uv lock                                                # after a pyproject.toml dependency change; commit uv.lock
 
-.venv/bin/agentic-app-bootstrap create-app <name> --no-github --no-deploy # local app only
-.venv/bin/agentic-app-bootstrap create-app <name> --description "..."     # GitHub repo + validated render.yaml
-.venv/bin/agentic-app-bootstrap create-app <name> --dry-run               # plan only, no changes
-.venv/bin/agentic-app-bootstrap create-app <name> --preflight             # check logins and tools only
-.venv/bin/agentic-app-bootstrap --json create-app <name> --scaffolded-by agent
+uv run agentic-app-bootstrap create-app <name> --no-github --no-deploy # local app only
+uv run agentic-app-bootstrap create-app <name> --description "..."     # GitHub repo + validated render.yaml
+uv run agentic-app-bootstrap create-app <name> --dry-run               # plan only, no changes
+uv run agentic-app-bootstrap create-app <name> --preflight             # check logins and tools only
+uv run agentic-app-bootstrap --json create-app <name> --scaffolded-by agent
 ```
+
+Without uv, `python3 -m venv .venv && .venv/bin/pip install -e ".[dev]"` still works, but it ignores `uv.lock`. `create-app` itself needs uv 0.13.0 or newer on PATH, because it runs `uv lock` in each new app.
 
 ## Defaults
 
@@ -59,6 +62,7 @@ Render became the default on 2026-11-05 after Railway's October 2026 environment
 - **The Copier default for `frontend_framework` stays `vite`, and its validator refuses `vite`.** Apps made before the question have no recorded answer, so they get `vite`. `copier update`, `recopy`, and `copy --data-file` on an old Vite app must stop with the message, not change the app. The CLI always passes `expo`. Keep `_min_copier_version` and the `copier` floor in `pyproject.toml` at 9.8.0 or later: older Copier skips validation of a default answer. `tests/unit/test_frontend_template.py` and `tests/integration/test_copier_update.py::test_copier_never_changes_an_old_vite_app` check the refusal.
 - **Diagrams use the `diagram-design` skill, never Mermaid.** Each diagram is a `.html` source plus an exported `.svg` in `docs/diagrams/`. The style is `docs/diagrams/diagram-style.md` (marker: `.diagram-design`). Some diagrams also ship in the template; `tests/unit/test_template_diagrams.py` fails when the copies differ.
 - **Before you merge a PR, run CI on it against the current main.** If another PR merged after its last CI run, update the branch and wait for CI to pass. Reason: two PRs that pass alone can fail together.
+- **Generated apps have no lockfile in the template.** `create-app` runs `uv lock` (and `pnpm install --lockfile-only` for the frontend) in each new app before the first commit. The app's Dockerfile and CI run `uv sync --locked`, which fails on a stale `uv.lock`. They pin uv 0.14.0. Preflight accepts uv 0.13.0 or newer. Reason: a newer uv reads a lock from an older uv.
 - **Mocks do not prove a CLI integration.** Run one live smoke test for a change to `gh` or `render` calls. See `.claude/memory/testing.md`.
 - **No owner-specific defaults.** Other people run this CLI. The GitHub owner comes from `GITHUB_USER` or the logged-in `gh` CLI. It has no built-in value.
 - **The CLI does not load `./.env`.** It uses only the GitHub and Render logins of the person who runs it. Do not add a setting that reads a secret from a file in the working folder.

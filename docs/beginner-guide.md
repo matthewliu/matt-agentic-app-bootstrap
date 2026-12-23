@@ -37,6 +37,7 @@ Install each tool once. The commands are for macOS with [Homebrew](https://brew.
 | Tool | What it does | macOS | Ubuntu | Check |
 | --- | --- | --- | --- | --- |
 | Python 3.12 or newer | Runs `agentic-app-bootstrap` and the app backend | `brew install python@3.15` | `sudo apt install python3 python3-venv` (Ubuntu 24.04 has 3.12) | `python3 --version` |
+| uv 0.13.0 or newer | Installs Python packages from the lockfile `uv.lock`, and installs Python if you need it | `brew install uv` | `curl -LsSf https://astral.sh/uv/install.sh \| sh` | `uv --version` |
 | Git | Keeps the history of your code | `brew install git` | `sudo apt install git` | `git --version` |
 | Node.js 26 LTS | Builds and runs the web app | `brew install node@26` | See [nodejs.org](https://nodejs.org/en/download) | `node --version` |
 | pnpm 10 | Installs the web app packages | `npm install -g pnpm@10` | `npm install -g pnpm@10` | `pnpm --version` |
@@ -44,25 +45,29 @@ Install each tool once. The commands are for macOS with [Homebrew](https://brew.
 | GitHub CLI | Creates the GitHub repo for a new app | `brew install gh`, then `gh auth login` | See [cli.github.com](https://cli.github.com) | `gh auth status` |
 | Render CLI (optional) | Checks `render.yaml` before you deploy | See [Render CLI docs](https://render.com/docs/cli) | See [Render CLI docs](https://render.com/docs/cli) | `render whoami` |
 
-If `python3 --version` shows a version older than 3.12, you can also use [uv](https://docs.astral.sh/uv/). It installs the correct Python for you: `uv venv --python 3.15 --seed .venv`.
+The macOS `curl` command also works if you do not use Homebrew. The [uv installation guide](https://docs.astral.sh/uv/getting-started/installation/) has other ways to install uv. If `python3 --version` shows a version older than 3.12, uv downloads a newer Python for the project.
 
 ## Python and virtual environments
 
 A **virtual environment** is a folder that holds one copy of Python and the packages for one project. Each app has its own virtual environment in the `.venv` folder. Then two apps can use different package versions, and nothing changes the Python on your computer.
 
+A **lockfile** records the exact version of each package. Each app has a Python lockfile, `uv.lock`. Your computer, CI, and Render install the same versions from it.
+
 Make the virtual environment once, in the app folder:
 
 ```bash
-python3 -m venv .venv
-.venv/bin/pip install -e ".[dev]"
+uv sync --extra dev
 ```
 
-- `python3 -m venv .venv` makes the `.venv` folder.
-- `pip` installs packages. `-e ".[dev]"` installs the app itself and its development tools, such as `pytest` and `ruff`.
-- To run a tool from the virtual environment, put `.venv/bin/` before its name, for example `.venv/bin/pytest`.
+- `uv sync` makes the `.venv` folder and installs the versions in `uv.lock`.
+- `--extra dev` also installs the development tools, such as `pytest` and `ruff`.
+- To run a tool from the virtual environment, put `uv run` before its name, for example `uv run pytest`.
 - Or type `source .venv/bin/activate` once. Then `pytest` and `uvicorn` work without the prefix until you close the terminal.
+- Run `uv sync --extra dev` again after you pull new code.
 
-Git ignores `.venv`. If the folder breaks, delete it and make it again.
+To add or change a package, edit `pyproject.toml`. Then run `uv lock` and commit the new `uv.lock`. CI and the Docker build stop when `uv.lock` does not match `pyproject.toml`. This check makes sure that Render uses the versions that you tested.
+
+Git ignores `.venv`. If the folder breaks, delete it and run `uv sync --extra dev` again.
 
 ## Postgres on your computer
 
@@ -102,7 +107,7 @@ Then set `DATABASE_URL=postgresql://localhost:5432/my-app` in `.env`. Homebrew P
 A **migration** is a script that creates or changes database tables. The app uses Alembic for migrations. Run all migrations with one command:
 
 ```bash
-.venv/bin/my-app-migrate
+uv run my-app-migrate
 ```
 
 Replace `my-app` with the app name. The command reads `DATABASE_URL` from `.env`. Run it again after you pull new migrations. On Render, the same command runs before each deploy.
@@ -116,10 +121,11 @@ Use two terminals, both in the app folder.
 Terminal 1, the backend:
 
 ```bash
+uv sync --extra dev               # once, and after each pull
 cp .env.example .env              # once; then edit .env
 docker compose up -d db           # start Postgres
-.venv/bin/my-app-migrate          # create the tables
-.venv/bin/uvicorn app.main:app --reload --no-access-log
+uv run my-app-migrate             # create the tables
+uv run uvicorn app.main:app --reload --no-access-log
 ```
 
 Terminal 2, the client:
@@ -156,8 +162,8 @@ The API takes the user ID from the sign-in check, never from the request body. E
 The app starts with one data table. `user_profiles` has one row for each person. Add tables for your own app with the checklist in [Add a resource](add-a-resource.md). After you change `app/db/models.py`, make a migration:
 
 ```bash
-.venv/bin/alembic -c app/db/migrations/alembic.ini revision --autogenerate -m "add notes table"
-.venv/bin/my-app-migrate
+uv run alembic -c app/db/migrations/alembic.ini revision --autogenerate -m "add notes table"
+uv run my-app-migrate
 ```
 
 Read the new file in `app/db/migrations/versions/` before you run it. Autogenerate can miss some changes, such as a renamed column.
@@ -197,6 +203,7 @@ An **environment variable** is a named setting that a program reads when it star
 | CSRF token | A random value that the web app sends with each change request. It stops other websites from making changes as you. |
 | Docker | A tool that runs programs, such as Postgres, in isolated containers. |
 | Environment variable | A named setting that a program reads at start-up. |
+| Lockfile | A file that records the exact version of each package, for example `uv.lock` for Python and `pnpm-lock.yaml` for the client. |
 | MCP | Model Context Protocol. A standard way for an AI agent to find and call tools. |
 | Migration | A script that creates or changes database tables. |
 | OAuth and OpenID Connect | The standards behind "Sign in with Google". |
@@ -204,4 +211,5 @@ An **environment variable** is a named setting that a program reads when it star
 | ORM | Object-relational mapper. SQLAlchemy turns Python classes into tables and rows. |
 | Redirect URI | The address that Google sends the browser back to after sign-in, for example `http://localhost:8000/auth/callback`. |
 | Session cookie | A small signed value that the browser keeps after sign-in. The browser sends it with each request. |
+| uv | The tool that installs Python packages from `uv.lock` and runs commands from `.venv` with `uv run`. |
 | Virtual environment | A project folder (`.venv`) that holds Python and the project's packages. |

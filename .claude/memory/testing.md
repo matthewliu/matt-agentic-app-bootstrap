@@ -19,7 +19,7 @@ Resume and retry paths need subprocess-level behavioral tests (actually running 
 Source: a past review record
 
 ## Integration Tests Are Worth the Time
-E2E test of `copier copy` + `pip install` + `pytest` catches real integration issues that unit-level arg parsing misses. 15s runtime is an acceptable tradeoff.
+E2E test of `copier copy` + an install (`pip install` or `uv sync`) + `pytest` catches real integration issues that unit-level arg parsing misses. 15s runtime is an acceptable tradeoff.
 Source: a past review record
 
 ## FastAPI Dependency Override Cleanup

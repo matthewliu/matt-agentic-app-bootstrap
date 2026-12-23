@@ -75,10 +75,10 @@ def render_template(
 
     PERF-004: invokes :func:`copier.run_copy` directly. Never shells out.
 
-    Tasks (``_tasks`` in copier.yml — venv create, pip install, git init)
+    Tasks (``_tasks`` in copier.yml — ``uv sync --extra dev``, git init)
     are skipped here. The orchestrator owns those side effects so they can
     be sequenced with the rest of the scaffold (e.g. delayed until after
-    GitHub repo push) and so tests can render without ~30s of npm/pip
+    GitHub repo push) and so tests can render without ~30s of npm/uv
     install per test.
     """
     if variant not in VALID_VARIANTS:
