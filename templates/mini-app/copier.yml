@@ -20,12 +20,12 @@ _skip_if_exists:
   - "PRODUCT.md"
 
 # The project renders into the `{{ app_name }}/` subfolder, so each task
-# must run there. Without working_directory, `git init` and the venv land
-# in the parent folder and `pip install -e` finds no pyproject.toml.
+# must run there. Without working_directory, `git init` lands in the parent
+# folder and `uv sync` finds no pyproject.toml.
+# `uv sync` creates .venv, installs the app with the `dev` extra, and writes
+# uv.lock when the app has none.
 _tasks:
-  - command: "python3 -m venv .venv"
-    working_directory: "{{ app_name }}"
-  - command: ".venv/bin/pip install -e '.[dev]'"
+  - command: "uv sync --extra dev"
     working_directory: "{{ app_name }}"
   - command: "git init"
     working_directory: "{{ app_name }}"

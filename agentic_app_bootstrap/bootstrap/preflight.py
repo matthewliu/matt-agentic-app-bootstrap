@@ -12,6 +12,9 @@ Checks (each gated on the same opt-out flags the orchestrator honours):
   - Deploy enabled (default on): ``render`` binary present +
     ``render whoami`` OK + ``render workspace current`` returns a workspace.
     With deploy disabled (``--no-deploy``), the Render checks do not run.
+  - Python lock (every app): ``uv`` binary present, at
+    :data:`agentic_app_bootstrap.bootstrap.uv.UV_MIN_VERSION` or newer.
+    ``create-app`` runs ``uv lock`` before the first push.
   - Frontend (an app with the Expo client): ``pnpm`` binary present, at
     the major that the generated Dockerfile and CI use. ``create-app`` runs
     ``pnpm install --lockfile-only`` before the first push.
@@ -26,6 +29,7 @@ Distinct ``error_code`` per failure class so agent callers (and the
 CLI's ``--preflight`` flag) can branch:
 
   - ``PREFLIGHT_GH_MISSING`` / ``PREFLIGHT_GH_AUTH_FAILED``
+  - ``PREFLIGHT_UV_MISSING`` / ``PREFLIGHT_UV_VERSION``
   - ``PREFLIGHT_PNPM_MISSING`` / ``PREFLIGHT_PNPM_VERSION``
   - ``RENDER_CLI_MISSING`` / ``RENDER_AUTH_FAILED`` (and any other
     :mod:`agentic_app_bootstrap.bootstrap.render` code, passed through unchanged)
@@ -40,7 +44,7 @@ import shutil
 import subprocess
 from typing import Any
 
-from agentic_app_bootstrap.bootstrap import pnpm, render
+from agentic_app_bootstrap.bootstrap import pnpm, render, uv
 
 #: Bounded timeout for the auth-status subprocess calls (seconds). These are
 #: local metadata reads for ``gh`` / ``render`` — a few seconds is plenty.
@@ -112,6 +116,7 @@ def run_preflight(
     with_deploy: bool = True,
     with_github: bool = True,
     with_frontend: bool = False,
+    with_uv: bool = False,
     timeout: int = DEFAULT_TIMEOUT,
 ) -> dict[str, Any]:
     """Validate every CLI login that this run needs.
@@ -132,11 +137,23 @@ def run_preflight(
       with_frontend: When True (the app has the Expo client), require the
         ``pnpm`` binary. The default is False so that a caller that does not
         say skips the check; the orchestrator and the CLI pass it.
+      with_uv: When True, require ``uv`` for the ``uv lock`` step. Every app
+        has a Python backend, so the orchestrator and the CLI always pass
+        True. The default is False for the same reason as ``with_frontend``.
       timeout: Per-subprocess auth-check timeout in seconds.
     """
-    # --- pnpm: binary (the lockfile step and the client need it) --------
-    # Checked first: it is local and fast, and a missing tool is the most
+    # --- uv and pnpm: binaries for the lock steps ----------------------
+    # Checked first: they are local and fast, and a missing tool is the most
     # likely failure for a new builder.
+    if with_uv:
+        uv_res = uv.check_uv()
+        if uv_res is not None:
+            return _fail(
+                error_code=uv_res["error_code"],
+                exit_code=uv_res["exit_code"],
+                message=uv_res["error_message"],
+            )
+
     if with_frontend:
         pnpm_res = pnpm.check_pnpm()
         if pnpm_res is not None:

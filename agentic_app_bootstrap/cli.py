@@ -542,6 +542,7 @@ def create_app_cmd(  # noqa: PLR0913 — Typer params, not internal kwargs
             with_deploy=resolved_with_deploy,
             with_github=resolved_with_github,
             with_frontend=pf_has_frontend,
+            with_uv=True,
         )
         if pf.get("status") == "failed":
             # Fix 10: a preflight failure is STRUCTURAL — a missing binary or

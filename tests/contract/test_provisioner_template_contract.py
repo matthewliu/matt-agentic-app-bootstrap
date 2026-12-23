@@ -121,6 +121,50 @@ class TestPnpmInstallConsistency:
             ), rel
 
 
+class TestUvInstallConsistency:
+    """create-app writes uv.lock with the local uv. The Dockerfile and CI
+    install it with their pinned uv. All three must agree on the version."""
+
+    @pytest.fixture(params=["api", "expo"])
+    def app_dir(self, request, app_dir, expo_app_dir):
+        """The backend install is the same with and without the frontend."""
+        return app_dir if request.param == "api" else expo_app_dir
+
+    def test_dockerfile_and_ci_pin_the_cli_uv_version(self, app_dir):
+        from agentic_app_bootstrap.bootstrap import uv  # noqa: PLC0415
+
+        dockerfile = _read(app_dir, "Dockerfile")
+        ci = _read(app_dir, ".github/workflows/ci.yml")
+        assert re.findall(r"ghcr\.io/astral-sh/uv:([^\s]+)", dockerfile) == [uv.UV_VERSION]
+        setup = re.search(
+            r"astral-sh/setup-uv@v[\d.]+\s*\n\s*with:\s*\n(?:\s*#.*\n)*\s*version:\s*\"([^\"]+)\"",
+            ci,
+        )
+        assert setup is not None, "CI has no astral-sh/setup-uv step with a version input"
+        assert setup.group(1) == uv.UV_VERSION
+
+    def test_min_version_is_not_newer_than_the_pinned_version(self):
+        from agentic_app_bootstrap.bootstrap import uv  # noqa: PLC0415
+
+        pinned = tuple(int(part) for part in uv.UV_VERSION.split("."))
+        assert uv.UV_MIN_VERSION <= pinned
+
+    def test_dockerfile_and_ci_use_the_same_lock_check(self, app_dir):
+        """Both install locked only when uv.lock exists, and unlocked otherwise."""
+
+        def installs(text: str) -> list[str]:
+            code = "\n".join(
+                line for line in text.splitlines() if not line.lstrip().startswith("#")
+            )
+            return re.findall(r"\[ -f uv\.lock \]|uv sync(?: --locked)?", code)
+
+        expected = ["[ -f uv.lock ]", "uv sync --locked", "uv sync"]
+        assert installs(_read(app_dir, ".github/workflows/ci.yml")) == expected
+        # The Dockerfile then installs the app itself, against the uv.lock
+        # that the first step used or wrote.
+        assert installs(_read(app_dir, "Dockerfile")) == [*expected, "uv sync --locked"]
+
+
 # ---------------------------------------------------------------------------
 # 2. The template must stay updatable
 # ---------------------------------------------------------------------------

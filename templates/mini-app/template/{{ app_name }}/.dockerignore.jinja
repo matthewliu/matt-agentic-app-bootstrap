@@ -3,6 +3,8 @@
 # container's own install through `COPY client/ client/` and break the web export.
 {% endif %}**/node_modules
 **/dist
+# The image builds its own .venv with uv. Keep uv.lock in the context: the
+# Dockerfile installs the exact versions it records.
 .venv
 __pycache__
 *.pyc

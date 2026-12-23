@@ -70,6 +70,7 @@ from agentic_app_bootstrap.bootstrap import (
     render,
     state,
     template,
+    uv,
 )
 from agentic_app_bootstrap.bootstrap.state import BootstrapState
 from agentic_app_bootstrap.output_schema import CURRENT_SCHEMA_VERSION
@@ -94,6 +95,7 @@ SLUG_RULE = (
 #: knows what to skip.
 STEP_GITHUB = "github"
 STEP_TEMPLATE = "template"
+STEP_UV_LOCK = "uv_lock"
 STEP_LOCKFILE = "lockfile"
 STEP_GIT_COMMIT = "git_commit"
 STEP_RENDER_VALIDATE = "render_validate"
@@ -101,6 +103,7 @@ STEP_RENDER_VALIDATE = "render_validate"
 STEP_LABELS = {
     STEP_GITHUB: "GitHub repository ready",
     STEP_TEMPLATE: "Application template rendered",
+    STEP_UV_LOCK: "uv.lock written",
     STEP_LOCKFILE: "pnpm-lock.yaml written",
     STEP_GIT_COMMIT: "Initial Git commit prepared",
     STEP_RENDER_VALIDATE: "Render Blueprint validated (no Render resources created)",
@@ -691,7 +694,7 @@ def orchestrate_create_app(
     # Step 0: dry-run short-circuit (before ANY external call)
     # ------------------------------------------------------------------
     if dry_run:
-        planned = ["preflight", STEP_TEMPLATE]
+        planned = ["preflight", STEP_TEMPLATE, STEP_UV_LOCK]
         if selected_frontend is not None:
             planned.append(STEP_LOCKFILE)
         if with_deploy:
@@ -747,6 +750,7 @@ def orchestrate_create_app(
         with_deploy=with_deploy,
         with_github=with_github,
         with_frontend=selected_frontend is not None,
+        with_uv=True,
     )
     if pf.get("status") == "failed":
         return _fail(
@@ -951,6 +955,34 @@ def orchestrate_create_app(
                 retryable=False,
             )
         _mark(STEP_TEMPLATE)
+
+    # ------------------------------------------------------------------
+    # Step 8.1: write uv.lock (every app)
+    # ------------------------------------------------------------------
+    # The generated Dockerfile and CI run `uv sync --locked` when the repo
+    # has uv.lock. Writing it here puts it in the initial commit, so the
+    # first Render build installs locked Python versions. It runs before the
+    # GitHub repo is created, so a failure leaves no repo behind; --resume
+    # retries it. A state file from before this step has no uv_lock
+    # checkpoint: a resume of that run writes the lock only when the initial
+    # commit is not made yet, so the lock is never left out of a commit.
+    if not _done(STEP_UV_LOCK) and not _done(STEP_GIT_COMMIT):
+        _progress("[cyan]→[/cyan] Writing uv.lock (uv lock)...")
+        uv_res = uv.write_lockfile(app_dir)
+        if uv_res.get("status") != "success":
+            return _fail(
+                app_slug=slug,
+                checkpoint=STEP_UV_LOCK,
+                exit_code=uv_res.get("exit_code", 3),
+                error_code=uv_res.get("error_code", "UV_LOCKFILE_FAILED"),
+                error_message=uv_res.get("error_message", "uv lock step failed"),
+                completed_steps=completed_steps,
+                state_path=state_path,
+                state_obj=state_obj,
+                raise_on_failure=raise_on_failure,
+                retryable=bool(uv_res.get("retryable", True)),
+            )
+        _mark(STEP_UV_LOCK)
 
     # ------------------------------------------------------------------
     # Step 8.2: write pnpm-lock.yaml (Expo frontend only)

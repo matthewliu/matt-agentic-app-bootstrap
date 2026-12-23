@@ -1,9 +1,9 @@
-"""create-app writes a pnpm-lock.yaml that the app's frozen install accepts.
+"""create-app writes lockfiles that the app's locked installs accept.
 
-This test runs the real template and the real ``pnpm install --lockfile-only``,
-so it needs pnpm 10 and the npm registry. It skips without pnpm 10. The
-Bootstrap CI wheel job installs pnpm 10 and runs the same check on an
-installed wheel.
+This test runs the real template, the real ``uv lock``, and the real
+``pnpm install --lockfile-only``, so it needs uv, pnpm 10, the package index,
+and the npm registry. It skips without uv or pnpm 10. The Bootstrap CI wheel
+job installs both and runs the same checks on an installed wheel.
 """
 
 from __future__ import annotations
@@ -12,10 +12,11 @@ import subprocess
 
 import pytest
 
-from agentic_app_bootstrap.bootstrap import orchestrator, pnpm
+from agentic_app_bootstrap.bootstrap import orchestrator, pnpm, uv
 
 pytestmark = pytest.mark.skipif(
-    pnpm.check_pnpm() is not None, reason=f"needs pnpm {pnpm.PNPM_MAJOR} on PATH"
+    pnpm.check_pnpm() is not None or uv.check_uv() is not None,
+    reason=f"needs pnpm {pnpm.PNPM_MAJOR} and uv on PATH",
 )
 
 
@@ -31,7 +32,7 @@ def test_expo_app_gets_a_lockfile_that_a_frozen_install_accepts(tmp_path):
         raise_on_failure=False,
     )
     assert result["status"] == "success", result
-    assert result["completed_steps"] == ["template", "lockfile"]
+    assert result["completed_steps"] == ["template", "uv_lock", "lockfile"]
 
     app = tmp_path / "lockapp"
     lockfile = app / "pnpm-lock.yaml"
@@ -48,3 +49,15 @@ def test_expo_app_gets_a_lockfile_that_a_frozen_install_accepts(tmp_path):
         timeout=300,
     )
     assert frozen.returncode == 0, frozen.stderr or frozen.stdout
+
+    # `uv lock` writes uv.lock and creates no virtual environment.
+    assert (app / "uv.lock").is_file()
+    assert not (app / ".venv").exists()
+    check = subprocess.run(
+        ["uv", "lock", "--check"],
+        cwd=app,
+        capture_output=True,
+        text=True,
+        timeout=300,
+    )
+    assert check.returncode == 0, check.stderr or check.stdout

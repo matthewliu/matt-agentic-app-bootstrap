@@ -17,16 +17,30 @@ jobs:
         with:
           python-version: "3.15"
 
+      - name: Install uv
+        uses: astral-sh/setup-uv@v10.4.2
+        with:
+          # Keep this uv version identical in the Dockerfile.
+          version: "0.14.0"
+
       - name: Install dependencies
+        # Must match the Dockerfile. With uv.lock, install the exact locked
+        # versions; --locked fails when uv.lock does not match pyproject.toml.
+        # create-app puts uv.lock in the first commit. An app made without
+        # create-app can have no lockfile until its first local `uv sync`.
         run: |
-          python -m pip install --upgrade pip
-          pip install -e ".[dev]"
+          if [ -f uv.lock ]; then
+            uv sync --locked --extra dev
+          else
+            echo "::warning::No uv.lock. Commit it so CI and Render use the versions you tested."
+            uv sync --extra dev
+          fi
 
       - name: Lint with ruff
-        run: ruff check .
+        run: uv run ruff check .
 
       - name: Run tests
-        run: pytest
+        run: uv run pytest
 {% if include_frontend %}
 
   {{ web_dir }}:

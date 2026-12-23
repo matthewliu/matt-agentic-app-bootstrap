@@ -163,8 +163,8 @@ class TestReadmeMd:
         result_dir = copier_copy(include_frontend=False)
         content = (result_dir / "README.md").read_text()
         assert "Quick Start" in content
-        assert "pip install" in content
-        assert "uvicorn" in content
+        assert "uv sync --extra dev" in content
+        assert "uv run uvicorn" in content
 
     def test_readme_has_api_docs_link(self, copier_copy):
         """README.md links to FastAPI auto-generated docs."""

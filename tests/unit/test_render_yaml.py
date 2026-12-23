@@ -159,7 +159,9 @@ class TestDockerfileCaAdvisory:
         stages = re.split(r"^FROM ", dockerfile, flags=re.M)[1:]
         node_stages = [s for s in stages if s.startswith("node:")]
         python_stages = [s for s in stages if s.startswith("python:")]
-        assert len(python_stages) == 1
+        # A uv build stage, then the runtime stage. The runtime stage is last.
+        assert len(python_stages) == 2
+        assert python_stages[0].startswith("python:3.15-slim AS python-build")
 
         if include_frontend:
             assert len(node_stages) == 1
@@ -168,8 +170,8 @@ class TestDockerfileCaAdvisory:
         else:
             assert not node_stages
 
-        # Python stage refreshes the CA bundle and cleans the apt lists.
-        py = python_stages[0]
+        # The runtime stage refreshes the CA bundle and cleans the apt lists.
+        py = python_stages[-1]
         m = re.search(r"^RUN apt-get update(.*?)(?=^\S)", py, flags=re.M | re.S)
         assert m, "Python stage does not run apt-get update"
         run = m.group(0)

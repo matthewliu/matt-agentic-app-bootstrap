@@ -582,7 +582,12 @@ class TestCreateAppPreflightFlag:
             ["create-app", "foo", "--preflight", "--no-deploy", "--no-github", "--no-frontend"],
         )
         assert result.exit_code == 0
-        assert captured == {"with_deploy": False, "with_github": False, "with_frontend": False}
+        assert captured == {
+            "with_deploy": False,
+            "with_github": False,
+            "with_frontend": False,
+            "with_uv": True,
+        }
 
 
 class TestDeployTargetResolution:
@@ -967,7 +972,12 @@ class TestPreflightDeployTarget:
         result = runner.invoke(cli.app, ["create-app", "foo", "--preflight"])
         assert result.exit_code == 0, result.stderr
         # The default app has the Expo client, so preflight also checks pnpm.
-        assert captured == {"with_deploy": True, "with_github": True, "with_frontend": True}
+        assert captured == {
+            "with_deploy": True,
+            "with_github": True,
+            "with_frontend": True,
+            "with_uv": True,
+        }
 
     def test_resume_preflight_of_a_railway_run_is_refused(
         self, runner, captured, monkeypatch

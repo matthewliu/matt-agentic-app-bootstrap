@@ -22,16 +22,22 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
-          cache: pip
-          cache-dependency-path: pyproject.toml
 
+      # Same uv version as the generated app's Dockerfile and CI
+      # (agentic_app_bootstrap/bootstrap/uv.py UV_VERSION).
+      - uses: astral-sh/setup-uv@v10.4.2
+        with:
+          version: "0.14.0"
+          enable-cache: true
+
+      # --locked stops the install when uv.lock does not match pyproject.toml.
       - name: Install
-        run: pip install -e '.[dev]'
+        run: uv sync --locked --extra dev --python 3.12
 
       # The rule set is pinned in pyproject.toml rather than left to ruff's
       # default selection, so this cannot go red on an unrelated ruff release.
       - name: ruff check
-        run: ruff check .
+        run: uv run --no-sync ruff check .
 
   wheel:
     name: installed wheel smoke test
@@ -42,9 +48,14 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
-          cache: pip
-          cache-dependency-path: pyproject.toml
 
+      # create-app runs `uv lock` in every new app before the first push.
+      - uses: astral-sh/setup-uv@v10.4.2
+        with:
+          version: "0.14.0"
+
+      # The smoke test installs the built wheel with plain pip, as a person
+      # without uv does. It checks the packaged files, not uv.lock.
       - name: Build and install the wheel
         run: |
           python -m pip install build
@@ -78,6 +89,11 @@ jobs:
           test -f wheel-smoke/pnpm-lock.yaml
           test ! -e wheel-smoke/node_modules
           (cd wheel-smoke && pnpm install --frozen-lockfile --lockfile-only)
+          # The uv step writes uv.lock and installs nothing. The app's own
+          # `uv sync --locked` (Dockerfile, CI) must accept it.
+          test -f wheel-smoke/uv.lock
+          test ! -e wheel-smoke/.venv
+          (cd wheel-smoke && uv lock --check)
           # The Vite frontend was removed: --frontend vite fails before it writes a file.
           if "$RUNNER_TEMP/bootstrap-venv/bin/agentic-app-bootstrap" --json create-app wheel-vite \
             --frontend vite --no-github --no-deploy > wheel-vite.json; then
@@ -107,25 +123,32 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: ${{ matrix.python-version }}
-          cache: pip
-          cache-dependency-path: pyproject.toml
+
+      # uv installs from uv.lock. The integration tests also run uv in a
+      # generated app (tests/integration/test_uv_lockfile.py).
+      - uses: astral-sh/setup-uv@v10.4.2
+        with:
+          version: "0.14.0"
+          enable-cache: true
 
       # `[dev]` must be complete: the template tests render the mini-app and
       # import it in-process, so the GENERATED app's runtime deps have to be
       # installed here too. A fresh runner is what catches an omission — the
       # suite passed locally for months on packages that were only installed
-      # incidentally.
+      # incidentally. --locked stops the install when uv.lock is stale.
       - name: Install
-        run: pip install -e '.[dev]'
+        run: uv sync --locked --extra dev --python "${{ matrix.python-version }}"
 
       # Integration tests shell out to the `copier` binary, which conftest
       # resolves next to sys.executable. Fail loudly here rather than as a
       # confusing FileNotFoundError inside a test.
       - name: Verify copier is on the interpreter's path
-        run: python -c "import pathlib, sys; p = pathlib.Path(sys.executable).parent / 'copier'; assert p.exists(), f'copier missing at {p}'; print(p)"
+        run: uv run --no-sync python -c "import pathlib, sys; p = pathlib.Path(sys.executable).parent / 'copier'; assert p.exists(), f'copier missing at {p}'; print(p)"
 
       # ~5.5 min: most of it is integration tests that render the Copier
       # template and run subprocesses.
       - name: pytest
-        run: pytest -q
+        # --no-sync: use the .venv that the locked install made, with the
+        # matrix Python. A plain `uv run` can sync the env again.
+        run: uv run --no-sync pytest -q
         timeout-minutes: 20

@@ -2,10 +2,11 @@
 
 ## Multi-Stage Dockerfile (Python + Node)
 ```
-FROM node:26-slim AS frontend-build   # Build stage: pnpm install + expo export (client/dist)
-FROM python:3.15-slim                  # Runtime: pip install + COPY --from=frontend-build
+FROM node:26-slim AS frontend-build      # Build stage: pnpm install + expo export (client/dist)
+FROM python:3.15-slim AS python-build    # Build stage: uv sync --locked into .venv (uv 0.14.0 copied from ghcr.io/astral-sh/uv)
+FROM python:3.15-slim                    # Runtime: COPY .venv and app from python-build, client/dist from frontend-build
 ```
-Keeps Node (~200MB) out of production image. Google sign-in needs no build-time values: the browser asks the backend.
+Keeps Node (~200MB) and uv out of production image. `uv sync --locked` fails the build when `uv.lock` does not match `pyproject.toml`. Google sign-in needs no build-time values: the browser asks the backend.
 Source: a past review record, feedback_fullstack_deploy
 
 ## pnpm 10 Blocks Dependency Build Scripts
