@@ -60,6 +60,8 @@ uv sync
 
 `uv sync` makes the `.venv` folder and installs the exact package versions in `uv.lock`. If your computer has no Python 3.12 or newer, uv downloads one. `uv run <command>` runs a command from `.venv`.
 
+Bootstrap gets fixes often. Before you create each new app, run `git pull` and then `uv sync` in this folder.
+
 Without uv, `python3 -m venv .venv && .venv/bin/pip install -e .` still installs Bootstrap. It does not use `uv.lock`. `create-app` still needs uv to make new apps.
 
 If you installed the old `agentic-core` package, pull the new code and run `uv sync` in the bootstrap folder. `uv sync` removes the old package. The new package installs both the `agentic-app-bootstrap` command and the `agentic-core` alias.
@@ -293,11 +295,12 @@ Open the generated app folder in your coding agent. Set up the [Impeccable skill
 
 ## Add an AI provider
 
-Choose the provider and SDK for your app. Run the SDK in FastAPI so the browser, CLI, and MCP server use the app's existing API.
+Choose the provider and SDK for your app. Run the SDK in FastAPI so the browser, CLI, and MCP server use the app's existing API. For a ready-made chat backend, use the `ai-backend` recipe in the [recipe catalog](https://github.com/matthewliu/matt-agentic-app-recipes).
 
-1. Add the provider's variable name to the generated app's `.env.example`. Leave its value empty.
-2. Set the real key in the backend process environment. For local work, use the app's gitignored `.env`. On Render, use the web service's **Environment** page.
-3. Read the key from backend settings. If your local SDK reads the process environment directly, start Uvicorn with `--env-file .env`.
+1. Add the SDK with `uv add <package>` in the app folder. Commit `pyproject.toml` and `uv.lock` together. The Render build fails when `uv.lock` does not match `pyproject.toml`.
+2. Add the provider's variable name to the generated app's `.env.example`. Leave its value empty.
+3. Set the real key in the backend process environment. For local work, use the app's gitignored `.env`. On Render, use the web service's **Environment** page.
+4. Read the key from backend settings. If your local SDK reads the process environment directly, start Uvicorn with `--env-file .env`.
 
 Keep keys out of Git, frontend code, logs, and agent chat. An agent can prepare the variable name and code. The operator adds the value to the backend environment.
 
@@ -337,6 +340,10 @@ After you change a dependency in `pyproject.toml`, run `uv lock` and commit `uv.
 - `docs/`: guides. Start at [docs/README.md](docs/README.md).
 - `docs/diagrams/`: diagram sources (`.html`) and images (`.svg`). See [docs/diagrams/README.md](docs/diagrams/README.md).
 - `PRODUCT.md`: what this project is for and what it does not do
+
+## Report a problem
+
+Open a GitHub issue in [the public repository](https://github.com/matthewliu/matt-agentic-app-bootstrap/issues). Include the command, the error text, and the Bootstrap commit (`git rev-parse --short HEAD`). Do not open a pull request there. The public repository is a copy of a private repository, and the next sync replaces changes made there. Do not put keys or `.env` values in an issue.
 
 ## License
 
