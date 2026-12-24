@@ -196,7 +196,7 @@ Every `EXPO_PUBLIC_*` value is copied into the app bundle, and anyone with the a
 {% endif %}{% if auth_provider == 'google' and include_backend %}
 ## Google sign-in
 
-People sign in with their Google account. The backend does the whole OpenID Connect sign-in and keeps a signed, HttpOnly session cookie. The browser never gets a Google token. {% if use_file_config %}Only the emails in `[auth].auth_allowed_emails` get access.{% else %}Only the emails in `AUTH_ALLOWED_EMAILS` get access.{% endif %} Until every required setting is set, every protected API route returns 503 `auth_not_configured`. The app gives no data to anyone while it is not configured.
+People sign in with their Google account. The backend does the whole OpenID Connect sign-in and keeps a signed, HttpOnly session cookie. The browser never gets a Google token. {% if use_file_config %}Only the emails in `[auth].auth_allowed_emails` get access.{% else %}Only the emails in `AUTH_ALLOWED_EMAILS` get access.{% endif %} This is owner sign-in: it is for the app's owner and the people you approve, such as admins, a team, or the users of a private app. There is no public sign-up. To let the public create accounts, add the customer sign-in recipe (`customer-auth`) from the [recipe catalog](https://github.com/matthewliu/matt-agentic-app-recipes). Until every required setting is set, every protected API route returns 503 `auth_not_configured`. The app gives no data to anyone while it is not configured.
 
 {% if use_file_config %}### Settings
 
