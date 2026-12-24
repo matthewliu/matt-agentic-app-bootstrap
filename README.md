@@ -171,6 +171,8 @@ See the [Render Blueprint guide](https://render.com/docs/infrastructure-as-code)
 
 ### Set up Google sign-in
 
+These steps set up owner sign-in: only the emails that you approve can sign in. For public customer accounts, see [Sign-in and hosting options](#sign-in-and-hosting-options).
+
 Choose the **Audience** in **Google Auth Platform**.
 
 - **Internal** is for people in your Google Workspace or Cloud Identity organization. Use it for internal apps and for early testing with your team when the Google Cloud project belongs to that organization.
@@ -210,7 +212,7 @@ Screenshot from the [Render environment variables guide](https://render.com/docs
 | API | FastAPI, typed requests and responses, a health route, and interactive OpenAPI docs at `/docs`. `/api/me` lets each signed-in person read and change their own profile. There is no sample resource: [Add a resource](docs/add-a-resource.md) lists the steps to add your own data. |
 | Database | One Postgres database per app, SQLAlchemy, and Alembic migrations. Use Docker Compose for the local database. |
 | Website and phone app | Expo, React Native, React Native Web, TypeScript, and NativeWind in `client/`. One codebase builds the website, the iOS app, and the Android app. The scaffold includes a landing page, sign-in, a signed-in home screen, light and dark modes, responsive layouts, static HTML for search engines, and accessibility checks. |
-| Sign-in | Google sign-in with an email allowlist and signed session cookies. The phone app signs in through the system browser and keeps a device credential. Each app has its own credentials. |
+| Sign-in | Owner sign-in: Google sign-in for the app's owner and the people you approve, by email allowlist, with signed session cookies. There is no public sign-up. For public customer accounts, add the `customer-auth` recipe. The phone app signs in through the system browser and keeps a device credential. Each app has its own credentials. |
 | Agent access | An app-specific CLI with JSON output and an MCP server that runs locally over standard input and output. Both call the API with scoped agent keys. |
 | Deploy and checks | A Dockerfile, a Render Blueprint, backend and frontend tests, lint checks, and GitHub Actions CI. |
 | Project guides | `AGENTS.md` for coding agents and `PRODUCT.md` for product scope. Apps with a frontend also get `DESIGN.md` and one design-token file. |
@@ -245,7 +247,11 @@ The "CLI and MCP Server" section of the generated README has the command to add 
 
 ## Sign-in and hosting options
 
-Every app uses Google sign-in. Every app deploys to Render.
+Every app deploys to Render.
+
+Every app has owner sign-in with Google. Owner sign-in is for the app's owner and the people you approve, such as admins, a team, or the users of a private app. Only the emails in `[auth].auth_allowed_emails` can sign in. An empty list lets nobody in. There is no public sign-up. Agent keys, the CLI, and the MCP server belong to these accounts.
+
+To let the public create accounts, add the customer sign-in recipe, `customer-auth`, from the [recipe catalog](https://github.com/matthewliu/matt-agentic-app-recipes). Customer accounts are separate from owner accounts. The recipe uses the same Google OAuth client with a second redirect URI. The client must use the **External** audience.
 
 Logto sign-in was removed in December 2026. The git tag `logto-final` keeps the last version with Logto.
 
