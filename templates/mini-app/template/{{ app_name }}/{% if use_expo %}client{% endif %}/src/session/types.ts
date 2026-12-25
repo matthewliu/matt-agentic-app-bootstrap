@@ -55,6 +55,19 @@ export type Session = {
    * leaves `status` at `signed_out`. A failure throws `SignInError`.
    */
   signIn: (next?: string) => Promise<void>;
+  /**
+   * iOS and Android: sign in with a one-time code that an app route issued,
+   * for a sign-in that needs no browser, such as the system's Apple button.
+   *
+   * `grant` gets a new PKCE challenge. It sends the challenge with its proof
+   * to the app's route, which checks the proof and calls `issue_code`
+   * (`app/auth/mobile.py`). It returns that code, or null when the person
+   * cancels. The verifier never leaves this provider, which exchanges the
+   * code as `signIn` does. An error from `grant` passes through unchanged.
+   *
+   * The web has no device credential, so there it always throws `SignInError`.
+   */
+  signInWithGrant: (grant: SignInGrant, next?: string) => Promise<void>;
   /** Resolves true when the backend ended the session. */
   signOut: () => Promise<boolean>;
   /** Ask the backend again who is signed in. */
@@ -78,6 +91,9 @@ export type Session = {
    */
   apiStream: (path: string, init?: ApiStreamRequest) => Promise<AsyncIterable<string>>;
 };
+
+/** Trade a proof and a PKCE challenge for a one-time code. Null means that the person cancelled. */
+export type SignInGrant = (codeChallenge: string) => Promise<string | null>;
 
 export type ApiRequest = {
   method?: "GET" | "POST" | "PUT" | "PATCH" | "DELETE";

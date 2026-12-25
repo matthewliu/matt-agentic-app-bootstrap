@@ -22,7 +22,7 @@ import type { ReactNode } from "react";
 import { AppState } from "react-native";
 
 import { SessionContext } from "./context";
-import { base64Url, readClientConfig, readTokenResponse, runSignIn, type ClientConfig } from "./native-flow";
+import { base64Url, readClientConfig, readTokenResponse, runGrant, runSignIn, type ClientConfig } from "./native-flow";
 import { clearStoredSession, readStoredSession, writeStoredSession } from "./native-store";
 import { DEFAULT_STREAM_ACCEPT, streamText } from "./stream";
 import {
@@ -36,6 +36,7 @@ import {
   type ApiStreamRequest,
   type Session,
   type SessionStatus,
+  type SignInGrant,
   type SubjectKind,
 } from "./types";
 
@@ -271,39 +272,37 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     return () => subscription.remove();
   }, [refresh]);
 
-  const signIn = useCallback(
-    async (next?: string) => {
+  /** Exchange a one-time code for the credential. */
+  const exchangeCode = useCallback(async (origin: string, code: string, verifier: string): Promise<string> => {
+    let response: Response;
+    try {
+      response = await send(`${origin}/auth/mobile/token`, {
+        method: "POST",
+        headers: { Accept: "application/json", "Content-Type": "application/json" },
+        body: JSON.stringify({ code, code_verifier: verifier }),
+      });
+    } catch {
+      throw new SignInError("unreachable", "Could not reach the app server.");
+    }
+    if (response.status === 503) {
+      if ((await detailOf(response)) === CUSTOMER_CHECK_UNAVAILABLE) {
+        // Temporary. The code is used up, so the person signs in again.
+        throw new SignInError("unreachable", "The app server could not check this account.");
+      }
+      setState({ status: "not_configured" });
+      throw new SignInError("not_configured", "Sign-in is not set up on the app server.");
+    }
+    if (!response.ok) throw new SignInError("exchange_failed", "The server refused this sign-in.");
+    return readTokenResponse(await response.json().catch(() => null));
+  }, []);
+
+  /** Run one sign-in, keep its credential, and go to `next`. Every sign-in uses this. */
+  const completeSignIn = useCallback(
+    async (obtain: (config: ClientConfig) => Promise<string | null>, next?: string) => {
       if (!config) throw configError ?? new SignInError("not_configured", "Check the app configuration.");
       const signOutsAtStart = signOutsRef.current;
       const signedOutSinceStart = () => signOutsRef.current !== signOutsAtStart;
-      const accessToken = await runSignIn({
-        config,
-        secret: randomSecret,
-        challenge: pkceChallenge,
-        openBrowser: (url, redirectUri) => WebBrowser.openAuthSessionAsync(url, redirectUri),
-        exchange: async (code, verifier) => {
-          let response: Response;
-          try {
-            response = await send(`${config.origin}/auth/mobile/token`, {
-              method: "POST",
-              headers: { Accept: "application/json", "Content-Type": "application/json" },
-              body: JSON.stringify({ code, code_verifier: verifier }),
-            });
-          } catch {
-            throw new SignInError("unreachable", "Could not reach the app server.");
-          }
-          if (response.status === 503) {
-            if ((await detailOf(response)) === CUSTOMER_CHECK_UNAVAILABLE) {
-              // Temporary. The code is used up, so the person signs in again.
-              throw new SignInError("unreachable", "The app server could not check this account.");
-            }
-            setState({ status: "not_configured" });
-            throw new SignInError("not_configured", "Sign-in is not set up on the app server.");
-          }
-          if (!response.ok) throw new SignInError("exchange_failed", "The server refused this sign-in.");
-          return readTokenResponse(await response.json().catch(() => null));
-        },
-      });
+      const accessToken = await obtain(config);
       if (!accessToken) return; // The person cancelled.
       if (signedOutSinceStart()) {
         revokeQuietly(config.origin, accessToken);
@@ -327,6 +326,39 @@ export function SessionProvider({ children }: { children: ReactNode }) {
       router.replace(safeNextPath(next) as never);
     },
     [config, configError, refresh, queueStore],
+  );
+
+  const signIn = useCallback(
+    (next?: string) =>
+      completeSignIn(
+        (current) =>
+          runSignIn({
+            config: current,
+            secret: randomSecret,
+            challenge: pkceChallenge,
+            openBrowser: (url, redirectUri) => WebBrowser.openAuthSessionAsync(url, redirectUri),
+            exchange: (code, verifier) => exchangeCode(current.origin, code, verifier),
+          }),
+        next,
+      ),
+    [completeSignIn, exchangeCode],
+  );
+
+  const signInWithGrant = useCallback(
+    (grant: SignInGrant, next?: string) =>
+      completeSignIn(
+        (current) =>
+          runGrant(
+            {
+              secret: randomSecret,
+              challenge: pkceChallenge,
+              exchange: (code, verifier) => exchangeCode(current.origin, code, verifier),
+            },
+            grant,
+          ),
+        next,
+      ),
+    [completeSignIn, exchangeCode],
   );
 
   const signOut = useCallback(async (): Promise<boolean> => {
@@ -430,12 +462,13 @@ export function SessionProvider({ children }: { children: ReactNode }) {
       userId: state.userId,
       subjectKind: state.subjectKind,
       signIn,
+      signInWithGrant,
       signOut,
       refresh,
       apiFetch,
       apiStream,
     }),
-    [state.status, state.email, state.userId, state.subjectKind, signIn, signOut, refresh, apiFetch, apiStream],
+    [state.status, state.email, state.userId, state.subjectKind, signIn, signInWithGrant, signOut, refresh, apiFetch, apiStream],
   );
 
   return <SessionContext.Provider value={value}>{children}</SessionContext.Provider>;

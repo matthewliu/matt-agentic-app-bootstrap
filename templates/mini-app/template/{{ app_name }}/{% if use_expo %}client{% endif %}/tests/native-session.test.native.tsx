@@ -655,3 +655,73 @@ it("keeps a new sign-in when an older delete finishes after it", async () => {
   expect(session.status).toBe("signed_in");
   expect(storedToken()).toBe(TOKEN_B);
 });
+
+describe("sign-in with a code from an app route", () => {
+  function server(onToken: () => Promise<Response>) {
+    mockFetch((url) => {
+      if (url.endsWith("/auth/mobile/token")) return onToken();
+      return respond(200, { user_id: "customer:1", email: "pat@example.com", subject_kind: "customer" });
+    });
+  }
+  const issued = () => respond(200, { access_token: TOKEN_A, token_type: "bearer", expires_in: 60 });
+  const exchanges = () => calls.filter((call) => call.url.endsWith("/auth/mobile/token"));
+
+  async function signedOut() {
+    await mount();
+    mockStore.clear();
+    await waitFor(() => expect(session.status).not.toBe("loading"));
+  }
+
+  it("exchanges the code with this sign-in's verifier and keeps the credential", async () => {
+    server(issued);
+    await signedOut();
+    const grant = jest.fn(async (_challenge: string) => CODE);
+    await act(async () => session.signInWithGrant(grant, "/home"));
+
+    expect(grant).toHaveBeenCalledWith("Y2hhbGxlbmdl-_");
+    expect(mockOpenAuthSession).not.toHaveBeenCalled();
+    const body = JSON.parse(String(exchanges()[0]!.init.body)) as { code: string; code_verifier: string };
+    expect(body.code).toBe(CODE);
+    expect(body.code_verifier).toMatch(/^[0-9a-f]{64}$/);
+    // The verifier stays in the provider: the grant saw only the challenge.
+    expect(JSON.stringify(grant.mock.calls)).not.toContain(body.code_verifier);
+    expect(storedToken()).toBe(TOKEN_A);
+    expect(session.status).toBe("signed_in");
+  });
+
+  it("stays signed out after a cancel, a bad code, or a failed grant", async () => {
+    server(issued);
+    await signedOut();
+    await act(async () => session.signInWithGrant(async () => null));
+    await act(async () => {
+      await expect(session.signInWithGrant(async () => "short")).rejects.toMatchObject({ code: "bad_response" });
+      const failure = new Error("grant failed");
+      await expect(
+        session.signInWithGrant(async () => {
+          throw failure;
+        }),
+      ).rejects.toBe(failure);
+    });
+    expect(exchanges()).toHaveLength(0);
+    expect(storedToken()).toBeNull();
+  });
+
+  it("drops the credential when the person signs out during the grant", async () => {
+    server(issued);
+    await signedOut();
+    let finish: (code: string) => void = () => {};
+    const waiting = new Promise<string>((resolve) => {
+      finish = resolve;
+    });
+    await act(async () => {
+      const running = session.signInWithGrant(() => waiting);
+      await session.signOut();
+      finish(CODE);
+      await running;
+    });
+    expect(storedToken()).toBeNull();
+    expect(session.status).toBe("signed_out");
+    const revoked = calls.filter((call) => call.url.endsWith("/auth/mobile/logout"));
+    expect(revoked.map(bearerOf)).toContain(`Bearer ${TOKEN_A}`);
+  });
+});
