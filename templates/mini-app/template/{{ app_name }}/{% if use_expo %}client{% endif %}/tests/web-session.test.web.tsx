@@ -355,6 +355,16 @@ describe("SessionProvider (web) races and targets", () => {
   );
 });
 
+it("refuses a sign-in with a code, which only the phone app can use", async () => {
+  mockFetch(() => respond(401));
+  await renderSession();
+  const grant = jest.fn(async () => "c".repeat(43));
+  await act(async () => {
+    await expect(session.signInWithGrant(grant)).rejects.toMatchObject({ code: "not_configured" });
+  });
+  expect(grant).not.toHaveBeenCalled();
+});
+
 describe("loginUrl", () => {
   it("keeps a same-app path", () => {
     expect(loginUrl("/home?tab=1")).toBe("/auth/login?next=%2Fhome%3Ftab%3D1");

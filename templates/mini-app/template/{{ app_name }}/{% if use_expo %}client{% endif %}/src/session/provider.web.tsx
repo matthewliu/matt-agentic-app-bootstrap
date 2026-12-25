@@ -17,6 +17,7 @@ import {
   ApiError,
   isAppPath,
   safeNextPath,
+  SignInError,
   subjectKindOf,
   type ApiRequest,
   type ApiStreamRequest,
@@ -91,6 +92,10 @@ export function SessionProvider({ children }: { children: ReactNode }) {
 
   const signIn = useCallback(async (next?: string) => {
     window.location.assign(loginUrl(next));
+  }, []);
+
+  const signInWithGrant = useCallback(async () => {
+    throw new SignInError("not_configured", "This sign-in works only in the iOS and Android app.");
   }, []);
 
   const signOut = useCallback(async (): Promise<boolean> => {
@@ -187,12 +192,13 @@ export function SessionProvider({ children }: { children: ReactNode }) {
       userId: state.userId,
       subjectKind: state.subjectKind,
       signIn,
+      signInWithGrant,
       signOut,
       refresh,
       apiFetch,
       apiStream,
     }),
-    [state.status, state.email, state.userId, state.subjectKind, signIn, signOut, refresh, apiFetch, apiStream],
+    [state.status, state.email, state.userId, state.subjectKind, signIn, signInWithGrant, signOut, refresh, apiFetch, apiStream],
   );
 
   return <SessionContext.Provider value={value}>{children}</SessionContext.Provider>;

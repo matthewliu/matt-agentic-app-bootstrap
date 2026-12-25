@@ -10,7 +10,7 @@
  *    the PKCE verifier to `POST /auth/mobile/token` for a bearer credential.
  */
 
-import { SignInError } from "./types";
+import { SignInError, type SignInGrant } from "./types";
 
 export type ClientConfig = { origin: string; redirectUri: string };
 
@@ -47,6 +47,11 @@ export function isMobileToken(value: unknown): value is string {
   return typeof value === "string" && /^mbl1\.[A-Za-z0-9_-]{43}$/.test(value);
 }
 
+/** A one-time code from the backend: 32 random bytes in base64url. */
+export function isSignInCode(value: unknown): value is string {
+  return typeof value === "string" && /^[A-Za-z0-9_-]{43}$/.test(value);
+}
+
 type BrowserResult = { type: string; url?: string };
 
 export type SignInSteps = {
@@ -80,9 +85,25 @@ export async function runSignIn(steps: SignInSteps): Promise<string | null> {
   const codes = response.getAll("code");
   const code = codes[0];
   if (states.length !== 1 || states[0] !== state || codes.length !== 1 ||
-      !code || !/^[A-Za-z0-9_-]{43}$/.test(code)) {
+      !isSignInCode(code)) {
     throw new SignInError("bad_response", "The sign-in response did not match this attempt.");
   }
+  return steps.exchange(code, verifier);
+}
+
+/**
+ * Sign in with a code from `grant` instead of the browser. Resolves to the
+ * credential, or to null when the person cancels. PKCE still applies: the code
+ * works only with the verifier that this call made.
+ */
+export async function runGrant(
+  steps: Pick<SignInSteps, "secret" | "challenge" | "exchange">,
+  grant: SignInGrant,
+): Promise<string | null> {
+  const verifier = await steps.secret();
+  const code = await grant(await steps.challenge(verifier));
+  if (code === null) return null;
+  if (!isSignInCode(code)) throw new SignInError("bad_response", "The server did not issue a sign-in code.");
   return steps.exchange(code, verifier);
 }
 
